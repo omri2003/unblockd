@@ -208,6 +208,36 @@ ignores itself in git.
 one worker per agent profile with that profile's `instructions` and `model`,
 and each worker runs the loop above until `claim_next` says to stop: `reason` "conflict" = the reply names the claims in the way (`held_by` [{id, agent, files, blocks, expires_at}]: the same overlap rule as claims, so with `branch` a claim on another branch is not in the way) and `retry_after_s` (5-60 s, never past the first of their leases); `claim_next(wait_s=120)` (CLI `claim --wait 120`, REST `POST claim {"wait_s"}`) looks again every 2 s and returns as soon as one frees up (complete, release, an expired lease), with `waited_s`; the shared `--http` MCP server caps the wait at `MCP_WAIT_MAX` (default 30 s: each waiting call holds one of its threads), stdio and REST at 120. "waiting" / "dry" = stop and report. The empty answer carries `ids` (the ticket ids behind each `counts` key) and `orphaned` (`doing` with no live claim: moved by hand, or the claim was lost; `claim_next` never hands it out, but `claim_ticket(id)` takes it over with a warning, since nobody else could ever finish it). `claim_ticket` refusals name the cause (blocker ids, the question, the proposal, the human owner, or the overlapping holder with its files and when its claim expires); `claim_ticket(id, wait_s=)` (CLI `claim --id X --wait`, REST `POST tickets/<id>/claim {"wait_s"}`) waits for that overlapping claim to end instead of refusing at once.
 
+### How a worker picks its next ticket
+
+In short: an agent gets the most important ready ticket, the one that unblocks the most work, that no other agent is touching.
+
+`claim_next(agent)` (CLI `claim` without `--id`, REST `POST claim`, and `next=true` on `complete` / `release` / `ask_human`) runs one locked step:
+
+1. **Profile**: the worker name gives the profile (`backend-2` -> `backend`). On a board with profiles a name matching none is refused; a board without profiles takes any name and offers every ticket.
+2. **Candidates = ready tickets of that profile**: status todo with no open blocker, no `waiting_on` (a question or a parked ticket), not a proposal, and no active branch already doing it (branch evidence); routed to the profile (an `agent:<name>` tag, else the first profile sharing a tag or the pillar). A ticket routed to no profile is never offered.
+3. **Best first**: score = priority weight (P0 8, P1 4, P2 2, P3 1, none 1) x (1 + `unblocks`, the open tickets waiting on it directly or further down). Equal scores: the next milestone's tickets first (the first one not `closed`), then priority, then id. The tie-break never beats a higher score.
+4. **Skipped** when:
+   - the board has a `claim_gate` and the ticket lacks its tag (a person has not marked it go);
+   - it is owned by a `kind: human` owner;
+   - it is already claimed;
+   - it needs a tool this profile reported missing (`needs`);
+   - its `touches` overlap a live claim, unless both claims name different branches (`branch=`: then it is taken with a merge-conflict warning, but only when no ticket without any overlap is left).
+5. The first ticket left is claimed: status doing, the claim stored, the ticket returned with its `context`.
+
+Example: two ready tickets. A = P2 that 3 open tickets wait on: score 2 x (1 + 3) = 8. B = P1 that nothing waits on: score 4 x 1 = 4. A wins: finishing it frees three more tickets, B frees none, so the lower priority goes first.
+
+**Nothing to take** = `{ticket: null, reason, counts, ids, orphaned}`:
+
+| reason | means | the worker |
+|---|---|---|
+| `conflict` | ready tickets exist, but other workers' touches hold them (`held_by`, `retry_after_s`) | calls again with `wait_s=120` (returns when one frees up); after 3 such calls, stops and reports |
+| `waiting` | open work exists, none ready: in flight, in review, waiting on a human (a question, a proposal, a person's ticket, a missing tool, not marked go: ids in `gated`), blocked | stops and reports the `ids` |
+| `dry` | nothing open for this profile | stops and reports |
+| `session_done` | this stdio MCP session reached `session_tickets` claims | stops and reports |
+
+`claim_ticket(id)` skips the ranking: it takes that ticket if it is claimable, also one a branch already works on or an orphaned `doing` one (with a warning). On a board with a `claim_gate` it refuses an agent a ticket without the tag (people are not blocked). MCP `next_ready(agent=)` lists the same ranking without claiming (without human-owned or not-marked-go tickets; it ignores live claims and touches).
+
 ### Teams
 
 Run ONE shared server (`python -m unblockd.web`, plus `mcp_server --http` or the Remote CLI for agents on other machines): claims live in
