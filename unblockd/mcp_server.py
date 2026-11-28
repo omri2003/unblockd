@@ -266,8 +266,8 @@ def next_ready(board: str | None = None, owner: str | None = None, pillar: str |
 		b.worker_profile(agent)  # refuses a name that matches no profile, like claim
 		humans = {o["name"] for o in b.config["owners"] if o.get("kind") == "human"}
 	rows = b.next_ready(owner=owner, pillar=pillar, agent=agent, tag=tag, limit=10_000 if agent else limit)
-	if agent:  # a worker can't take human-owned tickets (claim skips them too)
-		rows = [t for t in rows if t.get("owner") not in humans][:limit]
+	if agent:  # a worker can't take human-owned tickets, nor ones claim_gate holds back (claim_next skips both)
+		rows = [t for t in rows if t.get("owner") not in humans and not b._gated(t)][:limit]
 	return [{**_summary(t), "score": t["score"], "unblocks": t["unblocks"]} for t in rows]
 
 
@@ -359,8 +359,8 @@ def roadmap(board: str | None = None) -> dict:
 
 @tool
 def needs_you(board: str | None = None) -> list[dict]:
-	"""What waits on a person (the web board's Needs you panel, same items as GET /api/needs): per board [{id, title, items}], boards
-	with items only; board= one board, omitted = every board. Each item: id, kind (late_note | review | proposal | question | stuck), title, priority,
+	"""What waits on a person (the web board's Needs you panel, same items as GET /api/needs): per board [{id, title, items, gated?}], boards
+	with items (or gated tickets) only; gated = {claim_gate, tag, count, ids}: ready tickets claim_next holds back until a human adds the tag; board= one board, omitted = every board. Each item: id, kind (late_note | review | proposal | question | stuck), title, priority,
 	score, unblocks, since, waiting_on (the question), done_when, result (a review's summary, files, refs, handoff), body (the end of it),
 	notes (the newest 10), late (notes written after the work finished: on review and late_note items), pr (GitHub PR state of a review), and for stuck: open_blockers, missing_blockers, needs (a missing tool),
 	stale_days, claim_note, attempts / failed. Act on them with answer, approve_ticket, reject, accept_ticket (get_ticket for more);
@@ -426,7 +426,8 @@ def claim_next(agent: str | None = None, profile: str | None = None, note: str =
                branch: str | None = None, wait_s: int = 0, board: str | None = None, by: str | None = None) -> dict:
 	"""Take the best ready ticket for this worker and set it to doing. agent = your unique worker
 	name (<profile>-N, e.g. backend-1; by= is accepted too; on a board with agent profiles a name matching none is refused); principal = the human owner (kind human, see board_info) you work for: stored in the claim, copied to result.principal, and the claim then can't be touched by another human's worker of the same name; profile defaults to the profile your name starts with. Skips tickets
-	owned by humans, already claimed, or whose `touches` overlap a live claim. When there is nothing to
+	owned by humans, already claimed, or whose `touches` overlap a live claim, and, when the board has a claim_gate, ones without its tag
+	(no human marked them go: counted as waiting on a human, ids in `gated`). When there is nothing to
 	take it returns {ticket: null, reason, counts, ids, orphaned}: reason "conflict" = ready tickets are blocked by
 	live claims' touches: the reply has `held_by` [{id, agent, files, blocks, expires_at}] and `retry_after_s`; call again with wait_s=120 and it returns as
 	soon as one frees up (the server may cap the wait: the reply says `waited_s`); "waiting" = open tickets exist but none is ready (in
@@ -445,7 +446,8 @@ def claim_ticket(id: str, agent: str | None = None, note: str = "", principal: s
                  wait_s: int = 0, board: str | None = None, by: str | None = None) -> dict:
 	"""Claim one specific ticket (it must be ready, not human-owned, not claimed). agent (by= is accepted too), principal, fresh, branch: see
 	claim_next. A refusal because its touches overlap another live claim names that claim and when it expires; wait_s (seconds, capped
-	like claim_next's) = wait for it to end instead, then claim (or the same refusal when the time is up)."""
+	like claim_next's) = wait for it to end instead, then claim (or the same refusal when the time is up). On a board with a claim_gate,
+	a ticket without the gate tag is refused for a worker ("<id> isn't marked <tag>: ask a person to tag it <tag>"), by id too."""
 	store, agent = BOARDS.get(board), _who(agent, by)
 	return _session_done(board, agent) or _dedupe(board, agent, kn.with_context(store, store.claim(
 		agent, tid=id, note=note, principal=principal, branch=branch, wait_s=min(max(wait_s or 0, 0), WAIT_MAX), session=SESSION)), fresh)

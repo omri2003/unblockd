@@ -184,8 +184,9 @@ class Boards:
 				if board is not None:
 					raise
 				continue
-			if items:
-				out.append({"id": bid, "title": s.config["title"], "items": items})
+			gated = s.gated()  # claim_gate: ready tickets nobody marked go yet (CORE-90)
+			if items or gated:
+				out.append({"id": bid, "title": s.config["title"], "items": items, **({"gated": gated} if gated else {})})
 		return out
 
 	def databases(self) -> list:

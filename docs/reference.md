@@ -103,6 +103,12 @@ complete(id, agent, summary)   or   release(id, agent, reason)
   CORE-74 (backend-2 on branch core-74)"), and `claim_next` still takes tickets that overlap nothing first. The same branch, or
   a side with no branch (a holder without one: the board's branch evidence is used when exactly one active branch is linked
   to its ticket), is refused as before, and the refusal says to pass `branch` if you have your own worktree.
+- **How often touches got in the way** (CORE-91): every claim refused only because its touches overlap a live claim (`claim_next`
+  answering `conflict`, `claim_ticket` refused for an overlap, each retry too) bumps a counter per (ticket, holder ticket) in the
+  runtime doc `overlaps` (files: `tickets/.unblockd/overlaps.json`; databases: their docs table), with the files, the holder's agent,
+  `first` and `last`. No activity event and no webhook line: retries would flood both. Capped at 200 pairs (least recently refused
+  dropped). Read it with CLI `overlaps` (top pairs by count; `--reset` empties it), REST `GET overlaps` / `DELETE overlaps`. It is the
+  measure of how often file-level touches block a claim.
 - **Never a human's ticket**: tickets owned by a `kind: human` owner are skipped.
 - **Git worktrees share one lock**: when the tickets folder is inside a linked worktree (`git worktree add`), its lock, `claims.json`
   and `activity.jsonl` live in the MAIN checkout's copy of that folder (`<main>/tickets/.unblockd/`), so workers in different worktrees
@@ -202,6 +208,36 @@ ignores itself in git.
 one worker per agent profile with that profile's `instructions` and `model`,
 and each worker runs the loop above until `claim_next` says to stop: `reason` "conflict" = the reply names the claims in the way (`held_by` [{id, agent, files, blocks, expires_at}]: the same overlap rule as claims, so with `branch` a claim on another branch is not in the way) and `retry_after_s` (5-60 s, never past the first of their leases); `claim_next(wait_s=120)` (CLI `claim --wait 120`, REST `POST claim {"wait_s"}`) looks again every 2 s and returns as soon as one frees up (complete, release, an expired lease), with `waited_s`; the shared `--http` MCP server caps the wait at `MCP_WAIT_MAX` (default 30 s: each waiting call holds one of its threads), stdio and REST at 120. "waiting" / "dry" = stop and report. The empty answer carries `ids` (the ticket ids behind each `counts` key) and `orphaned` (`doing` with no live claim: moved by hand, or the claim was lost; `claim_next` never hands it out, but `claim_ticket(id)` takes it over with a warning, since nobody else could ever finish it). `claim_ticket` refusals name the cause (blocker ids, the question, the proposal, the human owner, or the overlapping holder with its files and when its claim expires); `claim_ticket(id, wait_s=)` (CLI `claim --id X --wait`, REST `POST tickets/<id>/claim {"wait_s"}`) waits for that overlapping claim to end instead of refusing at once.
 
+### How a worker picks its next ticket
+
+In short: an agent gets the most important ready ticket, the one that unblocks the most work, that no other agent is touching.
+
+`claim_next(agent)` (CLI `claim` without `--id`, REST `POST claim`, and `next=true` on `complete` / `release` / `ask_human`) runs one locked step:
+
+1. **Profile**: the worker name gives the profile (`backend-2` -> `backend`). On a board with profiles a name matching none is refused; a board without profiles takes any name and offers every ticket.
+2. **Candidates = ready tickets of that profile**: status todo with no open blocker, no `waiting_on` (a question or a parked ticket), not a proposal, and no active branch already doing it (branch evidence); routed to the profile (an `agent:<name>` tag, else the first profile sharing a tag or the pillar). A ticket routed to no profile is never offered.
+3. **Best first**: score = priority weight (P0 8, P1 4, P2 2, P3 1, none 1) x (1 + `unblocks`, the open tickets waiting on it directly or further down). Equal scores: the next milestone's tickets first (the first one not `closed`), then priority, then id. The tie-break never beats a higher score.
+4. **Skipped** when:
+   - the board has a `claim_gate` and the ticket lacks its tag (a person has not marked it go);
+   - it is owned by a `kind: human` owner;
+   - it is already claimed;
+   - it needs a tool this profile reported missing (`needs`);
+   - its `touches` overlap a live claim, unless both claims name different branches (`branch=`: then it is taken with a merge-conflict warning, but only when no ticket without any overlap is left).
+5. The first ticket left is claimed: status doing, the claim stored, the ticket returned with its `context`.
+
+Example: two ready tickets. A = P2 that 3 open tickets wait on: score 2 x (1 + 3) = 8. B = P1 that nothing waits on: score 4 x 1 = 4. A wins: finishing it frees three more tickets, B frees none, so the lower priority goes first.
+
+**Nothing to take** = `{ticket: null, reason, counts, ids, orphaned}`:
+
+| reason | means | the worker |
+|---|---|---|
+| `conflict` | ready tickets exist, but other workers' touches hold them (`held_by`, `retry_after_s`) | calls again with `wait_s=120` (returns when one frees up); after 3 such calls, stops and reports |
+| `waiting` | open work exists, none ready: in flight, in review, waiting on a human (a question, a proposal, a person's ticket, a missing tool, not marked go: ids in `gated`), blocked | stops and reports the `ids` |
+| `dry` | nothing open for this profile | stops and reports |
+| `session_done` | this stdio MCP session reached `session_tickets` claims | stops and reports |
+
+`claim_ticket(id)` skips the ranking: it takes that ticket if it is claimable, also one a branch already works on or an orphaned `doing` one (with a warning). On a board with a `claim_gate` it refuses an agent a ticket without the tag (people are not blocked). MCP `next_ready(agent=)` lists the same ranking without claiming (without human-owned or not-marked-go tickets; it ignores live claims and touches).
+
 ### Teams
 
 Run ONE shared server (`python -m unblockd.web`, plus `mcp_server --http` or the Remote CLI for agents on other machines): claims live in
@@ -282,7 +318,7 @@ unblockd **declares** what a worker should have; the agent harness (Claude Code,
 
 - **Registry rules** (checked when the config loads): a skill `path` is a text file inside the project and **not** under the tickets folder (`tickets/files/<ID>/` is writable by anyone who can attach a file); an `mcp` entry has only `hint` (one line, <= 300 chars), optional `doc` (a project path) and `required` (bool): no command, URL or env. Every agent can read this config through `board_info`, so **never put credentials in `hint`**.
 - **Levels**: `use_skills` / `use_mcp` = every ticket on the board; `agents[].skills` / `mcp` = tickets routed to that profile; a ticket's own `skills` / `mcp` (Edit form pickers, `--skill` / `--mcp` on the CLI, `create_ticket` / `update_ticket` in MCP) = just that ticket. They add up, deduped by name; a ticket cannot remove a board-level entry. Names removed from the registry later stay on old tickets and are ignored. `split` copies them.
-- **Board rules in the claim**: `context.rules` = the board's `schema`, `agent_tickets`, `review`, `humans` (human owner names), `limits` (as in `board_info`) and `components` [{key, title}] when it has an architecture, so a worker needs no `board_info` call before it creates or splits a ticket.
+- **Board rules in the claim**: `context.rules` = the board's `schema`, `agent_tickets`, `review`, `claim_gate`, `humans` (human owner names), `limits` (as in `board_info`) and `components` [{key, title}] when it has an architecture, so a worker needs no `board_info` call before it creates or splits a ticket.
 - **In the claim**: `context.capabilities` = `{skills: [{name, description, path, source: board|profile|ticket, trust: "trusted"}], mcp: [{name, hint, doc, required, source}]}`. Descriptors only: a worker reads a skill with `read_doc(path)` when it needs it. At most 8 of each, the rest named under `more`. Absent when nothing applies. `context.profile` = `{name, instructions, model}` of the routed profile. `work_plan` groups list each profile's `skills` / `mcp`.
 - **Enforcement lives in the harness**: the work loop tells a worker that if a `required` MCP server is missing from its tools it must `release` the ticket with the reason `missing capability <name>` before spending the lease.
 
@@ -365,6 +401,7 @@ Optional. Without it you get two owners (`Me`, `Claude`) and no pillars.
 | `session_tickets`, `docs_resend` | Claims per worker session before `claim_next` says stop (default 5) and how long an already-sent board / profile doc is skipped (`{"claims": 3, "minutes": 30}`); see Lean worker context. |
 | `worker_tools`, `agents[].tools` | MCP tools a worker's server exposes with `--tools worker` (default: every tool the work loop names: claim_next, claim_ticket, heartbeat, add_note, complete, release, ask_human, read_doc, get_ticket, create_ticket, create_tickets, split_ticket, update_ticket, arch_set_edge, arch_remove_edge, agents_now) and what a profile adds; see Lean worker context. |
 | `agent_tickets` | `"open"` (default): agents create ready tickets. `"propose"`: a ticket an agent creates is a proposal until a human accepts it; turn it on for boards where several people or agents create work you want to vet. |
+| `claim_gate` | `null` (default): `claim_next` hands out any ready ticket. `"tag:<tag>"` (e.g. `"tag:go"`): `claim_next`, `work_plan` and a worker's `next_ready` hand out only ready tickets with that tag, so agents start only what a person marked go. See Claim gate below. |
 
 ### Ticket schema and the proposal gate
 
@@ -385,6 +422,15 @@ Every key is optional. `prefixes` maps a prefix to a one-line meaning (80 chars)
 - No prefix and no id: a schema with exactly one prefix uses it; with several, the error lists them.
 
 **Proposal gate** (opt-in, `agent_tickets: "propose"`): a ticket created with an agent name gets `proposed_by`, is pending and cannot be claimed. It appears in **Needs you** as a *Proposal* (who proposed it, Done when, body on expand) with **Accept** (`accept_ticket`, `accept ID`, `POST tickets/<id>/accept`) and **Reject** (deletes it; an optional reason is logged). Tickets created by humans (UI, chat Create button, CLI without `--agent`, or any front door with the name of a `kind: human` owner as the agent) and split children are never proposals. The webhook reports `proposed` and `accepted`.
+
+### Claim gate: agents start only what you marked go
+
+`claim_gate: "tag:go"` (CORE-90; off by default) = you decide which ready tickets agents may start: add the tag (`go` here) to a ticket and the next `claim_next` may take it. Without the tag a ready ticket stays on the board but:
+
+- `claim_next` passes it by and counts it under `waiting_on_human` (its id in `ids.waiting_on_human` and in `gated`, plus `claim_gate`), so a worker stops and reports instead of retrying; `work_plan` leaves it out (reply `gated` = how many); MCP `next_ready(agent=)` (a worker's view) leaves it out too. A person's `next_ready` / `list` still show it.
+- `claim_ticket(id)` (CLI `claim --id`, REST `POST tickets/<id>/claim`, `split_ticket(claim=)`) refuses it for an agent (a name matching a profile): "API-1 isn't marked go: ask a person to tag it go". A person (a name matching no profile) is never refused; the reply warns "not marked go". An agent whose own claim lapsed still takes it back with heartbeat / complete (it already held it).
+- **Needs you**: `GET /api/needs` (and MCP `needs_you`) gives the board a `gated` key `{claim_gate, tag, count, ids}`; the board's Needs you panel shows the count. Tickets owned by a human are not counted (no worker takes them anyway).
+- `context.rules.claim_gate` tells a worker the gate is on. Allowed values: `null` or `"tag:<tag>"` (a tag: lowercase a-z 0-9 `: . _ -`); anything else is refused when the board loads.
 
 ### Milestones (the roadmap)
 
@@ -589,6 +635,7 @@ python -m unblockd.cli --dir <repo>/tickets update BUG-10 --json '{"status":"don
 python -m unblockd.cli --dir <repo>/tickets update-many --file changes.json   # [{"id": "BUG-10", "changes": {"priority": "P1"}}, ...], all or nothing
 python -m unblockd.cli --dir <repo>/tickets note BUG-10 "a signed, dated finding added to the ticket's notes"
 python -m unblockd.cli --dir <repo>/tickets roadmap                          # milestones in order with progress
+python -m unblockd.cli --dir <repo>/tickets overlaps [--reset] [--limit N]   # claims refused for overlapping touches, top pairs by count
 python -m unblockd.cli --dir <repo>/tickets update BUG-10 --milestone v0.2   # - clears it
 python -m unblockd.cli --dir <repo>/tickets migrate-milestones REL-1=v0.1 REL-2=v0.2   # version epics -> milestones
 python -m unblockd.cli health                                               # remote: GET /healthz; local: the folder; exit 1 when down
@@ -635,6 +682,7 @@ GET    activity?ticket=&limit=
 POST   claim                          {"agent", "profile"?, "note"?, "principal"?}
 POST   tickets/<id>/claim|heartbeat|release|complete   {"agent", "note" | "reason" | "summary", "principal"?, "session"?}   (session: or header X-Unblockd-Session; CORE-88)
 GET    tickets/<id>/context?inline=0  docs + attached files to read before working it (?content=0: each doc's `sent`, without its text; a sent doc with 2 or more headings also gets `outline` + `outline_chars`; when a doc is too big or the budget ran out, `fits_budget` = the smallest `context_budget` in characters at which every doc would be sent)
+GET    overlaps[?limit=]              claims refused for overlapping touches, top pairs by count: {pairs: [{ticket, holder, agent, files, count, first, last}], pairs_total, refusals, since}; DELETE overlaps = the same, then empties it
 GET    knowledge                      who reads what (tickets, docs, edges with the tag / profile that sent them, rules, budget, problems)
 GET    architecture                   component notes, edges with contracts, open tickets per component, problems
 POST   architecture/components        {key, title, summary?, paths?: [globs], by?}  new note (folder created) -> the architecture payload (201)

@@ -48,6 +48,7 @@ BUDGETS = {
 	"/api/b/big/files": (197, "124 / 131"),
 	"/api/b/big/tools": (50, "33 / 29"),
 	"/api/b/big/roadmap": (812, "541 / 537"),
+	"/api/b/big/overlaps": (50, "33 / -"),  # CORE-91: one runtime doc, no ticket read
 	"/api/b/big/architecture": (924, "577 / 616"),
 	"/api/b/big/doc?path=docs/guide.md": (60, "40 / 39"),
 	"/api/b/big/tickets": (812, "541 / 537"),

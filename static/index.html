@@ -963,7 +963,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 </div>
 <aside id="drawer" hidden role="dialog" aria-modal="true" aria-labelledby="dTitle"></aside>
 <div id="topbar" class="topbar" hidden role="progressbar" aria-label="Working on it"></div>
-<aside id="npanel" class="npanel" hidden role="dialog" aria-modal="true" aria-labelledby="npT"><div class="nphead"><div class="dhead"><h2 id="npT">Needs you</h2><span class="sp"><button type="button" class="btn ghost" data-nclose>Close</button></span></div><p class="npsum" id="npSum"></p></div><ul class="nl" id="npList"></ul><p class="none" id="npEmpty" hidden>Nothing needs you right now. Questions from agents and work waiting for review show up here.</p></aside>
+<aside id="npanel" class="npanel" hidden role="dialog" aria-modal="true" aria-labelledby="npT"><div class="nphead"><div class="dhead"><h2 id="npT">Needs you</h2><span class="sp"><button type="button" class="btn ghost" data-nclose>Close</button></span></div><p class="npsum" id="npSum"></p><p class="npsum" id="npGate" hidden></p></div><ul class="nl" id="npList"></ul><p class="none" id="npEmpty" hidden>Nothing needs you right now. Questions from agents and work waiting for review show up here.</p></aside>
 
 <script>
 (() => {
@@ -1541,10 +1541,12 @@ function renderNeedsPanel(){
   const cur=curBoard(),gs=NEEDS.filter(g=>g.id===cur),all=gs.flatMap(g=>g.items),multi=false; // this board only
   if(NX&&!gs.some(g=>g.items.some(i=>nkey(g,i)===NX))) NX=null;
   const c=k=>all.filter(i=>i.kind===k).length;
-  if(!nLoaded){ $('npSum').textContent=''; $('npEmpty').hidden=true; npSig=''; npShown=false; // nothing to say "nothing needs you" about yet
+  if(!nLoaded){ $('npSum').textContent=''; $('npEmpty').hidden=true; $('npGate').hidden=true; npSig=''; npShown=false; // nothing to say "nothing needs you" about yet
     $('npList').innerHTML=nErr?`<li class="ld" role="status"><span class="msg err">Could not check for questions and reviews: ${esc(nErr)}. It tries again every 15 seconds.</span></li>`:ldHtml('Checking every board for questions and reviews',3,'li'); return; }
   $('npSum').textContent=all.length?[[c('question'),'question'],[c('review'),'in review'],[c('proposal'),'proposal'],[c('stuck'),'stuck'],[c('late_note'),'note after done']].filter(x=>x[0]).map(([n,l])=>n>1&&l==='note after done'?`${n} notes after done`:`${n} ${l}${n>1&&(l==='question'||l==='proposal')?'s':''}`).join(', '):'';
-  $('npEmpty').hidden=!!all.length;
+  const gt=gs[0]?.gated; $('npGate').hidden=!gt; // claim_gate (CORE-90): ready tickets agents won't start until a person adds the tag
+  if(gt) $('npGate').innerHTML=`${gt.count} ready ${gt.count===1?'ticket isn’t':'tickets aren’t'} marked go: agents start only tickets tagged <b>${esc(gt.tag)}</b>.`;
+  $('npEmpty').hidden=!!all.length||!!gt;
   const sig=JSON.stringify([NX,cur,multi,gs]); if(sig===npSig){tickAges();return;} npSig=sig;
   const ul=$('npList'),old=npShown?[...ul.children]:[];
   keepFocus(()=>{ul.innerHTML=gs.map(g=>(multi?`<li class="ng" data-key="h:${esc(g.id)}">${g.id===cur?'This board':esc(g.title)} <span class="n">(${g.items.length})</span></li>`:'')+g.items.map(i=>needsRow(g,i)).join('')).join('');});

@@ -153,6 +153,7 @@ class Remote:
 	def list(self, **f): return self._call("GET", "/tickets", **{**f, **({"ids": ",".join(f["ids"])} if isinstance(f.get("ids"), (list, tuple)) else {})})
 	def next_ready(self, **f): return self._call("GET", "/next", **f)
 	def roadmap(self): return self._call("GET", "/roadmap")
+	def overlaps(self, reset=False, limit=20): return self._call("DELETE" if reset else "GET", "/overlaps", limit=limit)
 	def work_plan(self, per_agent=3): return self._call("GET", "/plan", per_agent=per_agent)
 	def agents_now(self): return self._call("GET", "/agents")
 	def get(self, tid): return self._call("GET", f"/tickets/{tid}")
@@ -292,6 +293,9 @@ def main(argv: list[str] | None = None) -> int:
 	nx.add_argument("--limit", type=int, default=5)
 	sub.add_parser("plan").add_argument("--per-agent", type=int, default=3)
 	sub.add_parser("roadmap")
+	ov = sub.add_parser("overlaps", help="claims refused because touches overlapped a live claim, top (ticket, holder) pairs by count (CORE-91)")
+	ov.add_argument("--reset", action="store_true", help="empty the counts (shows what they held)")
+	ov.add_argument("--limit", type=int, default=20)
 	sub.add_parser("health", help="is the board reachable? local: the folder exists; remote (UNBLOCKD_URL): GET /healthz. Exit 1 when down")
 	mm = sub.add_parser("migrate-milestones", help="move tickets from a version epic (parent) to a milestone: REL-1=v0.1 REL-2=v0.2 ...")
 	mm.add_argument("pairs", nargs="+", metavar="PARENT=KEY")
@@ -485,6 +489,8 @@ def main(argv: list[str] | None = None) -> int:
 			       for t in s.next_ready(owner=a.owner, pillar=a.pillar, agent=a.agent, tag=a.tag, limit=a.limit)]
 		elif a.cmd == "roadmap":
 			out = s.roadmap()
+		elif a.cmd == "overlaps":
+			out = s.overlaps(reset=a.reset, limit=a.limit)
 		elif a.cmd == "health":
 			out = s.health() if url else {"status": "ok", "version": __version__, "dir": connectors.describe(a.dir) if connectors.is_db(a.dir) else Path(a.dir).resolve().as_posix(), "tickets": len(s.list())}
 		elif a.cmd == "migrate-milestones":

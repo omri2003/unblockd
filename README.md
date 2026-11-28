@@ -80,7 +80,7 @@ Map: an agent on one component gets the contracts of the parts it touches.
 | Term | Meaning |
 |---|---|
 | **Ticket** | One JSON file in `<project>/tickets/`. Status `todo`, `doing`, `review`, `done` (`pending` is derived: a todo with an open blocker or a `waiting_on` question; shown as **Waiting**). |
-| **Ready** | Open, nothing open blocks it, not human-owned, not waiting on a person. Agents only claim ready tickets. |
+| **Ready** | Open, nothing open blocks it, not human-owned, not waiting on a person. Agents only claim ready tickets; which one first: [how a worker picks its next ticket](docs/reference.md#how-a-worker-picks-its-next-ticket). |
 | **Pillar** | A workstream (UI, API, ...): a colour, filter and graph lane. |
 | **Profile** | An agent type in the board config: tags/pillars, model, instructions. `work_plan` groups ready tickets per profile. |
 | **Claim, lease, heartbeat** | `claim_next` gives a worker one ticket and sets it to `doing`. With no `heartbeat` for `lease_minutes` (15) the claim expires and the ticket returns to todo. |
