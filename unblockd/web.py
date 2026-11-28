@@ -162,10 +162,11 @@ def _needs(boards: list | None = None) -> list[dict]:
 		try:
 			s = s if isinstance(s, st.Store) else BOARDS.open(s)
 			items = s.needs(prs)
+			gated = s.gated()  # claim_gate: ready tickets nobody marked go yet (CORE-90)
 		except st.TicketError:
 			continue
-		if items:
-			out.append({"id": bid, "title": s.config["title"], "items": items})
+		if items or gated:
+			out.append({"id": bid, "title": s.config["title"], "items": items, **({"gated": gated} if gated else {})})
 	return out
 
 

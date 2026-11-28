@@ -61,6 +61,9 @@ DEFAULT_CONFIG = {
 	"schema": None,  # {"prefixes": {"FOG": "fog + explored map"}, "required": ["done_when"], "tags": ["bug"], "body_template": "## Why\n"}
 	# "open" (default): agents create ready tickets; "propose": a ticket created by an agent is a proposal (not claimable) until a human accepts it
 	"agent_tickets": "open",
+	# None (default): claim_next hands out any ready ticket; "tag:<tag>": only ready tickets carrying that tag (a human's "go"), CORE-90.
+	# claim_ticket(id) by a worker (a name matching a profile) refuses an untagged one; a person may still take it
+	"claim_gate": None,
 	# The roadmap: versions in order (position = order). Tickets point at one with `milestone`; progress is derived, never stored.
 	"milestones": [],
 	# MCP tools a worker's server exposes (unblockd.mcp_server --tools worker); None = WORKER_TOOLS. agents[].tools adds, agents[].tools_off removes, per profile
@@ -369,6 +372,10 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 			raise TicketError(f"{CONFIG_FILE}: docs_by_tag {tag}: a non-empty list of repo paths (no ..)")
 	if cfg["agent_tickets"] not in ("propose", "open"):
 		raise TicketError(f"{CONFIG_FILE}: agent_tickets must be \"propose\" or \"open\"")
+	g = cfg["claim_gate"]
+	if g is not None and not (isinstance(g, str) and g.startswith("tag:") and TAG_RE.match(g[4:])):
+		raise TicketError(f"{CONFIG_FILE}: claim_gate must be null (off: claim_next hands out any ready ticket) or \"tag:<tag>\", "
+		                  f"e.g. \"tag:go\" (claim_next hands out only ready tickets with that tag; lowercase a-z 0-9 : . _ -), not {g!r}")
 	_check_schema(cfg["schema"])
 	_check_milestones(cfg["milestones"])
 	if cfg["session_tickets"] is not None and not (type(cfg["session_tickets"]) is int and cfg["session_tickets"] > 0):
@@ -669,6 +676,7 @@ class Store:
 		field / note limits. board_info returns the same, and claim context carries it (`context.rules`), so a worker needs no extra call."""
 		c = self.config
 		return {"schema": c.get("schema"), "agent_tickets": c.get("agent_tickets", "open"), "review": bool(c.get("review")),
+		        "claim_gate": c.get("claim_gate"),
 		        "humans": [o["name"] for o in c["owners"] if o.get("kind") == "human"],
 		        "limits": {"fields": LIMITS, "note_kinds": list(NOTE_KINDS_ADD), "question_chars": QUESTION_MAX,
 		                   "summary_chars": SUMMARY_MAX, "handoff_chars": 2000, "notes_per_ticket": NOTES_MAX}}
@@ -1060,6 +1068,8 @@ class Store:
 		ready = self.next_ready(limit=10_000)
 		humans = {o["name"] for o in self.config["owners"] if o.get("kind") == "human"}
 		ready = [t for t in ready if t.get("owner") not in humans]  # a person's ticket is theirs, whatever its tags
+		gated = sum(map(self._gated, ready))
+		ready = [t for t in ready if not self._gated(t)]  # claim_gate: not marked go yet (CORE-90)
 		idle = self._idle(ready, self.stale_days)
 		for t in ready:
 			if t["id"] in idle:
@@ -1069,7 +1079,8 @@ class Store:
 			mine = [t for t in ready if t["agent"] == ag["name"]]
 			out.append({**ag, "skills": ag.get("skills", []), "mcp": ag.get("mcp", []), "ready": len(mine), "tickets": mine[:max(0, int(per_agent))]})
 		unrouted = [t for t in ready if t["agent"] is None]
-		return {"agents": out, "unrouted": unrouted[:max(0, int(per_agent))], "unrouted_count": len(unrouted), "stale": len(idle)}
+		return {"agents": out, "unrouted": unrouted[:max(0, int(per_agent))], "unrouted_count": len(unrouted), "stale": len(idle),
+		        **({"gated": gated, "claim_gate": self.config["claim_gate"]} if self.config.get("claim_gate") else {})}
 
 	def _idle(self, tickets: list[dict], days: int) -> dict:
 		"""AI-57: {id: idle days} for the todo tickets among `tickets` with no activity event and no write (`updated`) for `days` days or
@@ -1729,6 +1740,8 @@ class Store:
 					bad(claim, f"claim={claim} refused: that part waits on {', '.join(waits)}; claim a part with no open blocker")
 				elif t["owner"] in humans:
 					bad(claim, f"claim={claim} refused: that part is owned by {t['owner']} (a human)")
+				elif (gate := self._gate_refusal(t, by)):
+					bad(claim, f"claim={claim} refused: {ids[claim - 1]} {gate}")
 			if errs:
 				if parts is None and len(errs) == 1:
 					raise TicketError(errs[0].split(": ", 1)[1])  # the short form keeps its old one-problem messages
@@ -1914,6 +1927,29 @@ class Store:
 		"""The active branches that make a todo ticket read as doing (none when it is doing for another reason)."""
 		return [b for b in t.get("branches", []) if b["active"]] if t.get("status") == "todo" and t["effective_status"] == "doing" else []
 
+	def _gated(self, t: dict) -> bool:
+		"""claim_gate "tag:<tag>" is on and t lacks the tag: claim_next and work_plan pass it by (CORE-90). Off = never gated."""
+		g = self.config.get("claim_gate")
+		return bool(g) and g[4:] not in t.get("tags", [])
+
+	def _gate_refusal(self, t: dict, agent: str | None) -> str | None:
+		"""claim_gate refusal for a worker claiming t by id (CORE-90): worker = a name that resolves to a profile (profile_of, the
+		_human_only rule); a person (no profile match) is never refused. None = may claim, else "isn't marked <tag>: ask a person ..."."""
+		if not (self._gated(t) and agent and self.profile_of(agent)):
+			return None
+		tag = self.config["claim_gate"][4:]
+		return f"isn't marked {tag}: ask a person to tag it {tag}"
+
+	def gated(self) -> dict | None:
+		"""Ready tickets claim_next would hand out but for the claim_gate tag (not human-owned): {claim_gate, tag, count, ids},
+		or None when the gate is off or none wait (Needs you shows the count: the person tags the ones agents may start)."""
+		g = self.config.get("claim_gate")
+		if not g:
+			return None
+		humans = {o["name"] for o in self.config["owners"] if o.get("kind") == "human"}
+		ids = [t["id"] for t in self._board().values() if t["effective_status"] == "todo" and t.get("owner") not in humans and self._gated(t)]
+		return {"claim_gate": g, "tag": g[4:], "count": len(ids), "ids": ids} if ids else None
+
 	def _claimable(self, t: dict, live: dict, by_id: dict, profile: str | None = None, explicit: bool = False, branch: str | None = None) -> bool:
 		"""explicit = claimed by id: a ticket that reads as doing only because of a branch may be taken that way (to continue
 		that branch's work), and so may an orphaned one (doing, nobody holds it: CORE-79); claim_next never hands either out,
@@ -1956,8 +1992,9 @@ class Store:
 		"""Tools this ticket needs that a worker of `profile` reported missing (none = it may take it)."""
 		return [n["tool"] for n in t.get("needs", []) if n.get("profile") == profile]
 
-	def _unclaimable(self, t: dict, live: dict, by_id: dict, profile: str | None = None, branch: str | None = None) -> str:
-		"""Why _claimable said no, in words."""
+	def _unclaimable(self, t: dict, live: dict, by_id: dict, profile: str | None = None, branch: str | None = None,
+	                 agent: str | None = None) -> str:
+		"""Why _claimable (or, for a worker `agent`, the claim_gate) said no, in words."""
 		humans = {o["name"] for o in self.config["owners"] if o.get("kind") == "human"}
 		if (lack := self._lacks(t, profile)):
 			return f"a worker of this profile has no {', '.join(lack)} (see needs): a human gives the profile the tool, then clears needs"
@@ -1978,6 +2015,8 @@ class Store:
 				return (f"its touches overlap {o['id']}, claimed by {o['agent']}" + (f" on branch {o['branch']}" if o["branch"] else "")
 				        + f" ({', '.join(o['files'])}; that claim runs until {_iso(self._expires(live[o['id']]))} unless it heartbeats: wait_s=<seconds> waits for it)"
 				        + ("" if branch else ": if you work in your own git worktree, claim with branch=<your branch> (an overlap on another branch is only a warning)"))
+		if (gate := self._gate_refusal(t, agent)):
+			return f"it {gate}"
 		return "it isn't ready"
 
 	def worker_profile(self, agent: str) -> str | None:
@@ -2034,6 +2073,7 @@ class Store:
 		session = _session(session)
 		orphan: list[bool] = []
 		meets: list[dict] = []
+		ungated: list[bool] = []  # a person claimed by id without the claim_gate tag (CORE-90; a worker is refused)
 
 		def take():
 			live = self._live_claims()
@@ -2047,13 +2087,16 @@ class Store:
 				if tid in live:
 					raise TicketError(f"{tid} is already claimed by {live[tid]['agent']}")
 				if not self._claimable(t, live, by_id, profile, explicit=True, branch=branch):
-					why = self._unclaimable(t, live, by_id, profile, branch)
+					why = self._unclaimable(t, live, by_id, profile, branch, agent)
 					raise (Busy if why.startswith("its touches overlap") else TicketError)(f"{tid} can't be claimed: {why}")
+				if (gate := self._gate_refusal(t, agent)):
+					raise TicketError(f"{tid} {gate}")  # a worker starts only what a person marked go, by id too (CORE-90)
 				pick = t
 				orphan.append(self._orphaned(t, live))
+				ungated.append(self._gated(t))  # a person took it by id: warn
 			else:
 				ready = self.next_ready(limit=10_000, agent=profile, board=board)
-				ok = (t for t in ready if self._claimable(t, live, by_id, profile, branch=branch))
+				ok = (t for t in ready if not self._gated(t) and self._claimable(t, live, by_id, profile, branch=branch))
 				first = None
 				for t in ok:  # best ticket that meets no live claim at all; else the best one that only meets claims on other branches
 					if not self._overlaps(t, live, by_id):
@@ -2096,6 +2139,9 @@ class Store:
 		if orphan and orphan[-1]:
 			warn.append(f"{got} was doing with nobody holding it (a claim that expired or was lost, or a hand move): you took it over. "
 			            "Read previous_attempts and the latest notes first: someone may have left half-done work")
+		if ungated and ungated[-1]:
+			warn.append(f"{got} is not marked go (this board's claim_gate is {self.config['claim_gate']}): you took it by id, so claim_next "
+			            "would not have handed it out")
 		if not principal and len(humans) > 1:
 			warn.append("no principal: this board has several human owners; pass principal=<the human you work for> so the result says who answers for it")
 		near = self._doing_overlaps(t, board)
@@ -2120,6 +2166,7 @@ class Store:
 	               wait_s: float = 0, session: str | None = None) -> dict:
 		"""claim() for a worker that takes whatever is next: the claimed ticket, or, when there is none, WHY, so the worker
 		knows whether to retry: {"ticket": None, "reason": "dry"|"conflict"|"waiting", "counts": {...}, "ids": {same keys: [ticket ids]}, "orphaned": [doing ids with no live claim]}.
+		claim_gate on: ready tickets without its tag count as waiting_on_human and are also listed in `gated` (+ `claim_gate`), CORE-90.
 		conflict = ready tickets exist but their touches overlap a live claim (retry later; the reply adds `held_by` [{id, agent, files,
 		blocks, expires_at}] = the live claims in the way and `retry_after_s` = a hint, at most 60 s and never past the first of their
 		leases to end); waiting = open tickets exist but none is ready (in flight, in review, waiting on a human, blocked); dry = nothing
@@ -2140,7 +2187,7 @@ class Store:
 			profile = self.profile_of(agent)
 		humans = {o["name"] for o in self.config["owners"] if o.get("kind") == "human"}
 		ids: dict[str, list[str]] = {k: [] for k in ("in_flight", "ready_conflicting", "in_review", "waiting_on_human", "blocked")}
-		orphaned = []
+		orphaned, gated = [], []
 		for t in board.values():  # the read claim() made under the lock (read only, so no copies)
 			if t["status"] == "done" or (profile and t["agent"] != profile):
 				continue
@@ -2152,6 +2199,9 @@ class Store:
 				k = "in_review"
 			elif t.get("waiting_on") or t.get("proposed_by") or t.get("owner") in humans or self._lacks(t, profile):
 				k = "waiting_on_human"  # a missing tool waits on a human too
+			elif t["effective_status"] == "todo" and self._gated(t):
+				k = "waiting_on_human"  # ready, but no human marked it go (claim_gate): stop, don't retry (CORE-90)
+				gated.append(t["id"])
 			elif t["effective_status"] == "todo":
 				k = "ready_conflicting"
 			else:
@@ -2159,7 +2209,8 @@ class Store:
 			ids[k].append(t["id"])
 		counts = {k: len(v) for k, v in ids.items()}
 		reason = "conflict" if counts["ready_conflicting"] else "waiting" if any(counts.values()) else "dry"
-		out = {"ticket": None, "reason": reason, "counts": counts, "ids": ids, "orphaned": orphaned}
+		out = {"ticket": None, "reason": reason, "counts": counts, "ids": ids, "orphaned": orphaned,
+		       **({"gated": gated, "claim_gate": self.config["claim_gate"]} if gated else {})}
 		return {**out, **self._held_by([board[i] for i in ids["ready_conflicting"]], board, branch)} if reason == "conflict" else out
 
 	def _held_by(self, ready: list[dict], board: dict, branch: str | None = None) -> dict:

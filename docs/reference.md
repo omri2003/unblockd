@@ -282,7 +282,7 @@ unblockd **declares** what a worker should have; the agent harness (Claude Code,
 
 - **Registry rules** (checked when the config loads): a skill `path` is a text file inside the project and **not** under the tickets folder (`tickets/files/<ID>/` is writable by anyone who can attach a file); an `mcp` entry has only `hint` (one line, <= 300 chars), optional `doc` (a project path) and `required` (bool): no command, URL or env. Every agent can read this config through `board_info`, so **never put credentials in `hint`**.
 - **Levels**: `use_skills` / `use_mcp` = every ticket on the board; `agents[].skills` / `mcp` = tickets routed to that profile; a ticket's own `skills` / `mcp` (Edit form pickers, `--skill` / `--mcp` on the CLI, `create_ticket` / `update_ticket` in MCP) = just that ticket. They add up, deduped by name; a ticket cannot remove a board-level entry. Names removed from the registry later stay on old tickets and are ignored. `split` copies them.
-- **Board rules in the claim**: `context.rules` = the board's `schema`, `agent_tickets`, `review`, `humans` (human owner names), `limits` (as in `board_info`) and `components` [{key, title}] when it has an architecture, so a worker needs no `board_info` call before it creates or splits a ticket.
+- **Board rules in the claim**: `context.rules` = the board's `schema`, `agent_tickets`, `review`, `claim_gate`, `humans` (human owner names), `limits` (as in `board_info`) and `components` [{key, title}] when it has an architecture, so a worker needs no `board_info` call before it creates or splits a ticket.
 - **In the claim**: `context.capabilities` = `{skills: [{name, description, path, source: board|profile|ticket, trust: "trusted"}], mcp: [{name, hint, doc, required, source}]}`. Descriptors only: a worker reads a skill with `read_doc(path)` when it needs it. At most 8 of each, the rest named under `more`. Absent when nothing applies. `context.profile` = `{name, instructions, model}` of the routed profile. `work_plan` groups list each profile's `skills` / `mcp`.
 - **Enforcement lives in the harness**: the work loop tells a worker that if a `required` MCP server is missing from its tools it must `release` the ticket with the reason `missing capability <name>` before spending the lease.
 
@@ -365,6 +365,7 @@ Optional. Without it you get two owners (`Me`, `Claude`) and no pillars.
 | `session_tickets`, `docs_resend` | Claims per worker session before `claim_next` says stop (default 5) and how long an already-sent board / profile doc is skipped (`{"claims": 3, "minutes": 30}`); see Lean worker context. |
 | `worker_tools`, `agents[].tools` | MCP tools a worker's server exposes with `--tools worker` (default: every tool the work loop names: claim_next, claim_ticket, heartbeat, add_note, complete, release, ask_human, read_doc, get_ticket, create_ticket, create_tickets, split_ticket, update_ticket, arch_set_edge, arch_remove_edge, agents_now) and what a profile adds; see Lean worker context. |
 | `agent_tickets` | `"open"` (default): agents create ready tickets. `"propose"`: a ticket an agent creates is a proposal until a human accepts it; turn it on for boards where several people or agents create work you want to vet. |
+| `claim_gate` | `null` (default): `claim_next` hands out any ready ticket. `"tag:<tag>"` (e.g. `"tag:go"`): `claim_next`, `work_plan` and a worker's `next_ready` hand out only ready tickets with that tag, so agents start only what a person marked go. See Claim gate below. |
 
 ### Ticket schema and the proposal gate
 
@@ -385,6 +386,15 @@ Every key is optional. `prefixes` maps a prefix to a one-line meaning (80 chars)
 - No prefix and no id: a schema with exactly one prefix uses it; with several, the error lists them.
 
 **Proposal gate** (opt-in, `agent_tickets: "propose"`): a ticket created with an agent name gets `proposed_by`, is pending and cannot be claimed. It appears in **Needs you** as a *Proposal* (who proposed it, Done when, body on expand) with **Accept** (`accept_ticket`, `accept ID`, `POST tickets/<id>/accept`) and **Reject** (deletes it; an optional reason is logged). Tickets created by humans (UI, chat Create button, CLI without `--agent`, or any front door with the name of a `kind: human` owner as the agent) and split children are never proposals. The webhook reports `proposed` and `accepted`.
+
+### Claim gate: agents start only what you marked go
+
+`claim_gate: "tag:go"` (CORE-90; off by default) = you decide which ready tickets agents may start: add the tag (`go` here) to a ticket and the next `claim_next` may take it. Without the tag a ready ticket stays on the board but:
+
+- `claim_next` passes it by and counts it under `waiting_on_human` (its id in `ids.waiting_on_human` and in `gated`, plus `claim_gate`), so a worker stops and reports instead of retrying; `work_plan` leaves it out (reply `gated` = how many); MCP `next_ready(agent=)` (a worker's view) leaves it out too. A person's `next_ready` / `list` still show it.
+- `claim_ticket(id)` (CLI `claim --id`, REST `POST tickets/<id>/claim`, `split_ticket(claim=)`) refuses it for an agent (a name matching a profile): "API-1 isn't marked go: ask a person to tag it go". A person (a name matching no profile) is never refused; the reply warns "not marked go". An agent whose own claim lapsed still takes it back with heartbeat / complete (it already held it).
+- **Needs you**: `GET /api/needs` (and MCP `needs_you`) gives the board a `gated` key `{claim_gate, tag, count, ids}`; the board's Needs you panel shows the count. Tickets owned by a human are not counted (no worker takes them anyway).
+- `context.rules.claim_gate` tells a worker the gate is on. Allowed values: `null` or `"tag:<tag>"` (a tag: lowercase a-z 0-9 `: . _ -`); anything else is refused when the board loads.
 
 ### Milestones (the roadmap)
 
