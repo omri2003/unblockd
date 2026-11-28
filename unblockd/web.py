@@ -45,6 +45,8 @@ GET    files                             project file paths (no .git / node_modu
 GET    tools                             worker tool sets: {all, default, base, profiles: [{name, tools, tools_off, effective}]}
 PUT    tools                             {"base": [...], "profiles": {name: {"tools", "tools_off"}}, "by"?}  save them to unblockd.json -> the same
 GET    roadmap                           the milestones in order with progress counts, the next one, and the unscheduled counts
+GET    overlaps[?limit=]                 claims refused for overlapping touches: {pairs: [{ticket, holder, agent, files, count, first, last}], pairs_total, refusals, since}
+DELETE overlaps                          the same, then empties the counts
 GET    architecture                      the architecture folder: components (+ open tickets, counts), edges with their contracts, ticket_map, problems
 POST   architecture/components           {"key", "title", "summary"?, "paths"?: [globs], "by"?}  new note <folder>/<key>.md (the folder is created) -> the architecture payload
 PATCH  architecture/components/<key>     {"title"?, "summary"?, "paths"?, "by"?}  only the managed parts of the note change
@@ -328,6 +330,8 @@ class Handler(BaseHTTPRequestHandler):
 				return self._send(200, store.set_tools(b.get("base"), b.get("profiles") or {}, str(b.get("by") or "human")))
 			if method == "GET" and rest == ["roadmap"]:
 				return self._send(200, store.roadmap())
+			if method in ("GET", "DELETE") and rest == ["overlaps"]:  # CORE-91: claims refused for overlapping touches; DELETE = reset
+				return self._send(200, store.overlaps(reset=method == "DELETE", limit=int(q["limit"]) if q.get("limit", "").isdigit() else 20))
 			if method == "GET" and rest == ["architecture"]:
 				return self._send(200, kn.architecture(store))
 			if rest[:2] == ["architecture", "components"] and len(rest) <= 3 or rest == ["architecture", "edges"]:

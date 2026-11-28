@@ -87,6 +87,7 @@ INBOX_NOTES, INBOX_NOTE_MAX, INBOX_MAX = 10, 2000, 6000  # inbox: notes shown, c
 WAIT_MAX, WAIT_POLL_S = 120, 2.0  # claim_next(wait_s=): the longest wait, and how often it looks again (AI-46)
 LEASE_WARN_S = 180  # a reply to the holder warns when less lease than this is left
 PARENT_DEPTH = 20  # AI-59: how far up the `parent` chain a child's heartbeat renews a lead's claim (loops are refused; this only bounds the walk)
+OVERLAPS_MAX = 200  # (ticket, holder) pairs kept in the runtime doc `overlaps` (CORE-91), least recently refused dropped first
 REQUESTS_MAX = 500  # request_ids remembered per board (runtime doc `requests`), oldest dropped first (CORE-74)
 REQUEST_RE = re.compile(r"^[\w.:-]{1,100}$")
 TRANSITIONS = ("claim", "release", "complete", "question", "expired", "dropped", "rejected", "done", "answered", "deleted", "split")
@@ -1982,6 +1983,42 @@ class Store:
 				out.append({"id": other, "agent": c["agent"], "files": files, "branch": where, "apart": bool(branch and where and branch != where)})
 		return out
 
+	def _overlap_only(self, t: dict, live: dict, by_id: dict, profile: str | None, branch: str | None) -> list[dict]:
+		"""The live claims refusing t when its touches are the ONLY reason it can't be claimed (CORE-91), else []."""
+		hits = [o for o in self._overlaps(t, live, by_id, branch) if not o["apart"]]
+		return hits if hits and self._claimable({**t, "touches": []}, live, by_id, profile, branch=branch) else []
+
+	def _count_overlaps(self, refused: list[tuple[dict, list[dict]]]) -> None:
+		"""Caller holds the lock. Count claims refused for overlapping touches in the runtime doc `overlaps` (get_doc / put_doc, like
+		prs.json): one row per (ticket, holder ticket) = {ticket, holder, agent, files, count, first, last}; a repeat bumps count and
+		last and moves the row to the end, past OVERLAPS_MAX the least recently refused go. No activity event: a worker retrying a
+		conflict would flood the 5 MB log and the webhook with telemetry. Why: measure how often file-level touches block a claim."""
+		if not refused:
+			return
+		doc, now = self.backend.get_doc("overlaps"), _now()
+		for t, hits in refused:
+			for o in hits:
+				e = doc.pop(f"{t['id']} {o['id']}", None) or {"ticket": t["id"], "holder": o["id"], "count": 0, "first": now}
+				e.update(agent=o["agent"], files=o["files"], count=e["count"] + 1, last=now)
+				doc[f"{t['id']} {o['id']}"] = e
+		for k in list(doc)[:max(0, len(doc) - OVERLAPS_MAX)]:
+			doc.pop(k)
+		self.backend.put_doc("overlaps", doc)
+
+	def overlaps(self, reset: bool = False, limit: int = 20) -> dict:
+		"""Claims refused for overlapping touches (CORE-91): {pairs: the top `limit` (ticket, holder) rows by count, then latest,
+		pairs_total, refusals (sum of counts), since (first refusal kept)}. reset=True empties the doc (under the lock) and answers
+		what it held. CLI `overlaps [--reset]`, REST GET overlaps / DELETE overlaps, Remote.overlaps."""
+		def read():
+			doc = self.backend.get_doc("overlaps")
+			if reset and doc:
+				self.backend.put_doc("overlaps", {})
+			return doc
+		doc = self._locked(read) if reset else self.backend.get_doc("overlaps")
+		rows = sorted(doc.values(), key=lambda e: (e["count"], e["last"]), reverse=True)
+		return {"pairs": rows[:max(0, int(limit))], "pairs_total": len(rows), "refusals": sum(e["count"] for e in rows),
+		        "since": min((e["first"] for e in rows), default=None), **({"reset": True} if reset else {})}
+
 	@staticmethod
 	def _orphaned(t: dict, live: dict) -> bool:
 		"""doing with no live claim (claim expired before the sweep could reset it, claims.json lost, or moved by hand) and nothing else holding it back."""
@@ -2074,6 +2111,7 @@ class Store:
 		orphan: list[bool] = []
 		meets: list[dict] = []
 		ungated: list[bool] = []  # a person claimed by id without the claim_gate tag (CORE-90; a worker is refused)
+		busy: list[Busy] = []  # an overlap refusal, raised after the lock so the count it wrote is kept (a database rolls back on raise)
 
 		def take():
 			live = self._live_claims()
@@ -2086,11 +2124,16 @@ class Store:
 				t = _copy(board[tid])
 				if tid in live:
 					raise TicketError(f"{tid} is already claimed by {live[tid]['agent']}")
-				if not self._claimable(t, live, by_id, profile, explicit=True, branch=branch):
-					why = self._unclaimable(t, live, by_id, profile, branch, agent)
-					raise (Busy if why.startswith("its touches overlap") else TicketError)(f"{tid} can't be claimed: {why}")
-				if (gate := self._gate_refusal(t, agent)):
-					raise TicketError(f"{tid} {gate}")  # a worker starts only what a person marked go, by id too (CORE-90)
+				ok = self._claimable(t, live, by_id, profile, explicit=True, branch=branch)
+				why = "" if ok else self._unclaimable(t, live, by_id, profile, branch, agent)
+				if why and not why.startswith("its touches overlap"):
+					raise TicketError(f"{tid} can't be claimed: {why}")
+				if (gate := self._gate_refusal(t, agent)):  # before the overlap: waiting for that claim would not help (CORE-90)
+					raise TicketError(f"{tid} {gate}")  # a worker starts only what a person marked go, by id too
+				if why:
+					self._count_overlaps([(t, [o for o in self._overlaps(t, live, by_id, branch) if not o["apart"]])])  # CORE-91
+					busy.append(Busy(f"{tid} can't be claimed: {why}"))
+					return None, board
 				pick = t
 				orphan.append(self._orphaned(t, live))
 				ungated.append(self._gated(t))  # a person took it by id: warn
@@ -2105,7 +2148,8 @@ class Store:
 					first = first or t
 				else:
 					pick = first
-				if pick is None:
+				if pick is None:  # claim_next's "conflict": count the tickets only overlapping touches hold back (CORE-91)
+					self._count_overlaps([(t, h) for t in ready if not self._gated(t) and (h := self._overlap_only(t, live, by_id, profile, branch))])
 					return None, board
 			meets[:] = self._overlaps(pick, live, by_id, branch)
 			claims = self._claims()
@@ -2122,6 +2166,8 @@ class Store:
 			return pick["id"], {**raw, pick["id"]: fresh}  # the step's read with the write in it: no second read
 
 		got, read = self._locked(take)
+		if busy:
+			raise busy[0]
 		if not got:
 			return None, read
 		hit = _DEC.get(self._key)  # outside the lock; the claim is in claims already. Patched from the cached board (CORE-85), not stored

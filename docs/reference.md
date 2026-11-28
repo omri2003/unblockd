@@ -103,6 +103,12 @@ complete(id, agent, summary)   or   release(id, agent, reason)
   CORE-74 (backend-2 on branch core-74)"), and `claim_next` still takes tickets that overlap nothing first. The same branch, or
   a side with no branch (a holder without one: the board's branch evidence is used when exactly one active branch is linked
   to its ticket), is refused as before, and the refusal says to pass `branch` if you have your own worktree.
+- **How often touches got in the way** (CORE-91): every claim refused only because its touches overlap a live claim (`claim_next`
+  answering `conflict`, `claim_ticket` refused for an overlap, each retry too) bumps a counter per (ticket, holder ticket) in the
+  runtime doc `overlaps` (files: `tickets/.unblockd/overlaps.json`; databases: their docs table), with the files, the holder's agent,
+  `first` and `last`. No activity event and no webhook line: retries would flood both. Capped at 200 pairs (least recently refused
+  dropped). Read it with CLI `overlaps` (top pairs by count; `--reset` empties it), REST `GET overlaps` / `DELETE overlaps`. It is the
+  measure of how often file-level touches block a claim.
 - **Never a human's ticket**: tickets owned by a `kind: human` owner are skipped.
 - **Git worktrees share one lock**: when the tickets folder is inside a linked worktree (`git worktree add`), its lock, `claims.json`
   and `activity.jsonl` live in the MAIN checkout's copy of that folder (`<main>/tickets/.unblockd/`), so workers in different worktrees
@@ -599,6 +605,7 @@ python -m unblockd.cli --dir <repo>/tickets update BUG-10 --json '{"status":"don
 python -m unblockd.cli --dir <repo>/tickets update-many --file changes.json   # [{"id": "BUG-10", "changes": {"priority": "P1"}}, ...], all or nothing
 python -m unblockd.cli --dir <repo>/tickets note BUG-10 "a signed, dated finding added to the ticket's notes"
 python -m unblockd.cli --dir <repo>/tickets roadmap                          # milestones in order with progress
+python -m unblockd.cli --dir <repo>/tickets overlaps [--reset] [--limit N]   # claims refused for overlapping touches, top pairs by count
 python -m unblockd.cli --dir <repo>/tickets update BUG-10 --milestone v0.2   # - clears it
 python -m unblockd.cli --dir <repo>/tickets migrate-milestones REL-1=v0.1 REL-2=v0.2   # version epics -> milestones
 python -m unblockd.cli health                                               # remote: GET /healthz; local: the folder; exit 1 when down
@@ -645,6 +652,7 @@ GET    activity?ticket=&limit=
 POST   claim                          {"agent", "profile"?, "note"?, "principal"?}
 POST   tickets/<id>/claim|heartbeat|release|complete   {"agent", "note" | "reason" | "summary", "principal"?, "session"?}   (session: or header X-Unblockd-Session; CORE-88)
 GET    tickets/<id>/context?inline=0  docs + attached files to read before working it (?content=0: each doc's `sent`, without its text; a sent doc with 2 or more headings also gets `outline` + `outline_chars`; when a doc is too big or the budget ran out, `fits_budget` = the smallest `context_budget` in characters at which every doc would be sent)
+GET    overlaps[?limit=]              claims refused for overlapping touches, top pairs by count: {pairs: [{ticket, holder, agent, files, count, first, last}], pairs_total, refusals, since}; DELETE overlaps = the same, then empties it
 GET    knowledge                      who reads what (tickets, docs, edges with the tag / profile that sent them, rules, budget, problems)
 GET    architecture                   component notes, edges with contracts, open tickets per component, problems
 POST   architecture/components        {key, title, summary?, paths?: [globs], by?}  new note (folder created) -> the architecture payload (201)
