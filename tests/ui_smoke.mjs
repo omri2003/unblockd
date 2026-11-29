@@ -1058,6 +1058,15 @@ try {
 		await page.evaluate(() => scrollTo(0, 0));
 		await page.screenshot({ path: process.env.SHOTS ? `${process.env.SHOTS}/ui6-${w}-${theme}.png` : tmpdir() + '/ui6.png' });
 		await noOverflow('board after needs');
+		{ // New ticket (UI-10): five fields up front, the rest folded under More; the prefix is the board's usual one, not BUG
+			await page.keyboard.press('n'); await visible('#editForm', 'new ticket form');
+			const front = await page.evaluate(() => [...document.querySelectorAll('#editForm > :is(label,div)')].map((l) => l.querySelector('[id^="f-"]')?.id).filter(Boolean));
+			ok(front.join() === 'f-title,f-prefix,f-owner,f-priority,f-blocked,f-body', `[${tag}] new ticket: up front ${front}`);
+			ok(!(await page.locator('#fMore').evaluate((d) => d.open)) && (await page.locator('#fMore #f-done').count()) === 1, `[${tag}] Done when waits under a closed More`);
+			ok(await page.inputValue('#f-prefix') !== 'BUG', `[${tag}] prefix defaults to the board's own, not BUG`);
+			await noOverflow('new ticket form');
+			await page.keyboard.press('Escape');
+		}
 
 		// proposal gate + schema (second board): an agent's ticket parks in Needs you, Accept clears it; the New ticket form lists prefixes with meanings
 		const pid = JSON.parse(cliB('create', '--prefix', 'ZP', '--title', 'agent idea', '--agent', 'backend-1', '--json', '{"priority":"P2","done_when":["it works"],"body":"## Why\\nbecause"}')).id;
@@ -1081,8 +1090,11 @@ try {
 		await page.goto(base + '?board=zsecond'); await page.waitForSelector('.card', { state: 'attached' });
 		await page.keyboard.press('n');
 		await visible('select#f-prefix', 'prefix select on a schema board');
+		ok((await page.locator('#fMore #f-done').count()) === 0 && (await page.locator('#editForm > .rq-l #f-done').count()) === 1, `[${tag}] a required field (done_when) is never folded under More`);
+		ok(await page.locator('#editForm > .rq-l.rqe').first().evaluate((l) => getComputedStyle(l).borderStyle !== 'dashed'), `[${tag}] an empty required field is not drawn as an empty-state box`);
+		await page.click('#fMore > summary'); // Docs, Touches and Tags are not required here: under More
 		ok((await page.locator('#f-prefix option').allInnerTexts()).includes('ZP — proposed work'), `[${tag}] prefix options should show their meaning`);
-		ok((await page.locator('#editForm .rq-l.empty').count()) >= 1, `[${tag}] empty required fields should be highlighted`);
+		ok((await page.locator('#editForm .rq-l.rqe').count()) >= 1, `[${tag}] empty required fields should be highlighted`);
 		// CORE-77: a title like an open ticket's names that ticket above the form before Save (POST tickets/hints, nothing written)
 		const twin = await page.evaluate(() => fetch('/api/b/zsecond/tickets').then((r) => r.json()).then((a) => a.find((t) => t.status !== 'done' && /^\w+ \w+ \w+/.test(t.title))));
 		await page.fill('#f-title', twin.title);
@@ -1114,10 +1126,13 @@ try {
 		ok((await page.locator('#f-tags .pc').evaluateAll(c => c.map(x => x.dataset.id))).join() === 'chore,fresh,tag', `[${tag}] tags chips`);
 		await noOverflow('new ticket form on a schema board');
 		await page.selectOption('#f-priority', 'P2'); await page.selectOption('#f-prefix', 'ZQ');
-		await page.click('#editForm button[type=submit]');
+		await page.press('#f-done', 'Control+Enter'); // UI-10: Ctrl+Enter saves from a textarea
 		await page.waitForFunction(() => document.querySelector('#drawer h2')?.textContent !== 'New ticket', null, { timeout: 5000 });
 		const made = await page.evaluate(() => fetch('/api/b/zsecond/tickets').then((r) => r.json()).then((a) => a.find((t) => t.title === 'picker ticket')));
 		ok(made && made.docs.join() === 'docs/guide.md,docs/new/**/*.md,AGENT_POLICY.md' && made.touches.join() === 'src/not-yet.py,docs/guide.md' && made.tags.join() === 'chore,fresh,tag', `[${tag}] saved lists: ${JSON.stringify(made)}`);
+		await page.keyboard.press('Escape');
+		await page.keyboard.press('n'); await visible('select#f-prefix', 'new ticket form again');
+		ok(await page.inputValue('#f-prefix') === 'ZQ', `[${tag}] the prefix of the last ticket made is remembered (UI-10)`);
 		await page.keyboard.press('Escape');
 
 		ok(!errs.length, `[${tag}] browser errors:\n  ` + errs.join('\n  '));

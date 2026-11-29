@@ -39,6 +39,9 @@
 - Python 3.10 and 3.11: `unblockd` imports again (one error message used an f-string only 3.12 can parse); CI now compiles everything on 3.10 (CORE-89).
 - Board: Show them on the "no agent profile takes" notice (the Unrouted filter) lists only the tickets the notice counts, not person-owned or done ones too (UI-107).
 
+### Changed
+- New ticket form: Title, prefix, Owner, Priority, Blocked by and Details up front, the rest under **More fields** (a schema board's required fields stay up front); the prefix is the one you used last on the board instead of `BUG`; `Ctrl/Cmd+Enter` saves the form from any field. An empty required field no longer turns into a dashed empty-state box (UI-10).
+
 ## v0.2.0 (2026-11-22)
 
 79 pull requests since v0.1.0. Drafted with `scripts/release_notes.py v0.1.0`, then edited (docs/releasing.md).

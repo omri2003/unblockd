@@ -131,7 +131,7 @@ a.btn{display:inline-block;text-decoration:none}
 .nttl[aria-expanded=true]::after{transform:rotate(-135deg);margin-bottom:-.05em}
 .nd-bl{font-size:.78rem;color:var(--muted)} .why.park{color:var(--muted)}
 .nd-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;font-size:.9rem} .nd-h time,.nd-age{color:var(--muted);font-size:.8rem;margin-left:auto}
-.rq{color:var(--amber)} form.edit .rq-l.empty :is(input,select,textarea){border-color:var(--amber)}
+.rq{color:var(--amber)} form.edit .rq-l.rqe :is(input,select,textarea){border-color:var(--amber)} /* not .empty: that is the empty-state box (dashed, centred) */
 .nb{font-size:.72rem;font-weight:800;border:1px solid currentColor;border-radius:3px;padding:0 5px;color:var(--slate)} .nb.r{color:var(--plum)} .nb.s{color:var(--amber)}
 .nd-q{font-size:.9rem;color:var(--muted);margin:2px 0 0;overflow-wrap:anywhere}
 .nr:not(.open) .nd-q{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;cursor:pointer}
@@ -392,6 +392,8 @@ kbd{font-family:var(--mono);font-size:.82rem;background:var(--sunk);border:1px s
 
 form.edit{display:grid;gap:10px;grid-template-columns:1fr 1fr}
 form.edit .full{grid-column:1/-1}
+form.edit .fmg{display:grid;gap:10px;grid-template-columns:1fr 1fr;padding-top:10px} /* UI-10: New ticket's More fields keep the form's two-column grid */
+.fmore>summary{cursor:pointer;font-size:.85rem;font-weight:600;padding:6px 0} .fmore>summary .hint{margin-left:4px} .fmore[open]>summary .hint{display:none}
 .cchip{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:99px;padding:0 8px;font:inherit;font-size:.78rem;font-weight:600;cursor:pointer;line-height:1.5} .cchip:hover{border-color:var(--jade);color:var(--jade)} .cchip.der{border-style:dashed;font-weight:400}
 .pick{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:5px} .pcs{display:contents}
 .pc{max-width:100%;overflow-wrap:anywhere;display:inline-flex;align-items:center;gap:3px;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:1px 3px 1px 9px;font-size:.82rem;font-weight:600}
@@ -402,7 +404,7 @@ form.edit .pick .pq{flex:1 1 140px}
 .pl li{padding:5px 8px;border-radius:5px;cursor:pointer;font-size:.85rem;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} .pl li:hover,.pl li.on{background:var(--sunk)} .pl li.dn{opacity:.55} .pl li b{margin-right:6px} .pl li.none{cursor:default;color:var(--muted);white-space:normal}
 .bulk .pick .pq{width:130px;max-width:150px}
 form.edit .lbl{display:grid;gap:4px;font-size:.85rem;font-weight:600}
-form.edit label{display:grid;gap:4px;font-size:.85rem;font-weight:600}
+form.edit label{display:grid;gap:4px;font-size:.85rem;font-weight:600;align-content:end} /* end: a half-width field beside one with a hint line keeps its input on the same line */
 form.edit input,form.edit select,form.edit textarea{border:1px solid var(--line);background:var(--paper);border-radius:var(--r);padding:7px 9px;font-weight:400;min-width:0}
 form.edit textarea{min-height:220px;resize:vertical;font-family:var(--mono);font-size:.86rem}
 /* CORE-77 / CORE-78 / AI-39: what create would add, shown while you type (POST tickets/hints) */
@@ -417,7 +419,7 @@ form.edit textarea{min-height:220px;resize:vertical;font-family:var(--mono);font
 .formrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .msg{font-size:.88rem;color:var(--muted)} .msg.err{color:var(--cinnabar)}
 .hint{color:var(--muted);font-weight:400;font-size:.78rem}
-@media (max-width:480px){form.edit{grid-template-columns:1fr}}
+@media (max-width:480px){form.edit,form.edit .fmg{grid-template-columns:1fr}}
 /* view switch + graph. Graph = Obsidian-style force layout: arrows point from
    the blocker to what it blocks, and blockers drift left of what they block. */
 .trow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -956,6 +958,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
     <dt><kbd>t</kbd></dt><dd>Cycle the theme: System, Light, Dark</dd>
     <dt><kbd>?</kbd></dt><dd>Show or hide this list</dd>
     <dt><kbd>Shift</kbd> / <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + click</dt><dd>Select cards for bulk edit (status, owner, priority, tags, parent)</dd>
+    <dt><kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>Enter</kbd></dt><dd>Save the ticket form from any field; send a note, answer or reason</dd>
     <dt><kbd>Esc</kbd></dt><dd>Close a panel, clear a selection, cancel a link</dd>
   </dl>
   <h3>Priority</h3>
@@ -1968,40 +1971,43 @@ async function loadActs(id){
   ACTS.set(id,html); const cur=$('acts'); if(cur&&cur.dataset.for===id) cur.innerHTML=html;
 }
 function editForm(t){
-  const isNew=!t, p0=CFG.schema?qaPrefix():'BUG'; t=t||{status:'todo',owner:[...HUMAN][0]||CFG.owners[0].name,priority:'P2',blocked_by:[],body:'',title:'',section:'',waiting_on:'',pillar:PILLARS.includes(p0)?p0:null}; // CORE-82: a prefix that is a pillar key picks that pillar
+  const isNew=!t, p0=qaPrefix(); t=t||{status:'todo',owner:[...HUMAN][0]||CFG.owners[0].name,priority:'P2',blocked_by:[],body:'',title:'',section:'',waiting_on:'',pillar:PILLARS.includes(p0)?p0:null}; // CORE-82: a prefix that is a pillar key picks that pillar
   editing=true;
   const SC=isNew?CFG.schema:null, RQ=new Set(SC?.required||[]), R=f=>RQ.has(f)?' rq-l':'', S=f=>RQ.has(f)?'<b class="rq" title="Required by this board\'s schema"> *</b>':'';
   const opt=(vals,cur)=>vals.map(([v,l])=>`<option value="${esc(v)}" ${String(cur??'')===v?'selected':''}>${esc(l)}</option>`).join('');
+  const keys0=['prefix','title','status','owner','priority','pillar','ms','step','section','done','touches','docs','tags','blocked','comp','skills','mcp','waiting','body'];
+  const F={prefix:`${isNew?(SC?.prefixes?`<label for="f-prefix">ID prefix <span class="hint">this board's prefixes</span><select id="f-prefix">${Object.entries(SC.prefixes).map(([k,m])=>`<option value="${esc(k)}"${k===qaPrefix()?' selected':''}>${esc(k)} — ${esc(m)}</option>`).join('')}</select></label>`:`<label for="f-prefix">ID prefix <span class="hint">next free number is picked</span><input id="f-prefix" list="dl-prefix" value="${esc(qaPrefix())}" pattern="[A-Z0-9]+" required>${prefixDl('dl-prefix')}</label>`):''}`,
+    title:`<label class="full" for="f-title">Title<input id="f-title" required maxlength="200" value="${esc(t.title)}"></label>${isNew?'<div class="full fsim" id="fSim" role="status" hidden></div>':''}`,
+    status:`<label for="f-status">Status<select id="f-status">${opt(COLS,t.status)}</select></label>`,
+    owner:`<label class="${R('owner').trim()}" for="f-owner"><span class="lt">Owner${S('owner')}</span><select id="f-owner">${opt(CFG.owners.map(o=>[o.name,o.name]),t.owner)}</select></label>`,
+    priority:`<label class="full${R('priority')}" for="f-priority"><span class="lt">Priority${S('priority')}</span><select id="f-priority">${opt(PLAB,t.priority)}</select></label>`,
+    pillar:`<label class="${R('pillar').trim()}" for="f-pillar" title="The kind of work: one per ticket (prefix, colour, which agent)"><span class="lt">${esc(CFG.pillar_label)}${S('pillar')}</span><select id="f-pillar"${isNew&&t.pillar?' data-auto="1"':''}>${opt([['','None'],...PILLARS.map(p=>[p,pname(p)]),...(t.pillar&&!PILLARS.includes(t.pillar)?[[t.pillar,t.pillar]]:[])],t.pillar)}</select></label>`,
+    ms:`${MSL().length||t.milestone?`<label class="full" for="f-ms" title="The roadmap version it ships in">Milestone <span class="hint">the roadmap version it ships in</span><select id="f-ms">${opt([['','Unscheduled'],...MSL().map(m=>[m.key,m.title+(m.closed?' (closed)':'')]),...(t.milestone&&!MSL().some(m=>m.key===t.milestone)?[[t.milestone,t.milestone]]:[])],t.milestone)}</select></label>`:''}`,
+    step:`<label for="f-step">Pillar step<input id="f-step" type="number" min="1" value="${esc(t.pillar_step??'')}"></label>`,
+    section:`<label class="full" for="f-section">Section <span class="hint">pick one used on this board or type a new one</span><input id="f-section" maxlength="80" list="dl-section" value="${esc(t.section)}"><datalist id="dl-section">${[...new Set(T.map(x=>x.section).filter(Boolean))].sort().map(x=>`<option value="${esc(x)}">`).join('')}</datalist></label>`,
+    done:`<label class="full${R('done_when')}" for="f-done"><span class="lt">Done when${S('done_when')} <span class="hint">one acceptance criterion per line: the bar an agent must meet and answer in its summary</span></span><textarea id="f-done" rows="3">${esc((t.done_when||[]).join('\n'))}</textarea></label>`,
+    touches:`<div class="full lbl${R('touches')}"><span class="lt">Touches${S('touches')} <span class="hint">files, folders or globs the work edits; pick one or type a path (even a new one) and press Enter; claims never overlap</span></span>${pickHtml('f-touches',t.touches||[],{free:'touches',ph:'Search files or type a path…',label:'Touches: search files or type a path'})}</div><div class="full fh" id="fSugT" hidden></div>`,
+    docs:`<div class="full lbl${R('docs')}"><span class="lt">Docs${S('docs')} <span class="hint">docs, folders or globs an agent should read; pick one or type a path and press Enter (e.g. <code>docs/notes/combat/</code>)</span></span>${pickHtml('f-docs',t.docs||[],{free:'docs',ph:'Search docs or type a path…',label:'Docs: search docs or type a path'})}</div><div class="full fh fdw" id="fDocW" role="status" hidden></div>`,
+    tags:`<div class="full lbl"><span class="lt">Tags <span class="hint">pick or type a new one; <code>agent:name</code> sends it to that agent</span></span>${pickHtml('f-tags',t.tags||[],{free:'tags',ws:1,ph:'Search or add a tag…',label:'Tags: search or add a tag'})}</div>`,
+    blocked:`<div class="full lbl"><span class="lt">Blocked by <span class="hint">search by id or title</span></span>${pickHtml('f-blocked',t.blocked_by,{skip:t.id})}</div>`,
+    comp:`${COMPS().length?`<div class="full lbl"><span class="lt">Components <span class="hint">the parts of the system it changes; can be several</span></span>${pickHtml('f-comp',t.components||[],{comp:1})}</div>`:''}`,
+    skills:`${Object.keys(CFG.skills||{}).length?`<div class="full lbl"><span class="lt">Skills <span class="hint">registered in unblockd.json; the worker loads them on top of the board's</span></span>${pickHtml('f-skills',t.skills||[],{reg:'skills'})}</div>`:''}`,
+    mcp:`${Object.keys(CFG.mcp||{}).length?`<div class="full lbl"><span class="lt">MCP servers <span class="hint">registered in unblockd.json; the worker's harness must provide them</span></span>${pickHtml('f-mcp',t.mcp||[],{reg:'mcp'})}</div>`:''}`,
+    waiting:`<label class="full" for="f-waiting">Waiting on<input id="f-waiting" maxlength="1000" value="${esc(t.waiting_on)}"></label>`,
+    body:`<label class="full${R('body')}" for="f-body"><span class="lt">Details${S('body')} <span class="hint">blank line = new paragraph, \`code\`, **bold**</span></span><textarea id="f-body">${esc(t.body||(SC?.body_template||''))}</textarea></label>`};
+  // UI-10: a new ticket shows the few fields a person fills every time; the rest folds under More. A schema board's required fields never hide there
+  const NEED={pillar:'pillar',done:'done_when',touches:'touches',docs:'docs'}, front=isNew?['title','prefix','owner','priority','blocked',...Object.keys(NEED).filter(k=>RQ.has(NEED[k])),'body']:keys0, more=isNew?keys0.filter(k=>!front.includes(k)&&F[k]):[];
+  const NAMES={status:'status',pillar:CFG.pillar_label.toLowerCase(),ms:'milestone',step:'pillar step',section:'section',done:'done when',touches:'touches',docs:'docs',tags:'tags',comp:'components',skills:'skills',mcp:'MCP servers',waiting:'waiting on'};
   openDrawer(`<div class="dhead"><h2 id="dTitle" style="margin:0">${isNew?'New ticket':'Edit '+esc(t.id)}</h2><span class="sp"><button type="button" class="btn ghost" data-close>Cancel</button></span></div>
   <form class="edit" id="editForm" data-id="${isNew?'':esc(t.id)}" data-rev="${isNew?'':t.rev}">
-    ${isNew?(SC?.prefixes?`<label for="f-prefix">ID prefix <span class="hint">this board's prefixes</span><select id="f-prefix">${Object.entries(SC.prefixes).map(([k,m])=>`<option value="${esc(k)}"${k===qaPrefix()?' selected':''}>${esc(k)} — ${esc(m)}</option>`).join('')}</select></label><span></span>`:`<label for="f-prefix">ID prefix <span class="hint">next free number is picked</span><input id="f-prefix" list="dl-prefix" value="${esc(CFG.schema?qaPrefix():'BUG')}" pattern="[A-Z0-9]+" required>${prefixDl('dl-prefix')}</label><span></span>`):''}
-    <label class="full" for="f-title">Title<input id="f-title" required maxlength="200" value="${esc(t.title)}"></label>
-    ${isNew?'<div class="full fsim" id="fSim" role="status" hidden></div>':''}
-    <label for="f-status">Status<select id="f-status">${opt(COLS,t.status)}</select></label>
-    <label class="${R('owner').trim()}" for="f-owner">Owner${S('owner')}<select id="f-owner">${opt(CFG.owners.map(o=>[o.name,o.name]),t.owner)}</select></label>
-    <label class="full${R('priority')}" for="f-priority">Priority${S('priority')}<select id="f-priority">${opt(PLAB,t.priority)}</select></label>
-    <label class="${R('pillar').trim()}" for="f-pillar" title="The kind of work: one per ticket (prefix, colour, which agent)">${esc(CFG.pillar_label)}${S('pillar')}<select id="f-pillar"${isNew&&t.pillar?' data-auto="1"':''}>${opt([['','None'],...PILLARS.map(p=>[p,pname(p)]),...(t.pillar&&!PILLARS.includes(t.pillar)?[[t.pillar,t.pillar]]:[])],t.pillar)}</select></label>
-    ${MSL().length||t.milestone?`<label class="full" for="f-ms" title="The roadmap version it ships in">Milestone <span class="hint">the roadmap version it ships in</span><select id="f-ms">${opt([['','Unscheduled'],...MSL().map(m=>[m.key,m.title+(m.closed?' (closed)':'')]),...(t.milestone&&!MSL().some(m=>m.key===t.milestone)?[[t.milestone,t.milestone]]:[])],t.milestone)}</select></label>`:''}
-    <label for="f-step">Pillar step<input id="f-step" type="number" min="1" value="${esc(t.pillar_step??'')}"></label>
-    <label class="full" for="f-section">Section <span class="hint">pick one used on this board or type a new one</span><input id="f-section" maxlength="80" list="dl-section" value="${esc(t.section)}"><datalist id="dl-section">${[...new Set(T.map(x=>x.section).filter(Boolean))].sort().map(x=>`<option value="${esc(x)}">`).join('')}</datalist></label>
-    <label class="full${R('done_when')}" for="f-done">Done when${S('done_when')} <span class="hint">one acceptance criterion per line: the bar an agent must meet and answer in its summary</span><textarea id="f-done" rows="3">${esc((t.done_when||[]).join('\n'))}</textarea></label>
-    <div class="full lbl${R('touches')}"><span class="lt">Touches${S('touches')} <span class="hint">files, folders or globs the work edits; pick one or type a path (even a new one) and press Enter; claims never overlap</span></span>${pickHtml('f-touches',t.touches||[],{free:'touches',ph:'Search files or type a path…',label:'Touches: search files or type a path'})}</div>
-    <div class="full fh" id="fSugT" hidden></div>
-    <div class="full lbl${R('docs')}"><span class="lt">Docs${S('docs')} <span class="hint">docs, folders or globs an agent should read; pick one or type a path and press Enter (e.g. <code>docs/notes/combat/</code>)</span></span>${pickHtml('f-docs',t.docs||[],{free:'docs',ph:'Search docs or type a path…',label:'Docs: search docs or type a path'})}</div>
-    <div class="full fh fdw" id="fDocW" role="status" hidden></div>
-    <div class="full lbl"><span class="lt">Tags <span class="hint">pick or type a new one; <code>agent:name</code> sends it to that agent</span></span>${pickHtml('f-tags',t.tags||[],{free:'tags',ws:1,ph:'Search or add a tag…',label:'Tags: search or add a tag'})}</div>
-    <div class="full lbl"><span class="lt">Blocked by <span class="hint">search by id or title</span></span>${pickHtml('f-blocked',t.blocked_by,{skip:t.id})}</div>
-    ${COMPS().length?`<div class="full lbl"><span class="lt">Components <span class="hint">the parts of the system it changes; can be several</span></span>${pickHtml('f-comp',t.components||[],{comp:1})}</div>`:''}
-    ${Object.keys(CFG.skills||{}).length?`<div class="full lbl"><span class="lt">Skills <span class="hint">registered in unblockd.json; the worker loads them on top of the board's</span></span>${pickHtml('f-skills',t.skills||[],{reg:'skills'})}</div>`:''}
-    ${Object.keys(CFG.mcp||{}).length?`<div class="full lbl"><span class="lt">MCP servers <span class="hint">registered in unblockd.json; the worker's harness must provide them</span></span>${pickHtml('f-mcp',t.mcp||[],{reg:'mcp'})}</div>`:''}
-    <label class="full" for="f-waiting">Waiting on<input id="f-waiting" maxlength="1000" value="${esc(t.waiting_on)}"></label>
-    <label class="full${R('body')}" for="f-body">Details${S('body')} <span class="hint">blank line = new paragraph, \`code\`, **bold**</span><textarea id="f-body">${esc(t.body||(SC?.body_template||''))}</textarea></label>
-    <div class="full formrow"><button class="btn" type="submit">${isNew?'Create ticket':'Save changes'}</button>${isNew?'':'<button class="btn danger" type="button" data-delete>Delete</button>'}<span class="msg" id="fMsg" role="status"></span></div>
+    ${front.map(k=>F[k]).join('')}
+    ${more.length?`<details class="full fmore" id="fMore"><summary>More fields <span class="hint">${esc(more.map(k=>NAMES[k]).join(', '))}</span></summary><div class="fmg">${more.map(k=>F[k]).join('')}</div></details>`:''}
+    <div class="full formrow"><button class="btn" type="submit" title="Ctrl/Cmd+Enter from any field">${isNew?'Create ticket':'Save changes'}</button>${isNew?'':'<button class="btn danger" type="button" data-delete>Delete</button>'}<span class="msg" id="fMsg" role="status"></span></div>
   </form>`);
   $('f-title').focus(); markReq(); loadFiles();
 }
 function markReq(){ // schema-required fields that are still empty get an amber border; submitting is still allowed
-  document.querySelectorAll('#editForm .rq-l').forEach(l=>l.classList.toggle('empty',l.querySelector('.pick')?!l.querySelector('.pc'):!l.querySelector('input,select,textarea').value.trim()));
+  document.querySelectorAll('#editForm .rq-l').forEach(l=>l.classList.toggle('rqe',l.querySelector('.pick')?!l.querySelector('.pc'):!l.querySelector('input,select,textarea').value.trim()));
   hintsSoon(); // a chip came or went (every picker change calls markReq)
 }
 // CORE-77 / CORE-78 / AI-39: while the form is open, ask what create / update would add (POST tickets/hints, nothing is written):
@@ -2189,6 +2195,7 @@ document.addEventListener('toggle',e=>{ // toggle doesn't bubble: capture. Remem
   flushPaint();
 },true);
 document.addEventListener('keydown',e=>{ if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&e.target.matches?.('textarea[data-draft]')){ e.preventDefault(); e.target.form?.requestSubmit(); } }); // Enter is a newline in the long answer box
+document.addEventListener('keydown',e=>{ if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&e.target.closest?.('#editForm')){ e.preventDefault(); $('editForm').requestSubmit(); } }); // UI-10: the ticket form saves from any field, Details and Done when too (a picker turns typed text into a chip first: its own handler runs in capture)
 document.addEventListener('input',e=>{ const k=e.target.dataset?.draft; if(k) DRAFTS[k]=e.target.value; if(e.target.matches?.('textarea[data-draft]')) growTa(e.target); if(e.target.closest?.('#splitForm')) SPLITD={text:$('sp-t').value,seq:$('sp-seq').checked}; });
 document.addEventListener('submit',e=>{ if(e.target.dataset.nform){e.preventDefault();submitNeeds(e.target);return;}
   if(e.target.dataset.aform){e.preventDefault();archSubmit(e.target);return;}
