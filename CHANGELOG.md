@@ -45,6 +45,10 @@
 ### Changed
 - "While you were away" is grouped on the server (`GET digest?since=`, CLI `digest --since`), so every device and teammate sees the same digest for the same window. Its bar picks the window: Last visit, 24 h or Since Mon (Last visit = when this browser last dismissed it).
 
+### Fixed
+- A link with `?parent=ID`, and the remembered Parent filter, no longer drop the filter on load (it was reset before the tickets arrived).
+- Phone (<= 600px): the Filters panel opens right under its button and shows every row whole (the page scrolls when it is longer than the screen), so tapping a chip no longer moves it; filter pills are 44px tap targets on touch screens.
+
 ## v0.2.0 (2026-11-22)
 
 79 pull requests since v0.1.0. Drafted with `scripts/release_notes.py v0.1.0`, then edited (docs/releasing.md).

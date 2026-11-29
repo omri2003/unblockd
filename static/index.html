@@ -296,7 +296,7 @@ a.btn{display:inline-block;text-decoration:none}
 .tabs{display:none}
 @media (max-width:1100px){.board{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:600px){.board{grid-template-columns:1fr}
-  .bar{position:relative;z-index:6} .bar>#depSeg{flex:1 1 100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none} .bar .chip{flex:none;padding:6px 12px} .bar>#depSeg{overflow:visible} #depSeg .vico{flex:1;justify-content:center} .fpanel{position:static} .fbody{left:0;right:0;width:auto;max-height:70vh;overflow-y:auto} .bar .fpanel summary{padding:8px 14px}
+  .bar{position:relative;z-index:6} .bar>#depSeg{flex:1 1 100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none} .bar .chip{flex:none;padding:6px 12px} .bar>#depSeg{overflow:visible} #depSeg .vico{flex:1;justify-content:center} .fpanel{position:static} .fbody{left:0;right:0;width:auto;max-height:none;overflow:visible} .fpanel>.fbody{top:auto;margin-top:8px} /* UI-25: right under Filters (static position), over the pills, so a chip that adds a pill no longer moves the panel */ .bar .fpanel summary{padding:8px 14px}
   .btn{padding:8px 14px} .card{padding:10px}
   #kbBtn{display:none} /* no keyboard on a phone */
   header{position:relative} #bpanel{position:static} #bpanel .sbody{left:0;right:0;width:auto} .bi{padding:13px 12px;font-size:1rem}
@@ -718,7 +718,7 @@ i.c-done{background:var(--jade)} i.c-review{background:var(--plum)} i.c-doing{ba
   .mcon li{display:grid;grid-template-columns:2.2em minmax(0,1fr);gap:0 4px} .mcon .dir{color:var(--muted);font-size:.74rem;padding-top:2px} .mcon .ctr{grid-column:2}
 }
 /* touch: 44px targets (UX-5); desktop and the compact density keep their sizes */
-@media (pointer:coarse){.rqd>summary{min-height:44px;display:inline-flex;align-items:center} .btn,.chip,.vico,#bsum,.tab,.nbadge,.npanel button,aside .chip,.dchev,.dsr,.dsb,.dg-sx{min-height:44px;min-width:44px} .dsec>summary{min-height:44px;display:inline-flex;align-items:center} .btn.sm{min-height:44px} .chip{display:inline-flex;align-items:center;justify-content:center} #bpanel summary{display:inline-flex;align-items:center} .npanel button{display:inline-flex;align-items:center;justify-content:center}}
+@media (pointer:coarse){.rqd>summary{min-height:44px;display:inline-flex;align-items:center} .btn,.chip,.vico,#bsum,.tab,.nbadge,.npanel button,aside .chip,.dchev,.dsr,.dsb,.dg-sx,#pills .pill{min-height:44px;min-width:44px} .dsec>summary{min-height:44px;display:inline-flex;align-items:center} .btn.sm{min-height:44px} .chip{display:inline-flex;align-items:center;justify-content:center} #bpanel summary{display:inline-flex;align-items:center} .npanel button{display:inline-flex;align-items:center;justify-content:center}}
 /* Elevated surfaces (dev/premium-look trial): white raised cards and controls on a quiet page, hairline borders, soft shadows,
    rounder corners; segmented controls are a grey track with a raised white pill. Overrides only, so the trial reverts as one block. */
 .bar{border-block:0;padding:10px 0;background:color-mix(in srgb,var(--paper) 88%,transparent);backdrop-filter:blur(10px)}
@@ -1235,7 +1235,7 @@ function renderBar(){
   renderSettings();
   $('agentSeg').hidden=!CFG.agents?.length;
   if(CFG.agents?.length) chips($('agentSeg'),[['ALL','Any agent'],...CFG.agents.map(a=>[esc(a.name),esc(a.name)]),['NONE','Unrouted']],state.agent,'agent');
-  const ps=T.filter(t=>t.children?.length).map(t=>t.id); if(state.parent!=='ALL'&&!ps.includes(state.parent)) state.parent='ALL'; // the parent is gone: don't hide everything
+  const ps=T.filter(t=>t.children?.length).map(t=>t.id); if(LOADED&&state.parent!=='ALL'&&!ps.includes(state.parent)) state.parent='ALL'; // the parent is gone: don't hide everything (only once tickets arrived: init renders with T empty, which dropped every ?parent= link and the remembered choice, UI-25)
   $('parentSeg').hidden=!ps.length; if(ps.length) chips($('parentSeg'),[['ALL','Any'],...ps.map(id=>[esc(id),esc(id)])],state.parent,'parent');
   const cs=COMPS(); if(state.comp!=='ALL'&&(MV.data||!CFG.architecture)&&!cs.some(c=>c.key===state.comp)) state.comp='ALL'; // the component is gone: do not hide everything
   $('compSeg').hidden=!cs.length; if(cs.length) chips($('compSeg'),[['ALL','Any'],...cs.map(c=>[esc(c.key),esc(c.title)])],state.comp,'comp');
@@ -2204,7 +2204,7 @@ document.addEventListener('toggle',e=>{ // toggle doesn't bubble: capture. Remem
   if(d.id==='kn'&&BY.get(openId)?.status!=='review') store.set('knOpen',d.open);
   if(d.id==='apanel'&&d.open){ loadAgents(); if(AP.tab==='tools') loadTools(); }
   if(d.id==='bpanel'&&d.open) $('bbody').querySelector('[aria-current=true]')?.focus();
-  if(d.matches('.fpanel,.spanel')){const b=d.querySelector('.fbody');b.style.translate='';if(d.open){const r=b.getBoundingClientRect();b.style.translate=(r.left<16?16-r.left:Math.min(0,innerWidth-16-r.right))+'px';}}
+  if(d.matches('.fpanel,.spanel')){const b=d.querySelector('.fbody');b.style.translate='';if(d.open){const r=b.getBoundingClientRect();b.style.translate=(r.left<16?16-r.left:Math.min(0,innerWidth-16-r.right))+'px';}} // phone: no inner scroll, every row shows and the page scrolls past it (UI-25: a scrolled panel cut its top row in half)
   flushPaint();
 },true);
 document.addEventListener('keydown',e=>{ if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&e.target.matches?.('textarea[data-draft]')){ e.preventDefault(); e.target.form?.requestSubmit(); } }); // Enter is a newline in the long answer box

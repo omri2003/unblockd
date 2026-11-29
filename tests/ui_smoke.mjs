@@ -1,5 +1,6 @@
 // UI smoke test: python server on a copy of example/, headless Chromium, 2 viewports x 2 themes.
 // Local: NODE_PATH=$(npm root -g) node tests/ui_smoke.mjs   (CI: npm i --no-save playwright)
+// PW_BROWSER=firefox|webkit runs it in that engine (needs `npx playwright install firefox webkit`; UI-25: not run yet, CI runs Chromium); PW_CHANNEL=msedge|chrome = an installed Chromium
 import { createRequire } from 'node:module';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtemp, cp, readFile, writeFile, readdir, rm, mkdir } from 'node:fs/promises';
@@ -8,7 +9,9 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const { chromium } = createRequire(import.meta.url)('playwright'); // require, not import: ESM ignores NODE_PATH
+const PW = createRequire(import.meta.url)('playwright'); // require, not import: ESM ignores NODE_PATH
+const ENGINE = process.env.PW_BROWSER || 'chromium';
+if (!['chromium', 'firefox', 'webkit'].includes(ENGINE)) { console.error('UI SMOKE FAIL: PW_BROWSER must be chromium, firefox or webkit, not ' + ENGINE); process.exit(1); }
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
 // the board refetches when its tab becomes visible again: fire that instead of waiting for the 4 s poll, wait for the reply and a frame to render it
 const backOnTab = async (page) => {
@@ -80,7 +83,8 @@ try {
 	}
 
 	// 3+4. every viewport x theme
-	browser = await chromium.launch(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}); // PW_CHANNEL=chrome: an installed Chrome instead of Playwright's own build
+	browser = await PW[ENGINE].launch(ENGINE === 'chromium' && process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}); // PW_CHANNEL=chrome: an installed Chrome instead of Playwright's own build
+	if (ENGINE === 'firefox') { const nc = browser.newContext.bind(browser); browser.newContext = ({ isMobile, ...o } = {}) => nc(o); } // Firefox has no isMobile: touch (hasTouch) stays
 	for (const [w, h] of [[1400, 900], [390, 844]]) for (const theme of ['light', 'dark']) {
 		const tag = `${w}px/${theme}`;
 		const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme });
@@ -1204,6 +1208,46 @@ try {
 		await page.click('#prioSeg [data-prio=P0]');
 		await W(page, () => location.search === '', 'wait');
 		ok0(!errs.length, 'url: browser errors ' + errs.join('; '));
+		await ctx.close();
+	}
+	// 4b2. URL-defined filters at 390px, light and dark (UI-25): every param survives load (?parent= used to be dropped before /tickets arrived), pills wrap
+	// with no overflow and are 44px on touch, the Filters panel opens under its button, shows every row (no inner scroll that cuts a row) and stays put while a chip adds a pill
+	for (const theme of ['light', 'dark']) {
+		const ok0 = (c, msg) => { if (!c) throw new Error(`url 390/${theme}: ${msg}`); };
+		const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: theme, hasTouch: true, isMobile: true });
+		await ctx.addInitScript((t) => { try { localStorage.setItem('theme', JSON.stringify(t)); } catch {} }, theme);
+		const page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page;
+		const errs = []; page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
+		await page.goto(base + '?parent=DOC-1&layout=list');
+		await page.waitForSelector('#board .lrow');
+		const rows = await page.evaluate(() => [...document.querySelectorAll('#board .lrow')].map((r) => r.dataset.open));
+		ok0(rows.length === 2 && new URL(page.url()).searchParams.get('parent') === 'DOC-1', `?parent=DOC-1 should keep the filter and list the 2 parts, got ${rows} (${page.url()})`);
+		const Q = { q: 'part', owner: 'Claude', priority: 'P0,P1', agent: 'frontend', parent: 'DOC-1', comp: 'web-ui', milestone: 'v0.1', show: 'paths' };
+		await page.goto(base + '?' + new URLSearchParams(Q)); await page.waitForSelector('#board');
+		await page.waitForFunction(() => !document.getElementById('compSeg').hidden); // /architecture has arrived: the Component pill has its title
+		const sp = new URL(page.url()).searchParams;
+		ok0(Object.entries(Q).every(([k, v]) => sp.get(k) === v), `a param was dropped on load: ${page.url()}`);
+		const pills = await page.evaluate(() => [...document.querySelectorAll('#pills .pill')].map((e) => { const r = e.getBoundingClientRect(); return [e.textContent, Math.round(r.left), Math.round(r.right), Math.round(r.height)]; }));
+		ok0(pills.length === 8 && pills.some(([t]) => t === 'Parent: DOC-1'), `8 pills incl. Parent: DOC-1 expected, got ${JSON.stringify(pills)}`);
+		ok0(pills.every(([, l, r, h]) => l >= 0 && r <= 390 && h >= 44), `pills must sit on screen and be 44px on touch: ${JSON.stringify(pills)}`);
+		ok0(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'horizontal overflow with every filter set');
+		await page.tap('#fpanel > summary'); await page.waitForSelector('#fpanel .fbody');
+		const box = () => page.evaluate(() => { const r = document.querySelector('#fpanel .fbody').getBoundingClientRect(), s = document.querySelector('#fpanel > summary').getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), under: Math.round(r.top - s.bottom) }; });
+		await page.waitForFunction(() => document.querySelector('#fpanel .fbody').getAnimations().every((a) => a.playState !== 'running'));
+		const b0 = await box();
+		ok0(b0.under >= 0 && b0.under <= 12 && b0.left >= 0 && b0.right <= 390, `Filters panel should open under its button: ${JSON.stringify(b0)}`);
+		ok0(await page.evaluate(() => { const f = document.querySelector('#fpanel .fbody'); return f.scrollHeight <= f.clientHeight + 1; }), 'the Filters panel must not scroll inside (a scrolled panel cut its top row in half)');
+		await page.tap('#prioSeg [data-prio="P2"]'); await page.waitForFunction(() => new URL(location.href).searchParams.get('priority') === 'P0,P1,P2');
+		ok0(await page.evaluate(() => document.getElementById('fpanel').open), 'a chip tap should leave the panel open');
+		const b1 = await box(); ok0(b1.top === b0.top && b1.bottom === b0.bottom, `the panel moved when a chip added a pill: ${JSON.stringify(b0)} -> ${JSON.stringify(b1)}`);
+		await page.locator('#fpanel .fbody #ownerSeg [data-owner="ALL"]').tap(); // a chip further down the panel: the tap scrolls it into view
+		await page.keyboard.press('Escape');
+		ok0(!(await page.evaluate(() => document.getElementById('fpanel').open)), 'Esc should close the Filters panel');
+		await page.tap('#pills [data-parent="ALL"]');
+		await page.waitForFunction(() => !new URL(location.href).searchParams.has('parent') && !new URL(location.href).searchParams.has('owner'));
+		ok0(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'horizontal overflow after removing pills');
+		if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/url-filters-390-${theme}.png` });
+		ok0(!errs.length, 'browser errors ' + errs.join('; '));
 		await ctx.close();
 	}
 	// 4c. phone chrome: Next up starts collapsed at every width (a stored choice wins), touch targets >= 44px, desktop sizes unchanged
