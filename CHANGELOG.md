@@ -36,6 +36,9 @@
 ### Changed
 - Needs you: a ticket that keeps coming back says what happened in plain words (`Released 3 times`, the last reason, or "the same reason each time"), offers ways to start the note for the next worker, and shows a note that repeats the one before it once, naming everyone who wrote it; the card says the same instead of "Failed N times" (UI-54).
 
+### Fixed
+- Board: Show them on the "no agent profile takes" notice (the Unrouted filter) lists only the tickets the notice counts, not person-owned or done ones too (UI-107).
+
 ## v0.2.0 (2026-11-22)
 
 79 pull requests since v0.1.0. Drafted with `scripts/release_notes.py v0.1.0`, then edited (docs/releasing.md).

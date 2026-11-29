@@ -984,6 +984,7 @@ if(BOARD)setBoard(BOARD);
 const CFG0=()=>({title:'Tickets',owners:[{name:'Me',kind:'human'},{name:'Claude',kind:'agent'}],pillar_label:'Pillar',pillars:[],agents:[],stale_days:7});
 let CFG=CFG0(); // applyConfig merges into it: a board switch starts again from CFG0, so no key of the previous board's config survives
 let PILLARS=[],PNAME={},HUMAN=new Set(),LANES=[['OTHER','All','muted']];
+const unrouted=t=>t.status!=='done'&&!t.agent&&!HUMAN.has(t.owner); // the notice and the Unrouted filter: same tickets
 const pk=k=>'p-'+String(k).toLowerCase().replace(/[^a-z0-9]/g,'_');
 const pname=k=>PNAME[k]||cap(k);
 const DEF_PC=[['#8A4FB5','#B58CE6'],['#CC2F86','#F56CAE'],['#1B6FE0','#3F8BFF'],['#B8641A','#E39A55'],['#2F8F8F','#5FC7C7'],['#6B7A1F','#A9BA4E']]; // checked against the status colours, both themes
@@ -1242,7 +1243,7 @@ function matches(t){
   if(state.comp!=='ALL' && !tcomps(t).includes(state.comp)) return false;
   if(state.ms!=='ALL' && msOf(t)!==(state.ms==='NONE'?'':state.ms)) return false;
   if(state.parent!=='ALL' && t.parent!==state.parent) return false;
-  if(state.agent!=='ALL' && (state.agent==='NONE' ? t.agent : t.agent!==state.agent)) return false;
+  if(state.agent!=='ALL' && (state.agent==='NONE' ? !unrouted(t) : t.agent!==state.agent)) return false;
   if(state.prio.length && !state.prio.includes(t.priority)) return false;
   if(state.q&&state.rx!==null){ if(state.rxErr||!(state.rx.test(t.id+' '+t.title)||state.rx.test(t.id))) return false; }
   else if(state.q){ const hay=(t.id+' '+t.title+' '+t.body+' '+(t.notes||[]).map(n=>n.text).join(' ')+' '+t.section+' '+t.owner+' '+(t.tags||[]).join(' ')+' '+(t.agent||'')).toLowerCase(); if(!state.q.toLowerCase().split(/\s+/).every(w=>hay.includes(w))) return false; }
@@ -1475,7 +1476,7 @@ function renderStore(){
   if(h===sHtml) return; sHtml=h; el.innerHTML=h; el.hidden=!show;
 }
 let rHtml=null; // CORE-82: open tickets no agent profile takes (no pillar or tag a profile works, not a person's): claim_next never offers them
-const unroutedIds=()=>(CFG.agents||[]).length?T.filter(t=>t.status!=='done'&&!t.agent&&!HUMAN.has(t.owner)).map(t=>t.id):[];
+const unroutedIds=()=>(CFG.agents||[]).length?T.filter(unrouted).map(t=>t.id):[];
 function renderRoute(){
   const el=$('routeNote'),ids=unroutedIds(),show=state.view==='board'&&ids.length>0&&store.get('unblockd.routeSeen.'+(BOARD||'default'),'')!==String(ids.length),
     pil=[...new Set((CFG.agents||[]).flatMap(a=>a.pillars||[]))].join(', '),one=ids.length===1;
