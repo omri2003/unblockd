@@ -227,6 +227,25 @@ try {
 				await page.click('#digest [data-dgtoggle]'); await page.waitForFunction(() => document.querySelector('#digest .dg-body').getBoundingClientRect().height > 0, null, { timeout: 2000 });
 			}
 		}
+		{ // API-7: the server groups the digest (GET digest?since=); the bar's window chips ask it again; an empty window picked by hand keeps the bar
+			const pressed = () => page.$$eval('#digest .dg-since [data-dgsince]', (bs) => bs.map((b) => b.dataset.dgsince + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')).join());
+			ok((await pressed()) === 'seen*,24h,mon', `[${tag}] digest window chips: want Last visit pressed, got ${await pressed()}`);
+			const asked = []; const onD = (r) => /\/digest\?since=/.test(r.url()) && asked.push(r.url()); page.on('request', onD);
+			const rows0 = (await page.$$('#digest .dg-r')).length;
+			await page.click('#digest [data-dgsince="mon"]');
+			await page.waitForFunction(() => document.querySelector('#digest [data-dgsince="mon"]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 3000 }).catch(() => ok(false, `[${tag}] Since Mon did not press`));
+			ok(asked.length === 1 && !isNaN(Date.parse(new URL(asked[0]).searchParams.get('since'))), `[${tag}] Since Mon should ask digest?since=<ISO> once: ${asked}`);
+			ok((await page.$$('#digest .dg-r')).length > 0, `[${tag}] Since Mon shows no rows (it had ${rows0} since 2020)`);
+			await page.route('**/digest?*', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ since: new Date().toISOString(), truncated: false, sections: [], counts: {} }) }));
+			await page.click('#digest [data-dgsince="24h"]');
+			await page.waitForSelector('#digest .dg-none', { timeout: 3000 }).catch(() => ok(false, `[${tag}] an empty window picked by hand should keep the bar and say so`));
+			ok(await page.evaluate(() => !document.getElementById('digest').hidden && document.querySelector('#digest [data-dgtoggle]').hidden), `[${tag}] empty window: bar shown, Expand hidden`);
+			await noOverflow('digest, empty window');
+			await page.unroute('**/digest?*');
+			await page.click('#digest [data-dgsince="seen"]');
+			await page.waitForFunction((n) => document.querySelectorAll('#digest .dg-r').length === n, rows0, { timeout: 3000 }).catch(() => ok(false, `[${tag}] Last visit did not bring the ${rows0} rows back`));
+			page.off('request', onD);
+		}
 		for (const id of dgExtra) cli('delete', id);
 		await refresh();
 		await page.click('#digest [data-dgtoggle]');

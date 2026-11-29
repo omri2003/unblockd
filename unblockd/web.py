@@ -26,7 +26,9 @@ DELETE tickets/<id>                      ?agent= (holder rule), ?reason= (a huma
 GET    meta                              statuses, priorities, fields, config (unblockd.json), version
 GET    agents                            who is working what right now + recent activity
 GET    activity?ticket=&limit=&since=    the claim / heartbeat / release / expired / complete / created / done log, newest first;
-                                         since=<ISO time> keeps only newer events (the "While you were away" digest)
+                                         since=<ISO time> keeps only newer events
+GET    digest?since=                     "While you were away": one row per ticket since <ISO time> | 24h | 7d | monday (default 24h),
+                                         grouped {since, truncated, sections: [{key: review|stuck|finished|in_progress|new, title, rows}], counts}
 POST   claim                             {"agent", "profile"?, "note"?, "principal"?: a human owner, "branch"?: your worktree's git branch, "wait_s"?: <= 120}
                                          best claimable ticket, or {ticket: null, reason...} (conflict: held_by + retry_after_s; wait_s = wait for a conflicting claim to free up)
 POST   tickets/<id>/claim                {"agent", "note"?, "principal"?, "branch"?, "wait_s"?: wait for an overlapping claim to end}
@@ -317,6 +319,8 @@ class Handler(BaseHTTPRequestHandler):
 				return self._send(200, store.agents_now())
 			if method == "GET" and rest == ["activity"]:
 				return self._send(200, store.activity(q.get("ticket"), _num(q, "limit", 50), q.get("since")))
+			if method == "GET" and rest == ["digest"]:  # API-7: "While you were away", grouped on the server
+				return self._send(200, store.digest(q.get("since")))
 			if method == "POST" and rest == ["claim"]:
 				b = self._body()
 				return self._send(200, store.claim_next(str(b.get("agent", "")), profile=b.get("profile"), note=str(b.get("note", "")), principal=b.get("principal"),

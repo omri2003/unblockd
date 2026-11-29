@@ -177,6 +177,7 @@ class Remote:
 	def overlaps(self, reset=False, limit=20): return self._call("DELETE" if reset else "GET", "/overlaps", limit=limit)
 	def work_plan(self, per_agent=3): return self._call("GET", "/plan", per_agent=per_agent)
 	def agents_now(self): return self._call("GET", "/agents")
+	def digest(self, since=None): return self._call("GET", "/digest", since=since)
 	def get(self, tid): return self._call("GET", f"/tickets/{tid}")
 	def create(self, data, tid=None, prefix=None, agent=None, request_id=None): return self._call("POST", "/tickets", {**data, **({"id": tid} if tid else {}), **({"prefix": prefix} if prefix else {}), **({"agent": agent} if agent else {}), **({"request_id": request_id} if request_id else {})})
 	def create_many(self, items, agent=None): return self._call("POST", "/tickets/batch", {"tickets": items, **({"agent": agent} if agent else {})})
@@ -324,6 +325,8 @@ def main(argv: list[str] | None = None) -> int:
 	ut.add_argument("--transcript", required=True, help="the session's .jsonl (a Claude Code hook gets it as transcript_path)")
 	ut.add_argument("--since", help="UTC ISO start instead of the claim's")
 	ut.add_argument("--until", help="UTC ISO end (default: the newest reply)")
+	sub.add_parser("digest", help="While you were away: what happened since --since, one row per ticket, grouped").add_argument(
+		"--since", help="ISO time, 24h, 7d or monday (default 24h)")
 	sub.add_parser("health", help="is the board reachable? local: the folder exists; remote (UNBLOCKD_URL): GET /healthz. Exit 1 when down")
 	mm = sub.add_parser("migrate-milestones", help="move tickets from a version epic (parent) to a milestone: REL-1=v0.1 REL-2=v0.2 ...")
 	mm.add_argument("pairs", nargs="+", metavar="PARENT=KEY")
@@ -529,6 +532,8 @@ def main(argv: list[str] | None = None) -> int:
 			if not since:
 				raise st.TicketError(f"{a.ticket} has no live claim to start from: pass --since (UTC ISO), or run this before complete")
 			return _print_usage(a, since, as_json)
+		elif a.cmd == "digest":
+			out = s.digest(a.since)
 		elif a.cmd == "health":
 			out = s.health() if url else {"status": "ok", "version": __version__, "dir": connectors.describe(a.dir) if connectors.is_db(a.dir) else Path(a.dir).resolve().as_posix(), "tickets": len(s.list())}
 		elif a.cmd == "migrate-milestones":

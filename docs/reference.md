@@ -562,7 +562,7 @@ status, ring = pillar, size = how much is waiting on it.
 
 Keyboard: `Ctrl/Cmd+K` command palette (jump to a ticket by id or title, new ticket, switch view or board, Needs you, and the open ticket's status and priority), `/` search, `l` columns or list, `g` Board/Graph, `d` Docs, `n` new, `i` Needs you, `Shift+B` board switcher, `p` priority, `j`/`k` move, `Enter` open,
 `t` theme, `?` shortcuts, `Esc` close. The ⚙ button sets theme (System / Light / Dark), density
-(Comfortable / Compact) and the "While you were away" digest, per browser. On a board with 2+ human owners it also has **I am** (one of them, or Not set): the web UI then sends that name as `by` on answer, reject, accept, notes and split, so the signed body note and the activity log say who clicked instead of `human`, and the Filters panel gets **Mine** (tickets you own, or that an agent claimed or finished for you; link param `me=1`). It is a label you pick, not a login.
+(Comfortable / Compact) and the "While you were away" digest, per browser. The digest itself is grouped by the server (`GET digest`), so every device and teammate sees the same rows for the same window; its bar picks the window: **Last visit** (when this browser last dismissed it; the default), **24 h** or **Since Mon** (Monday 00:00 your time). A browser opening the board for the first time starts counting then and shows nothing yet. On a board with 2+ human owners it also has **I am** (one of them, or Not set): the web UI then sends that name as `by` on answer, reject, accept, notes and split, so the signed body note and the activity log say who clicked instead of `human`, and the Filters panel gets **Mine** (tickets you own, or that an agent claimed or finished for you; link param `me=1`). It is a label you pick, not a login.
 **Agents** (header button, labelled `Agents · N live` while claims are held) shows, per agent profile over 7 or 30 days, tickets finished, median time to finish, stuck rate (expired + released claims, flagged at 30% or more), splits and who is working now.
 
 ### Lean worker context (fewer tokens per claim)
@@ -680,6 +680,7 @@ python -m unblockd.cli --dir <repo>/tickets update-many --file changes.json   # 
 python -m unblockd.cli --dir <repo>/tickets note BUG-10 "a signed, dated finding added to the ticket's notes"
 python -m unblockd.cli --dir <repo>/tickets roadmap                          # milestones in order with progress
 python -m unblockd.cli --dir <repo>/tickets overlaps [--reset] [--limit N]   # claims refused for overlapping touches, top pairs by count
+python -m unblockd.cli --dir <repo>/tickets digest --since monday            # what happened since (ISO, 24h, 7d, monday), grouped like the board's digest
 python -m unblockd.cli --dir <repo>/tickets update BUG-10 --milestone v0.2   # - clears it
 python -m unblockd.cli --dir <repo>/tickets migrate-milestones REL-1=v0.1 REL-2=v0.2   # version epics -> milestones
 python -m unblockd.cli health                                               # remote: GET /healthz; local: the folder; exit 1 when down
@@ -723,6 +724,7 @@ GET    next?owner=&pillar=&agent=&tag=&limit=
 GET    plan?per_agent=
 GET    agents                         who is working what now + recent activity
 GET    activity?ticket=&limit=
+GET    digest?since=                  "While you were away": one row per ticket since <ISO time> | 24h | 7d | monday (default 24h), in sections review / stuck / finished / in_progress / new
 POST   claim                          {"agent", "profile"?, "note"?, "principal"?}
 POST   tickets/<id>/claim|heartbeat|release|complete   {"agent", "note" | "reason" | "summary", "principal"?, "session"?}   (session: or header X-Unblockd-Session; CORE-88)
 GET    tickets/<id>/context?inline=0  docs + attached files to read before working it (?content=0: each doc's `sent`, without its text; a sent doc with 2 or more headings also gets `outline` + `outline_chars`; when a doc is too big or the budget ran out, `fits_budget` = the smallest `context_budget` in characters at which every doc would be sent)
