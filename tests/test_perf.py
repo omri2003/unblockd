@@ -44,6 +44,7 @@ BUDGETS = {
 	"/api/b/big/plan": (812, "541 / 537"),
 	"/api/b/big/agents": (806, "537 / 533"),
 	"/api/b/big/activity": (53, "35 / 31"),
+	"/api/b/big/digest?since=7d": (815, "543 / -"),  # API-7, measured on its branch (Windows): one board read like tickets
 	"/api/b/big/knowledge": (914, "609 / not measured: CORE-67 board with lib/tool.py"),
 	"/api/b/big/files": (197, "124 / 131"),
 	"/api/b/big/tools": (50, "33 / 29"),

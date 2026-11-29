@@ -111,6 +111,8 @@ body.hasbulk{padding-bottom:150px} body.hasbulk .toasts{bottom:calc(var(--bulkh,
 .dg-n{display:inline-flex;gap:5px;white-space:nowrap} .dg-n i{font-style:normal;font-weight:800}
 .dg-n.fin i{color:var(--jade)} .dg-n .dg-u{color:var(--amber);font-weight:700} .dg-n.sta i{color:var(--amber)} .dg-n.stk i,.dg-n.stk{color:var(--cinnabar)} .dg-n.new i{color:var(--slate)} .dg-n.rev i{color:var(--plum)}
 .dg-bar .sp{margin-left:auto;display:flex;gap:6px}
+.segc.dg-since{align-self:center;padding:2px} .segc.dg-since .chip{padding:2px 10px;font-size:.8rem} .segc.dg-since .chip[aria-pressed="true"]{--ind:var(--surface);color:var(--ink);font-weight:600} .dg-since .ind{box-shadow:var(--sh1)} /* API-7: the window, a grey track with a raised pill like the drawer's status */
+.dg-none{color:var(--muted)}
 .dg-body{display:grid;grid-template-rows:0fr;visibility:hidden;transition:grid-template-rows .2s ease-out,visibility .2s} .dg-body>div{min-height:0;overflow:hidden}
 .digest.open .dg-body{grid-template-rows:1fr;visibility:visible}
 .digest .chev{display:inline-block;margin-left:2px;transition:transform .2s ease-out} .digest.open .chev{transform:translateY(.1em) rotate(-135deg)}
@@ -1160,7 +1162,7 @@ async function load(force){
   catch{ const m=msg404||'Cannot load tickets: is the server running, and does this board exist?'; toast(m,{err:1}); if(!LOADED){LERR=m; if(state.view==='board') render();} return; }
   if(text===raw && !force) return;
   if(LOADED&&!force&&hbOnly(text,raw)){ raw=text; T=JSON.parse(text); BY=new Map(T.map(t=>[t.id,t])); paintBeats(); return; } // UI-73: only heartbeats moved: no refetch, no re-render
-  const first=!LOADED; raw=text; T=JSON.parse(text); LOADED=true; LERR=''; setCols(); loadNeeds(); if(first) loadGit(); if(first&&STOR&&!STOR.passes){const a=API;fetch(a+'/meta',{cache:'no-store'}).then(r=>r.json()).then(m=>{if(a===API){STOR=m.storage||null;renderStore();}}).catch(()=>{});} /* UI-81: a fresh server timed its first stat pass with this /tickets read: ask again */ const prev=BY; BY=new Map(T.map(t=>[t.id,t])); // git: its own 15 s poll after the first answer
+  const first=!LOADED; raw=text; T=JSON.parse(text); LOADED=true; LERR=''; setCols(); loadNeeds(); if(!first&&dgQ&&SET.digest!=='off') loadDigest(); /* API-7: the same window, grouped again by the server */ if(first) loadGit(); if(first&&STOR&&!STOR.passes){const a=API;fetch(a+'/meta',{cache:'no-store'}).then(r=>r.json()).then(m=>{if(a===API){STOR=m.storage||null;renderStore();}}).catch(()=>{});} /* UI-81: a fresh server timed its first stat pass with this /tickets read: ask again */ const prev=BY; BY=new Map(T.map(t=>[t.id,t])); // git: its own 15 s poll after the first answer
   const as=sigOf(T,ARCHF), ds=sigOf(T,DOCF); if(as!==archSig){archSig=as;archDue=true;} if(ds!==docSig){docSig=ds;docDue=true;} // what the Map / Docs fetch reads changed: due until the next paint
   if(prev.size&&!reduce.matches) noteFinished(prev);
   paint=()=>{ paint=null;
@@ -1402,17 +1404,26 @@ const ord=t=>[t.pillar?PILLARS.indexOf(t.pillar):9, t.pillar_step||99, prioIdx(t
 function cmp(a,b){const x=ord(a),y=ord(b);for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]-y[i];return 0;}
 const hm=d=>d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
 const ago=iso=>{const s=Math.max(0,(Date.now()-Date.parse(iso))/1000);return s<60?'just now':s<3600?`${Math.round(s/60)} min ago`:s<86400?`${Math.round(s/3600)} h ago`:`${Math.round(s/86400)} d ago`;};
-// "While you were away": activity since this browser last dismissed it (per board). Fetched once on load; clock times only, no "x ago".
-const LSK=()=>'unblockd.lastSeen.'+(BOARD||'default'); let DG=null, dgOpen=false; // DG = {since, ev:[activity events, oldest first]}
-async function loadDigest(){
-  const since=store.get(LSK(),null); if(!since){store.set(LSK(),new Date().toISOString());return;} // first visit: start counting now
-  try{DG={since,ev:(await jf(API+'/activity?limit=2000&since='+encodeURIComponent(since))).reverse()};}catch{return;}
+// "While you were away" (API-7): GET digest?since= groups the board's activity on the server, ONE row per ticket, so every device and
+// teammate sees the same digest for the same window. This browser keeps only when it last dismissed it (unblockd.lastSeen.<board>:
+// the default since) and the rows it dismissed one by one. Fetched on load, on a since pick and when the tickets change; clock times only.
+const LSK=()=>'unblockd.lastSeen.'+(BOARD||'default'); let DG=null, dgOpen=false; // DG = the digest reply {since, sections, counts}
+let dgSince=null, dgQ=null, dgSeen=null, dgPicked=false, dgTok=0; // the range (seen|24h|mon), the ISO it asked for, the last visit read on load, a range picked by hand, the newest request
+const dgMon=()=>{const d=new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()-(d.getDay()+6)%7); return d;}; // this week's Monday 00:00, the viewer's time
+const dgFrom=k=>k==='seen'?dgSeen:k==='mon'?dgMon().toISOString():new Date(Date.now()-864e5).toISOString();
+async function loadDigest(pick){
+  if(pick){dgSince=pick; dgPicked=true; dgQ=dgFrom(pick); dgMore.clear();}
+  else if(!dgSince){dgSeen=store.get(LSK(),null); dgSince='seen'; dgQ=dgSeen; if(!dgSeen) store.set(LSK(),new Date().toISOString());} // first visit in this browser: start counting now, show nothing (as before API-7)
+  if(!dgQ) return; // dismissed: nothing until the next visit
+  const tok=++dgTok, a=API;
+  try{const d=await jf(API+'/digest?since='+encodeURIComponent(dgQ)); if(tok!==dgTok||a!==API||!dgQ) return; DG=d;}catch{return;}
   renderDigest(); renderGit();
 }
-// ONE row per ticket: its latest event decides the section (a ticket claimed then finished is Finished, never also Started).
-// Sections in the order a person acts on them: review (waits on you), stuck, finished, in progress, new.
+// Sections in the order a person acts on them: review (waits on you), stuck, finished, in progress, new (the server's DIGEST_SECTIONS).
 // Each row reads as a ticket (UI-55, design C): status tile, pillar spine, seal, id, title, byline, and ONE outcome line under the title.
 const DGS=[['rev','●','Ready for review'],['stk','⚠','Stuck'],['fin','✓','Finished'],['sta','▶','In progress'],['new','＋','New']];
+const DGK={review:'rev',stuck:'stk',finished:'fin',in_progress:'sta',new:'new'}, DGW={rev:['review'],stk:['todo'],fin:['done'],sta:['doing'],new:['todo']}; // server key -> code; the statuses a row may still have (UI-68, UI-69)
+const DGR=[['seen','Last visit'],['24h','24 h'],['mon','Since Mon']];
 const DGH=()=>'unblockd.dgHide.'+(BOARD||'default'); // rows dismissed one by one or a section at a time: {id: ts of the event dismissed}; newer activity on that ticket brings it back
 const dgHid=(id,ts)=>{const h=store.get(DGH(),{})[id]; return !!h&&h>=ts;};
 function dgHide(rows,what){ // rows = [{e,t}]; Undo puts the old map back
@@ -1421,25 +1432,14 @@ function dgHide(rows,what){ // rows = [{e,t}]; Undo puts the old map back
 }
 const DG_CAP=5; let dgMore=new Set(), dgHtml='', dgShut=new Set(store.get('dgShut',[])); // dgShut (UI-82): sections collapsed on their own, per browser (store dgShut) // rows a section shows before "+N more"; sections shown in full; the last markup (the poll never rebuilds an unchanged digest)
 const dgFirst=n=>{const s=(n||'').trim().split('\n')[0], m=s.match(/^.*?[.;](?=\s|$)/), f=m?m[0].replace(/[.;]$/,''):s; return f.length>170?f.slice(0,170).replace(/\s+\S*$/,'')+'…':f;}; // the first sentence of a note
-function digestGroups(){
-  const last=new Map(), made=new Map(); // made: the ticket's created event in this window, the fallback row when its latest event no longer fits
-  for(const e of DG.ev) if(BY.has(e.ticket)&&['complete','done','claim','expired','release','question','created'].includes(e.event)) {last.set(e.ticket,e); if(e.event==='created') made.set(e.ticket,e);} // oldest first: the latest wins; question ends a claim too
-  const rows={rev:[],stk:[],fin:[],sta:[],new:[]};
-  const sec=t=>({done:'fin',review:'rev',doing:'sta'})[t.status]||''; // the section the ticket's status alone points at
-  for(const l of last.values()){
-    const t=BY.get(l.ticket), ev=l.event;
-    // The latest event picks the section, but only while the ticket's status still says so (UI-68, UI-69): a claim ended by an ask or a hand move,
-    // a release followed by a hand move, a ticket created and then finished in its file or by a git pull: none of these log an event here.
-    let e=l, k=ev==='created'?(sec(t)||'new'):ev==='claim'?(t.status==='doing'?'sta':''):['expired','release'].includes(ev)?(t.status==='todo'?'stk':'')
-      :ev==='question'?'':t.status==='review'?'rev':t.status==='done'?'fin':''; // a question waits in Needs you, not here
-    if(!k){ e=made.get(l.ticket)||l; k=sec(t)||(made.has(l.ticket)?'new':''); if(!k) continue; } // then the status decides; created while you were away and still open = New
-    const hand=(k==='fin'||k==='rev')&&!['complete','done'].includes(e.event); // got there by a move no event recorded
-    const who=hand?'':e.agent||'', out=hand?(k==='fin'?'Moved to Done by hand':'Moved to review by hand'):k==='stk'?(e.event==='expired'?`Claim by ${who||'an agent'} expired at ${hm(new Date(e.ts))}, back in To do`:`Released by ${who||'an agent'}`+(e.note?': '+dgFirst(e.note):''))
-      :k==='new'?'':k==='sta'?(t.claim?.note?`“${dgFirst(t.claim.note)}”`:''):k==='fin'&&t.unreported?'Finished without a summary':e.note?dgFirst(e.note):e.event==='done'?'Moved to Done by hand':'';
-    if(dgHid(t.id,e.ts)) continue; // dismissed by hand, nothing newer since
-    rows[k].push({e,t,who,out,full:hand?'':(e.note||'').trim()});
-  }
-  return DGS.map(([c,i,n])=>[c,i,n,rows[c].reverse()]).filter(g=>g[3].length); // newest first inside a section
+function digestGroups(){ // the server's sections as rows; a row whose ticket is gone, has moved on since the reply, or was dismissed here is left out
+  return DGS.map(([c,i,n])=>[c,i,n,(DG.sections.find(s=>DGK[s.key]===c)?.rows||[]).flatMap(r=>{
+    const t=BY.get(r.id); if(!t||!DGW[c].includes(t.status)||dgHid(r.id,r.ts)) return [];
+    const e={ts:r.ts,event:r.event,note:r.note||'',agent:r.agent||''}, who=e.agent;
+    const out=r.hand?(c==='fin'?'Moved to Done by hand':'Moved to review by hand'):c==='stk'?(e.event==='expired'?`Claim by ${who||'an agent'} expired at ${hm(new Date(e.ts))}, back in To do`:`Released by ${who||'an agent'}`+(e.note?': '+dgFirst(e.note):''))
+      :c==='new'?'':c==='sta'?(t.claim?.note?`“${dgFirst(t.claim.note)}”`:''):c==='fin'&&t.unreported?'Finished without a summary':e.note?dgFirst(e.note):e.event==='done'?'Moved to Done by hand':'';
+    return [{e,t,who,out,full:r.hand?'':e.note.trim()}];
+  })]).filter(g=>g[3].length);
 }
 const dgTime=ts=>{const d=new Date(ts); return d.toDateString()===new Date().toDateString()?hm(d):d.toLocaleDateString([],{weekday:'short'})+' '+hm(d);}; // a list that spans days says which day
 const dgBy=n=>n?`<span class="own ${HUMAN.has(n)||n==='human'?'human':'agent'}">${glyph(HUMAN.has(n)||n==='human'?'human':'agent')}${esc(n)}</span>`:''; // nobody acted (a hand move, a file edit): the outcome line already says "by hand" (UI-70); ownHtml's byline, for who acted (not the owner)
@@ -1450,17 +1450,19 @@ function dgRow(c,i,n,{e,t,who,out,full}){
 }
 function renderDigest(){
   const el=$('digest'); if(!DG||SET.digest==='off'||state.view!=='board'){el.hidden=true;dgHtml='';return;}
-  const gs=digestGroups(), was=el.hidden; el.hidden=!gs.length; if(el.hidden){dgHtml='';return;}
+  const gs=digestGroups(), was=el.hidden; el.hidden=!gs.length&&!dgPicked; if(el.hidden){dgHtml='';return;} // an empty window picked by hand keeps the bar, so another range is one click away
   if(was&&!reduce.matches) el.animate([{opacity:0,transform:'translateY(-6px)'},{opacity:1,transform:'none'}],{duration:200,easing:'ease-out'}); // first appearance only: later renders keep the same element state
   el.classList.toggle('open',dgOpen); // the body is always in the DOM; the class runs the grid-rows transition (nextPaint's trick)
   const d=new Date(DG.since), sameDay=d.toDateString()===new Date().toDateString();
   const since=sameDay?hm(d):d.toLocaleDateString([],{weekday:'short',day:'numeric',month:'short'})+' '+hm(d);
-  const head=`<h2>While you were away</h2><span class="since">since ${esc(since)}</span>${gs.map(([c,i,n,r])=>`<span class="dg-n ${c}"><i aria-hidden="true">${i}</i>${r.length} ${n.toLowerCase()}${(u=>u?`, <b class="dg-u">${u} without a summary</b>`:'')(c==='fin'?r.filter(x=>x.t.unreported).length:0)}</span>`).join('')}`; // UI-79: hand-closed tickets (CORE-68) counted
+  const rng=`<span class="segc dg-since" role="group" aria-label="Show what happened since">${chipsHtml(DGR,dgSince,'dgsince')}</span>`;
+  const head=`<h2>While you were away</h2>${rng}<span class="since">since ${esc(since)}</span>${gs.length?'':'<span class="dg-none">Nothing happened on this board in that time.</span>'}${gs.map(([c,i,n,r])=>`<span class="dg-n ${c}"><i aria-hidden="true">${i}</i>${r.length} ${n.toLowerCase()}${(u=>u?`, <b class="dg-u">${u} without a summary</b>`:'')(c==='fin'?r.filter(x=>x.t.unreported).length:0)}</span>`).join('')}`; // UI-79: hand-closed tickets (CORE-68) counted
   const body=`<div class="dg-body"><div><div class="dg-grid">`+gs.map(([c,i,n,r])=>{const all=dgMore.has(c)||r.length<=DG_CAP+1, shown=all?r:r.slice(0,DG_CAP), shut=dgShut.has(c);
      return `<h3 class="dg-g ${c}"><i class="dg-tile ${c}" aria-hidden="true">${i}</i>${n} <span class="n">${r.length}</span><button type="button" class="btn ghost sm dg-gx" data-dghidesec="${c}" aria-label="Dismiss all ${r.length} ${esc(n.toLowerCase())}">${r.length>1?'Dismiss all':'Dismiss'}</button><button type="button" class="ib dg-sx" data-dgsec="${c}" aria-expanded="${!shut}" aria-label="${shut?'Show':'Hide'} ${esc(n.toLowerCase())}" title="${shut?'Show':'Hide'} ${esc(n.toLowerCase())}"><i class="chev" aria-hidden="true"></i></button></h3>${shut?'':`<ul class="dg-l" aria-label="${esc(n)}">${shown.map(x=>dgRow(c,i,n,x)).join('')}</ul>${all?'':`<button type="button" class="dg-more" data-dgmore="${c}">+${r.length-DG_CAP} more</button>`}`}`;}).join('')+`</div></div></div>`;
   if(head+body===dgHtml) return; dgHtml=head+body; // same items, statuses, titles and times: keep the DOM (no hover or focus flicker on the 4 s poll); the toggle edits its own button, so it is not in the key
   const sc=el.querySelector('.dg-grid')?.scrollTop||0;
-  el.innerHTML=`<div class="dg-bar">${head}<span class="sp"><button type="button" class="btn ghost sm" data-dgtoggle aria-expanded="${dgOpen}"><span>${dgOpen?'Collapse':'Expand'}</span> <i class="chev" aria-hidden="true"></i></button><button type="button" class="btn ghost sm" data-dgdismiss>Dismiss</button></span></div>`+body; const g=el.querySelector('.dg-grid'); if(g) g.scrollTop=sc;
+  el.innerHTML=`<div class="dg-bar">${head}<span class="sp"><button type="button" class="btn ghost sm" data-dgtoggle aria-expanded="${dgOpen}"${gs.length?'':' hidden'}><span>${dgOpen?'Collapse':'Expand'}</span> <i class="chev" aria-hidden="true"></i></button><button type="button" class="btn ghost sm" data-dgdismiss>Dismiss</button></span></div>`+body; const g=el.querySelector('.dg-grid'); if(g) g.scrollTop=sc;
+  slidePill(el.querySelector('.dg-since'));
 }
 // Needs you: a header badge + a side panel (#npanel), fed by GET /api/needs = every board's tickets that wait on a person (kind question | review).
 // Drafts live in DRAFTS (keyed by data-draft, 'a:'|'r:'|'n:' + board/id), so the poll, a collapse/expand and the drawer re-render keep half-typed text.
@@ -2099,6 +2101,7 @@ document.addEventListener('click',async e=>{
   if(b=g('button[data-tab]')){setTab(b.dataset.tab);return;}
   if(g('[data-clear]')){clearFilters();return;}
   if(g('[data-new]')){openId=null;editForm(null);return;}
+  if(b=g('[data-dgsince]')){if(b.dataset.dgsince!==dgSince)loadDigest(b.dataset.dgsince);return;} // API-7: the digest's window, asked of the server again
   if(b=g('[data-dgmore]')){dgMore.add(b.dataset.dgmore);renderDigest();return;}
   if(b=g('[data-dgtoggle]')){dgOpen=!dgOpen;$('digest').classList.toggle('open',dgOpen);b.setAttribute('aria-expanded',dgOpen);b.firstElementChild.textContent=dgOpen?'Collapse':'Expand'; // classes only, no rebuild: the transition runs
     if(!dgOpen&&dgMore.size){dgMore.clear();setTimeout(()=>{if(dgOpen)return;const f=document.activeElement?.matches?.('[data-dgtoggle]');renderDigest();if(f)$('digest').querySelector('[data-dgtoggle]')?.focus();},reduce.matches?0:220);} // UI-82: collapsing puts every section back to its first rows; rebuilt once the body is shut, out of sight
@@ -2109,7 +2112,7 @@ document.addEventListener('click',async e=>{
   if(g('[data-gitdismiss]')){store.set('unblockd.gitSeen.'+(BOARD||'default'),gitKey());renderGit();return;} // it comes back when the numbers change
   if(b=g('[data-dghide]')){const r=digestGroups().flatMap(x=>x[3]).find(x=>x.t.id===b.dataset.dghide); if(r) dgHide([r],r.t.id); return;}
   if(b=g('[data-dghidesec]')){const s=digestGroups().find(x=>x[0]===b.dataset.dghidesec); if(s) dgHide(s[3],`${s[3].length} ${s[2].toLowerCase()}`); return;}
-  if(g('[data-dgdismiss]')){store.set(LSK(),new Date().toISOString());store.set(DGH(),{}); /* everything up to now is seen: the per-row list is no longer needed */ const el=$('digest'),done=()=>{DG=null;renderDigest();};
+  if(g('[data-dgdismiss]')){store.set(LSK(),new Date().toISOString());store.set(DGH(),{}); /* everything up to now is seen: the per-row list is no longer needed */ dgQ=null;dgTok++; /* no refetch brings it back before the next visit */ const el=$('digest'),done=()=>{DG=null;renderDigest();};
     if(reduce.matches) done(); else el.animate([{opacity:1,transform:'none'},{opacity:0,transform:'translateY(-6px)'}],{duration:180,easing:'ease-out',fill:'forwards'}).onfinish=done;return;}
   if(g('[data-nexttoggle]')){nextCycle();return;}
   if(b=g('[data-pstep]')){peekStep(+b.dataset.pstep);return;}
@@ -3451,7 +3454,7 @@ async function switchBoard(v,push=true){
   T=[]; BY=new Map(); raw=''; etag=null; LOADED=false; LERR=''; paint=null; DATA=false; live=false; DROP=null; authShown=false; authMsg='';
   openId=null; editing=false; lastFocus=null; SPLIT=null; SPLITD={text:'',seq:false}; armedDelete=false; kbFocus=null; dragId=null; LPROPS=''; qaBusy=false; NEXTN=0;
   SEL.clear(); flash.clear(); ACTS.clear(); dSecOpen.clear(); for(const o of [KNOW,dPick,RQ,RMX,RMD,DRAFTS]) for(const k of Object.keys(o)) delete o[k];
-  DG=null; dgOpen=false; dgMore.clear(); dgHtml='';
+  DG=null; dgOpen=false; dgMore.clear(); dgHtml=''; dgSince=dgQ=dgSeen=null; dgPicked=false; dgTok++;
   archSig=null; docSig=null; archDue=false; docDue=false; // UI-73: the Map / Docs fetch is due again on the first load, as on a fresh page
   NEEDS=[]; nLoaded=false; nErr=''; NX=null; npSig=''; npShown=false; nEtag=null; lastNFocus=null; NMARK='';
   GIT=null; gEtag=null; gHtml=null; renderGit(); rHtml=null;

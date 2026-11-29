@@ -99,6 +99,11 @@ UNREPORTED_SINCE = "2026-11-21"
 ACTIVITY_MAX = 5_000_000  # bytes; past this the activity log rotates (files: activity.jsonl -> activity.1.jsonl, one old file kept)
 HISTORY_DAYS_MAX = 36_500  # config history_days: 1 .. this (100 years), or None
 _PRUNED: dict[str, str] = {}  # connector key -> UTC day this process last ran (or skipped) history cleanup: at most once a day (CORE-37)
+# API-7: the digest ("While you were away"): the events it reads, its sections in the order a person acts on them, and how far back
+# it reads (newest first, so a huge window answers with the newest DIGEST_EVENTS events and `truncated`)
+DIGEST_KINDS = ("complete", "done", "claim", "expired", "release", "question", "created")
+DIGEST_SECTIONS = (("review", "Ready for review"), ("stuck", "Stuck"), ("finished", "Finished"), ("in_progress", "In progress"), ("new", "New"))
+DIGEST_EVENTS = 20_000
 PRIO_WEIGHT = {"P0": 8, "P1": 4, "P2": 2, "P3": 1, None: 1}
 BRANCH_DAYS = 14  # a linked branch with no commit for this long is still listed, but no longer reads as work in progress
 
@@ -3109,6 +3114,69 @@ class Store:
 				out.append(dict(e))
 		return out
 
+	def digest(self, since: str | None = None) -> dict:
+		""""While you were away" (API-7): what happened on the board since `since`, ONE row per ticket, grouped the way a person acts
+		on it. since = ISO time (naive = UTC) | `<n>h` | `<n>d` | `monday` (this week's Monday 00:00 UTC); default 24h. The log is read
+		newest first and stops at since (or after DIGEST_EVENTS events: `truncated`). A ticket's latest digest event picks its section,
+		but only while its status still agrees (a claim ended by an ask, a hand move or a git pull logs nothing read here); otherwise its
+		status does (`hand`: it got there by a move no event recorded), or New when it was created in the window, or it is left out.
+		-> {since (ISO UTC), truncated, sections: [{key, title, rows}] in DIGEST_SECTIONS order (all five, maybe empty), counts}.
+		Row = {id, title, priority, pillar, status, event, ts, agent, note, hand, unreported?, claim_note?}, newest first."""
+		floor = _since_floor(since)
+		last: dict[str, dict] = {}  # ticket -> its newest digest event (first one met, newest first)
+		made: dict[str, dict] = {}  # ticket -> its created event in the window
+		truncated, n = False, 0
+		for e in self.backend.events_newest_first():
+			if _ts(e["ts"]) < floor:
+				break
+			n += 1
+			if n > DIGEST_EVENTS:
+				truncated = True
+				break
+			tid = e.get("ticket")
+			if not tid or e.get("event") not in DIGEST_KINDS:
+				continue
+			last.setdefault(tid, e)
+			if e["event"] == "created":
+				made.setdefault(tid, e)
+		by_id = {t["id"]: t for t in self.list()} if last else {}
+		rows: dict[str, list] = {k: [] for k, _ in DIGEST_SECTIONS}
+		by_status = {"done": "finished", "review": "review", "doing": "in_progress"}
+		for tid, e in last.items():
+			t = by_id.get(tid)
+			if not t:  # deleted since
+				continue
+			ev, st = e["event"], t["status"]
+			if ev == "created":
+				k = by_status.get(st) or "new"
+			elif ev == "claim":
+				k = "in_progress" if st == "doing" else ""
+			elif ev in ("expired", "release"):
+				k = "stuck" if st == "todo" else ""
+			elif ev == "question":  # it waits in Needs you, not here
+				k = ""
+			else:  # complete, done
+				k = {"review": "review", "done": "finished"}.get(st, "")
+			if not k:
+				e = made.get(tid, e)
+				k = by_status.get(st) or ("new" if tid in made else "")
+				if not k:
+					continue
+			hand = k in ("finished", "review") and e["event"] not in ("complete", "done")
+			row = {"id": tid, "title": t.get("title", ""), "priority": t.get("priority"), "pillar": t.get("pillar"), "status": st,
+			       "event": e["event"], "ts": e["ts"], "agent": "" if hand else (e.get("agent") or ""),
+			       "note": "" if hand else (e.get("note") or ""), "hand": hand}
+			if t.get("unreported"):
+				row["unreported"] = True
+			if k == "in_progress" and (t.get("claim") or {}).get("note"):
+				row["claim_note"] = t["claim"]["note"]
+			rows[k].append(row)
+		for r in rows.values():
+			r.sort(key=lambda x: _ts(x["ts"]), reverse=True)
+		return {"since": datetime.fromtimestamp(floor, timezone.utc).isoformat(timespec="seconds"), "truncated": truncated,
+		        "sections": [{"key": k, "title": title, "rows": rows[k]} for k, title in DIGEST_SECTIONS],
+		        "counts": {k: len(rows[k]) for k, _ in DIGEST_SECTIONS}}
+
 	def agents_now(self) -> dict:
 		"""The live view: one row per working agent, plus recent activity."""
 		live = self._live_claims()
@@ -3293,6 +3361,22 @@ def _now() -> str:
 def _ts(iso: str) -> float:
 	d = datetime.fromisoformat(iso[:-1] + "+00:00" if iso.endswith("Z") else iso)
 	return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()  # a time without offset is UTC, like every stored one
+
+
+def _since_floor(since: str | None, now: float | None = None) -> float:
+	"""A digest's since as a UTC timestamp: ISO time (naive = UTC), `<n>h`, `<n>d`, `monday` (this week's Monday 00:00 UTC); None = 24h."""
+	now = time.time() if now is None else now
+	v = (since or "24h").strip().lower()
+	m = re.fullmatch(r"(\d{1,4})([hd])", v)
+	if m:
+		return now - int(m[1]) * (3600 if m[2] == "h" else 86400)
+	if v in ("monday", "mon", "week"):
+		d = datetime.fromtimestamp(now, timezone.utc)
+		return datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp() - d.weekday() * 86400
+	try:
+		return _ts(since.strip())
+	except ValueError:
+		raise TicketError(f"since must be an ISO time like 2026-10-08T18:40:00Z, 24h, 7d or monday, got {since!r}")
 
 
 def _wait_s(v) -> float:
