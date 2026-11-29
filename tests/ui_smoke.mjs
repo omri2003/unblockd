@@ -979,13 +979,33 @@ try {
 		const fid = JSON.parse(cli('create', '--prefix', 'ST', '--title', 'keeps failing', '--json', '{"owner":"Claude"}')).id;
 		for (let i = 0; i < 3; i++) { cli('claim', '--agent', 'backend-1', '--id', fid); cli('release', fid, '--agent', 'backend-1', '--reason', 'tried ' + i); }
 		await refresh();
+		await page.waitForFunction((i) => /^Released 3 times$/.test(document.querySelector(`#board [data-open="${i}"] .wl.fail`)?.textContent || ''), fid);
+		let gid;
+		{ // UI-54: the row says what happened and the last reason, the same reason once, and offers ways to start the note; a repeated note shows once
+			const frow = `#npList .nr[data-key="${boardId}/${fid}"]`;
+			await page.waitForSelector(`${frow} .nsg`);
+			ok((await page.locator(`${frow} .nd-q`).innerText()).startsWith('Released 3 times since a person last wrote on it. Last reason: tried 2.'), `[${tag}] stuck row leads with what happened: ${await page.locator(`${frow} .nd-q`).innerText()}`);
+			await page.click(`${frow} .nsg >> nth=0`);
+			ok(/^These can wait/.test(await page.locator(`${frow} [data-draft]`).inputValue()), `[${tag}] a note suggestion fills the note box`);
+			await page.fill(`${frow} [data-draft]`, ''); await page.dispatchEvent(`${frow} [data-draft]`, 'input');
+			gid = JSON.parse(cli('create', '--prefix', 'ST', '--title', 'same wall', '--json', '{"owner":"Claude"}')).id;
+			for (let i = 1; i <= 3; i++) { cli('claim', '--agent', 'backend-' + i, '--id', gid); cli('note', gid, 'C-09 fails', '--by', 'backend-' + i, '--kind', 'finding'); cli('release', gid, '--agent', 'backend-' + i, '--reason', 'C-09 fails'); }
+			await refresh();
+			const grow = `#npList .nr[data-key="${boardId}/${gid}"]`;
+			await page.waitForSelector(grow);
+			ok((await page.locator(`${grow} .nd-q`).innerText()).includes('The same reason each time: C-09 fails.'), `[${tag}] the same reason is said once: ${await page.locator(`${grow} .nd-q`).innerText()}`);
+			await page.click(`${grow} .nttl`);
+			await page.waitForSelector(`${grow}.open .nn li`);
+			await page.waitForFunction((s) => /^backend-1, backend-2, backend-3/.test(document.querySelector(s)?.innerText || ''), `${grow} .nn li`).catch(() => {});
+			ok((await page.locator(`${grow} .nn li`).count()) === 1 && /repeated 5 times/.test(await page.locator(`${grow} .nn li`).innerText()) && /^backend-1, backend-2, backend-3\b/.test(await page.locator(`${grow} .nn li`).innerText()), `[${tag}] a note repeating the one before shows once, naming each author: ${await page.locator(`${grow} .nn`).innerText()}`);
+			await page.click(`${grow} .nttl`);
+			cli('note', gid, 'file C-09 as its own ticket', '--by', 'human'); // a person's note clears it (deleting it would hand its id, and its history, to the 390 px pass)
+		}
+		await refresh();
 		const frow = `#npList .nr[data-key="${boardId}/${fid}"]`;
+		await page.waitForFunction((k) => !document.querySelector(`#npList .nr[data-key="${k}"]`), `${boardId}/${gid}`);
 		await page.waitForSelector(`${frow} form[data-nform=notes]`);
-		await page.waitForFunction((i) => /Failed 3 times/.test(document.querySelector(`#board [data-open="${i}"] .wl.fail`)?.textContent || ''), fid);
-		{ const q = await page.locator(`${frow} .nd-q`).innerText();
-			ok(q.startsWith('Failed 3 times (released ×3).') && q.includes('Add a note for the next attempt'), `[${tag}] failed row names the failures: ${q}`); }
 		ok((await page.locator(`${frow} .nb`).innerText()) === 'Stuck' && (await page.locator(`${frow} [data-release]`).count()) === 0, `[${tag}] failed row is Stuck, with a note box instead of Release`);
-		ok((await page.locator(`${frow} .nd-ln`).innerText()).includes('tried 2'), `[${tag}] failed row shows the last attempt's note: ${await page.locator(`${frow} .nd-ln`).innerText()}`);
 		ok((await page.locator('#npSum').innerText()) === '4 stuck', `[${tag}] header counts the failed row: ${await page.locator('#npSum').innerText()}`);
 		await noOverflow('failed stuck row');
 		await page.fill(`${frow} [data-draft]`, 'try the other approach');
