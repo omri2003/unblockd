@@ -1137,6 +1137,7 @@ try {
 		await page.click('#fSugT [data-sugt="docs/guide.md"]');
 		ok((await page.locator('#f-touches .pc').evaluateAll(c => c.map(x => x.dataset.id))).join() === 'src/not-yet.py,docs/guide.md', `[${tag}] the clicked suggestion joins Touches`);
 		await noOverflow('form hints');
+		await page.fill('#f-guide', 'Work in branch feat/x\n\n  Run lint before each push  '); // guidelines (AI-52): one per line, blank lines dropped
 		ok((await page.locator('#f-docs .pc').evaluateAll(c => c.map(x => x.dataset.id))).join() === 'docs/guide.md,docs/new/**/*.md,AGENT_POLICY.md', `[${tag}] docs chips (blur keeps typed text)`);
 		ok((await page.locator('#f-tags .pc').evaluateAll(c => c.map(x => x.dataset.id))).join() === 'chore,fresh,tag', `[${tag}] tags chips`);
 		await noOverflow('new ticket form on a schema board');
@@ -1145,6 +1146,16 @@ try {
 		await page.waitForFunction(() => document.querySelector('#drawer h2')?.textContent !== 'New ticket', null, { timeout: 5000 });
 		const made = await page.evaluate(() => fetch('/api/b/zsecond/tickets').then((r) => r.json()).then((a) => a.find((t) => t.title === 'picker ticket')));
 		ok(made && made.docs.join() === 'docs/guide.md,docs/new/**/*.md,AGENT_POLICY.md' && made.touches.join() === 'src/not-yet.py,docs/guide.md' && made.tags.join() === 'chore,fresh,tag', `[${tag}] saved lists: ${JSON.stringify(made)}`);
+		const madeG = await page.evaluate(() => fetch('/api/b/zsecond/tickets/' + document.querySelector('#drawer .tid').textContent).then((r) => r.json()).then((t) => t.guidelines)); // this pass's ticket (the 390px pass makes a second one)
+		ok(JSON.stringify(madeG) === '["Work in branch feat/x","Run lint before each push"]', `[${tag}] saved guidelines: ${JSON.stringify(madeG)}`);
+		await page.waitForFunction(() => document.querySelectorAll('#drawer .dw.gl li').length === 2, null, { timeout: 5000 }); // the drawer lists them under While working
+		ok((await page.locator('#drawer h3:has(+ .dw.gl)').innerText()) === 'While working', `[${tag}] drawer heading for guidelines`);
+		await noOverflow('drawer with guidelines');
+		await page.$eval('#drawer [data-edit]', (b) => b.click()); // (the created toast may sit over it at 390px) the edit form shows them one per line and saves a change
+		ok((await page.inputValue('#f-guide')) === 'Work in branch feat/x\nRun lint before each push', `[${tag}] edit form guidelines`);
+		await page.fill('#f-guide', 'Work in branch feat/y');
+		await page.$eval('#editForm button[type=submit]', (b) => b.click());
+		await page.waitForFunction(() => document.querySelector('#drawer .dw.gl li')?.textContent === 'Work in branch feat/y', null, { timeout: 5000 });
 		await page.keyboard.press('Escape');
 		await page.keyboard.press('n'); await visible('select#f-prefix', 'new ticket form again');
 		ok(await page.inputValue('#f-prefix') === 'ZQ', `[${tag}] the prefix of the last ticket made is remembered (UI-10)`);
