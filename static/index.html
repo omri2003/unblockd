@@ -58,8 +58,10 @@ h1{font-size:clamp(1.4rem,3.2vw,1.8rem);line-height:1.1}
 .btn:hover{filter:brightness(1.08)} .btn.ghost:hover{background:var(--jade-soft);filter:none}
 
 .bar{position:sticky;top:0;z-index:5;background:var(--paper);border-block:1px solid var(--line);padding:9px 0;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin-bottom:14px}
-.bar input[type=search]{flex:1 1 240px;min-width:0;border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:7px 10px}
-@media (max-width:600px){.bar input[type=search]{flex-basis:120px}} /* search, Filters and Next up share one row on a phone (UI-47) */
+.bar .qw{flex:1 1 240px;min-width:0;position:relative;display:flex} /* UI-11: the search box + its match count */
+.qn{position:absolute;right:34px;top:50%;translate:0 -50%;font-size:.78rem;color:var(--muted);pointer-events:none;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bar input[type=search]{flex:1 1 auto;min-width:0;border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:7px 10px}
+@media (max-width:600px){.bar .qw{flex-basis:120px}} /* search, Filters and Next up share one row on a phone (UI-47) */
 .seg{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 /* filter panel: a native <details>; the bar keeps search, the button, the active pills and Free/Blocked */
 :is(.fpanel,.mv,.ovf,.spanel) summary{list-style:none} :is(.fpanel,.mv,.ovf,.spanel) summary::-webkit-details-marker{display:none}
@@ -806,7 +808,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 @keyframes ripple{from{transform:scale(1);opacity:.5}to{transform:scale(2.6);opacity:0}}
 .card.claimed{outline-width:1.5px;outline-offset:-1.5px;background-image:linear-gradient(to bottom,color-mix(in srgb,var(--amber) 6%,transparent),transparent 55%)}
 /* 7d phone: search gets row 1, the rest share row 2 */
-@media (max-width:600px){.bar input[type=search]{flex:1 1 100%} .bar>#nextBtn{margin-left:auto} header .hdr>.btn:not(.q),header .hdr>#apanel{flex:1 1 0}}
+@media (max-width:600px){.bar .qw{flex:1 1 100%} .bar>#nextBtn{margin-left:auto} header .hdr>.btn:not(.q),header .hdr>#apanel{flex:1 1 0}}
 /* motion (UI-REFERENCE.md "Motion"): slidePill() puts one .ind behind the pressed button of a segmented control; labels in #viewSeg open with 0fr -> 1fr */
 .sl{position:relative}
 .sl>:not(.ind){position:relative;z-index:1;transition:color .18s ease-out}
@@ -832,7 +834,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
       <p class="hint">Saved in this browser only.</p></div></details><button class="btn ghost q" id="kbBtn" type="button" aria-label="Keyboard shortcuts" title="Shortcuts (?)">?</button></div>
   </header>
   <div class="bar" id="bar" role="search">
-    <input type="search" id="q" placeholder="Search, an ID, or /regex/" title="Search (/). Words, an ID like BUG-10, or a regex like /^CMB-|BUG-10/" aria-label="Search tickets">
+    <div class="qw"><input type="search" id="q" placeholder="Search, an ID, or /regex/" title="Search (/). Words, an ID like BUG-10 (Enter opens it), or a regex like /^CMB-|BUG-10/" data-tip="Search (/). Words, an ID like BUG-10 (Enter opens it), or a regex like /^CMB-|BUG-10/" aria-label="Search tickets" aria-describedby="qn" enterkeyhint="go"><span class="qn" id="qn" aria-live="polite" hidden></span></div>
     <details class="fpanel" id="fpanel"><summary class="btn ghost">Filters <b class="fcount" id="fcount" hidden></b></summary>
       <div class="fbody" id="fbody">
         <div class="seg" id="pillarSeg" data-l="Pillar" title="Pillar: the kind of work (one per ticket: prefix, colour, which agent)"></div>
@@ -942,7 +944,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
   <h2 id="kbT">Keyboard shortcuts</h2>
   <dl>
     <dt><kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>k</kbd></dt><dd>Command palette: jump to a ticket, new ticket, switch view or board, set the status or priority of the open ticket</dd>
-    <dt><kbd>/</kbd></dt><dd>Search (in the Docs view: its tickets and docs)</dd>
+    <dt><kbd>/</kbd></dt><dd>Search (in the Docs view: its tickets and docs). Type an exact ID like BUG-12 and press <kbd>Enter</kbd> to open it</dd>
     <dt><kbd>l</kbd></dt><dd>Board as columns or as a list (one line per ticket)</dd>
     <dt><kbd>g</kbd></dt><dd>Switch between Board and Graph</dd>
     <dt><kbd>d</kbd></dt><dd>Switch between Board and Docs (what agents read, and what is broken)</dd>
@@ -1341,11 +1343,17 @@ function urlRead(){ // after applyConfig. Any of our params present = the link d
   state[state.view==='graph'?'showGraph':'showBoard']=pickOf(g('show'),SHOWS,state.view==='graph'?'dim':'only');
   setQ(g('q'));
 }
+const qId=()=>{ const q=state.q.replace(/^#/,'').toLowerCase(); return state.rx||!q?null:T.find(t=>t.id.toLowerCase()===q)||null; }; // UI-11: the search is exactly one ticket's id (BUG-12, bug-12, #BUG-12)
+function renderQn(){ // UI-11: how many tickets the search matches (filters included), and that Enter opens an exact id
+  const el=$('qn'), on=!!state.q&&!state.rxErr; el.hidden=!on; if(!on){$('q').style.paddingRight='';return;}
+  const n=T.filter(matches).length, x=qId(), txt=(n===1?'1 match':n?n+' matches':'No matches')+(x?' · Enter opens '+x.id:'');
+  if(el.textContent!==txt) el.textContent=txt; $('q').style.paddingRight=(el.offsetWidth+44)+'px';
+}
 function setQ(v){ // one place that parses the search box: /pattern/ is a regex over "id title"
   $('q').value=v;state.q=v.trim();state.rx=null;state.rxErr='';
   const m=state.q.match(/^\/(.+)\/(i?)$/);
   if(m){try{state.rx=new RegExp(m[1],'i');}catch(e){state.rx=/(?!)/;state.rxErr=e.message;}}
-  $('q').classList.toggle('err',!!state.rxErr);$('q').title=state.rxErr||'Words, an ID like BUG-10, or a regex like /^CMB-|BUG-10/';
+  $('q').classList.toggle('err',!!state.rxErr);$('q').title=state.rxErr||$('q').dataset.tip;
 }
 const GL={slow:'<circle cx="8" cy="8.5" r="5.5"/><path d="M8 5.5v3l2 1.5M6.5 1.5h3"/>',human:'<circle cx="8" cy="5.5" r="2.5"/><path d="M3 14c0-3 2.2-4.5 5-4.5s5 1.5 5 4.5"/>',agent:'<rect x="3" y="5.5" width="10" height="7.5" rx="2"/><path d="M8 5.5V3"/><circle cx="6" cy="9" r=".7"/><circle cx="10" cy="9" r=".7"/>',branch:'<circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><path d="M5 5v6M11 7c0 2.5-6 2-6 4"/>'};
 const onBr=t=>t.status==='todo'&&t.effective_status==='doing'?(t.branches||[]).filter(b=>b.active):[]; // in progress only because of a pushed branch nobody claimed here (server: Store._on_branch)
@@ -3343,7 +3351,7 @@ function viewTo(v){ // user-driven switch (toggle, g, d): cross-fade where the b
 }
 function setView(v){if(v!=='graph')leaveIsolate();if(v!=='map'&&state.view==='map')mapClear();if(v!=='docs'&&state.view==='docs'&&!$('drawer').hidden&&!openId)closeDrawer();state.view=v;store.set('view',v);urlWrite();$('board').hidden=$('tabs').hidden=v!=='board';$('graphWrap').hidden=v!=='graph';$('docsWrap').hidden=v!=='docs';$('mapWrap').hidden=v!=='map';$('roadWrap').hidden=v!=='roadmap';$('bar').hidden=v==='docs'||v==='map'||v==='roadmap';$('depSeg').hidden=v!=='graph';$('layoutSeg').hidden=v!=='board';
   paintViews(v);renderShow();if(v!=='graph')render();else{renderDigest();renderStore();renderRoute();renderNext();resize();syncGraph();}if(v==='docs'){renderDocs();loadDocs();}if(v==='map'){renderMap();loadMap();}}
-function render(){urlWrite();if([...SEL].some(id=>!BY.has(id))){[...SEL].forEach(id=>BY.has(id)||SEL.delete(id));renderBulk();}BV=showSet(T,state.showBoard);renderBoard();renderDigest();renderStore();renderRoute();renderNext();renderAgBtn();tickAges();if(state.view==='graph')syncGraph();if(state.view==='roadmap')renderRoad();}
+function render(){urlWrite();if([...SEL].some(id=>!BY.has(id))){[...SEL].forEach(id=>BY.has(id)||SEL.delete(id));renderBulk();}BV=showSet(T,state.showBoard);renderBoard();renderDigest();renderStore();renderRoute();renderNext();renderAgBtn();renderQn();tickAges();if(state.view==='graph')syncGraph();if(state.view==='roadmap')renderRoad();}
 // ---------- Roadmap: the board's milestones (unblockd.json, in order) as progress rows; a row expands to its tickets (chips) and exit criteria ----------
 const RMS=[['done','done'],['review','in review'],['doing','in progress'],['ready','not started'],['waiting','waiting on a person'],['blocked','blocked']]; // bar order = legend order
 const RMC=[['ready','ready'],['doing','in progress'],['review','in review'],['waiting','waiting on a person'],['blocked','blocked']];
@@ -3383,6 +3391,7 @@ function renderAgBtn(){ // "Agents · 2 live": distinct agents holding a claim r
 }
 $('newBtn').addEventListener('click',()=>{openId=null;editForm(null);});
 $('q').addEventListener('input',e=>{setQ(e.target.value);render();});
+$('q').addEventListener('keydown',e=>{ if(e.key!=='Enter'||e.isComposing) return; const t=qId(); if(t){ e.preventDefault(); showTicket(t.id); } }); // UI-11: an exact id + Enter opens it (the search stays, so Esc back shows the same board)
 let BOARDS=[];
 const curBoard=()=>BOARD||BOARDS[0]?.id||'';
 async function loadBoards(){

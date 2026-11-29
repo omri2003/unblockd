@@ -41,6 +41,7 @@
 
 ### Changed
 - New ticket form: Title, prefix, Owner, Priority, Blocked by and Details up front, the rest under **More fields** (a schema board's required fields stay up front); the prefix is the one you used last on the board instead of `BUG`; `Ctrl/Cmd+Enter` saves the form from any field. An empty required field no longer turns into a dashed empty-state box (UI-10).
+- Search shows its match count, and an exact ticket ID + Enter opens it (UI-11).
 
 ## v0.2.0 (2026-11-22)
 

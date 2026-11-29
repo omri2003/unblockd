@@ -292,6 +292,21 @@ try {
 			ok(await page.locator('#cmdk').isHidden() && !(await page.locator('#drawer').isHidden()), `[${tag}] Esc closes only the palette`);
 			await page.keyboard.press('Escape');
 		}
+		{ // search (UI-11): a match count, and an exact id + Enter opens that ticket; the search stays
+			const tid = await page.locator('#board .card[data-open]').first().getAttribute('data-open');
+			await page.fill('#q', tid.toLowerCase());
+			await page.waitForFunction((i) => !document.getElementById('qn').hidden && document.getElementById('qn').textContent.includes('Enter opens ' + i), tid);
+			ok(/^\d+ match(es)?|^No matches/.test(await page.locator('#qn').textContent()), `[${tag}] search shows a match count`);
+			await noOverflow('search with a match count');
+			await page.press('#q', 'Enter');
+			await page.waitForFunction((i) => !document.getElementById('drawer').hidden && location.hash === '#' + i, tid);
+			ok(await page.inputValue('#q') === tid.toLowerCase(), `[${tag}] the search stays after Enter opens the ticket`);
+			await page.keyboard.press('Escape');
+			await page.fill('#q', 'zzz-no-such-words');
+			await page.waitForFunction(() => document.getElementById('qn').textContent === 'No matches');
+			await page.press('#q', 'Enter'); ok(await page.locator('#drawer').isHidden(), `[${tag}] Enter on words that are no id opens nothing`);
+			await page.fill('#q', ''); await page.waitForFunction(() => document.getElementById('qn').hidden);
+		}
 		{ // peek (UI-51): a ticket drawer has no scrim, j steps to the next ticket, the edit form is still modal
 			const ids = await page.evaluate(() => [...new Set([...document.querySelectorAll('#board .card[data-open]')].filter((c) => c.offsetParent).map((c) => c.dataset.open))]);
 			if (ids.length > 1) {
