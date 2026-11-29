@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import math
 import os
 import re
 import sys
@@ -1250,7 +1251,72 @@ class Store:
 			problems = problems + ([_NO_REPORT.format(id=t["id"])] if t["status"] == "done" else []) + self.unroutable(t)  # a new ticket never has a result
 			return {**t, "warnings": problems} if problems else t
 		got = self._locked(run)
-		return self._already(got) if "already" in got else got
+		return self._already(got) if "already" in got else self._with_help(got, new=True)
+
+	# ---------- create / update help (CORE-77, CORE-78, AI-39): read after the lock, never stored ----------
+	HELP_FIELDS = ("title", "body", "done_when", "docs", "touches")
+
+	def hints(self, data: dict, tid: str | None = None) -> dict:
+		"""What create() / update() would add to their reply, for a ticket not saved yet (the New ticket / edit form asks while you type):
+		{similar: [{id, title, status, words, touches}], suggested_touches: [paths], docs_checked: [{path, kind, error?}]}.
+		tid = the ticket being edited (left out of similar). Reads only: the board (cached) and repo_index() (one walk per REPO_TTL)."""
+		if not isinstance(data, dict):
+			raise TicketError("give the ticket fields as an object: {title, body, done_when, docs, touches}")
+		t = {"id": tid or "", **{k: data.get(k) for k in self.HELP_FIELDS}}
+		t["touches"], t["docs"] = [x for x in t["touches"] or [] if isinstance(x, str)], [x for x in t["docs"] or [] if isinstance(x, str)]
+		return self._help(t, similar=True, full=True)
+
+	def _with_help(self, t: dict, new: bool = False, changed: set | frozenset = frozenset(HELP_FIELDS)) -> dict:
+		"""t (a create / update reply) plus similar (new tickets only: ids), suggested_touches and docs_checked, each only when not empty;
+		a doc agents can't read adds a `warnings` line (an image is listed, not warned)."""
+		if not changed & set(self.HELP_FIELDS):
+			return t
+		got = self._help(t, similar=new, docs="docs" in changed)
+		warn = [f"docs {d['path']}: {d['error']}" for d in got.get("docs_checked", []) if d.get("error")]
+		return {**t, **got, **({"warnings": t.get("warnings", []) + warn} if warn else {})}
+
+	def _help(self, t: dict, similar: bool, docs: bool = True, full: bool = False) -> dict:
+		from . import knowledge  # lazy: knowledge imports store
+		out = {}
+		if similar and (sim := self.similar(t)):
+			out["similar"] = sim if full else [x["id"] for x in sim]
+		texts = [t.get("title") or "", t.get("body") or "", *(t.get("done_when") or []), *(t.get("docs") or [])]
+		if (sug := knowledge.touch_suggestions(self, texts, t.get("touches") or [])):
+			out["suggested_touches"] = sug
+		if docs and t.get("docs") and (chk := knowledge.check_docs(self, t["docs"])):
+			out["docs_checked"] = chk
+		return out
+
+	def similar(self, t: dict) -> list[dict]:
+		"""Up to SIMILAR_MAX open tickets that look like t (CORE-77: a real board had 3 of 7 feedback tickets filed twice despite a
+		"search first" rule): title words shared (>= 2, or 1 plus overlapping touches), scored by cosine of the title word sets, each word
+		weighted by how rare it is among open titles (idf), + SIMILAR_TOUCH when touches overlap, at least SIMILAR_MIN. [{id, title, status, words, touches}], best first. Not stored.
+		Reads the last decorated board (as fresh as the newest read of it; a look-alike written a moment ago by another process may be missed)."""
+		mine = _title_words(t.get("title") or "")
+		if not mine:
+			return []
+		touches = [x for x in t.get("touches") or [] if isinstance(x, str)]
+		board = hit[1] if (hit := _DEC.get(self._key)) else self._board()  # the board this request already read (create's get, the UI's poll): no rescan
+		open_ = [(o, _title_words(o.get("title") or "")) for o in board.values() if o["id"] != t.get("id") and o.get("status") != "done"]
+		df: dict[str, int] = {}
+		for _, ws in open_:
+			for w in ws:
+				df[w] = df.get(w, 0) + 1
+		w2 = lambda w: math.log(1 + len(open_) / (df.get(w) or 0.5)) ** 2  # a word most open titles share ("ticket", "board") counts for little
+		norm = sum(w2(w) for w in mine)
+		hits = []
+		for o, theirs in open_:
+			shared = mine & theirs
+			if not shared:
+				continue
+			meet = [a for a in o.get("touches") or [] if any(_overlap(a, b) for b in touches)]
+			if len(shared) < 2 and not meet:
+				continue
+			score = sum(w2(w) for w in shared) / ((norm * sum(w2(w) for w in theirs)) ** 0.5 or 1) + (SIMILAR_TOUCH if meet else 0)
+			if score >= SIMILAR_MIN:
+				hits.append((-score, o["id"], {"id": o["id"], "title": o["title"], "status": o.get("effective_status", o.get("status")),
+				                                "words": sorted(shared), "touches": meet}))
+		return [h[2] for h in sorted(hits, key=lambda h: h[:2])[:SIMILAR_MAX]]
 
 	# ---------- idempotent writes (CORE-74) ----------
 	def _seen_request(self, agent: str | None, request_id: str | None, op: str, tid: str | None = None) -> dict | None:
@@ -1502,7 +1568,8 @@ class Store:
 		`expected_rev` = the rev the caller last saw: if the ticket was written since, raise Conflict instead of overwriting.
 		`by` = who a human change is by (only recorded: the `done` event names agent, else by, else "human"). A move to done with no
 		result comes back with `warnings` naming complete() (CORE-68: not refused, so a solo board keeps working)."""
-		return self._with_lease(self._locked(lambda: self._update(tid, changes, agent, expected_rev, by)), agent)
+		got = self._with_lease(self._locked(lambda: self._update(tid, changes, agent, expected_rev, by)), agent)
+		return self._with_help(got, changed=set(changes) if isinstance(changes, dict) else set())
 
 	def _update(self, tid: str, changes: dict, agent: str | None = None, expected_rev: int | None = None, by: str | None = None) -> dict:
 		t, was, clean = self._prepare_update(tid, changes, agent, expected_rev, keepalive=True)
@@ -3243,6 +3310,29 @@ def _iso(ts: float) -> str:
 
 def _fmt_min(m: float) -> str:
 	return str(int(m)) if float(m).is_integer() else f"{m:g}"
+
+
+SIMILAR_MAX = 3  # similar open tickets named in a create reply (CORE-77)
+SIMILAR_MIN = 0.5  # score a match needs (cosine of idf-weighted title words: 1 = same words)
+SIMILAR_TOUCH = 0.25  # added when the touches overlap too
+_STOP = frozenset("the and for with from into onto when that this then than are was were not but its it's can should must will one two all any "
+                  "add use make new get set via per out off our your their his her has have had also only just more less done every".split())
+_WORDS: dict[str, frozenset] = {}  # title -> its words (similar() reads every open title on each create)
+
+
+def _title_words(title: str) -> frozenset:
+	"""A title's meaningful words: lowercase, 3+ letters, no stop words or numbers, plural folded (dependencies -> dependency, issues -> issue)."""
+	got = _WORDS.get(title)
+	if got is None:
+		ws = set()
+		for w in re.findall(r"[a-z0-9]+", title.lower()):
+			if len(w) < 3 or w in _STOP or w.isdigit():
+				continue
+			ws.add(w[:-3] + "y" if w.endswith("ies") and len(w) > 4 else w[:-1] if w.endswith("s") and not w.endswith("ss") and len(w) > 3 else w)
+		if len(_WORDS) > 20000:
+			_WORDS.clear()
+		got = _WORDS[title] = frozenset(ws)
+	return got
 
 
 def _overlap(a: str, b: str) -> bool:

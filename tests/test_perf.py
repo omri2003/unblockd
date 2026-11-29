@@ -194,6 +194,16 @@ def make_project(root: Path) -> Path:
 		s.claim(agent)
 	return tdir
 
+# POST routes that read the board (CORE-77, CORE-78, AI-39): the ticket form's hints and a create, whose reply adds similar tickets,
+# suggested touches and doc checks. Measured after warm-up (repo_index() reused for REPO_TTL; similar() reuses the board the request
+# already read; the create's write path is in the count). Numbers: Windows py3.13.0 / Linux not measured yet.
+HINT = {"title": "ticket 12 store work", "body": "Change src/store/m1.py and m2.py; see docs/api.md", "done_when": ["src/web/ works"],
+        "docs": ["docs/guide.md", "docs/nope.md", "docs/*.md", "docs/guide.md#part"], "touches": ["src/ui/**"]}
+POST_BUDGETS = {
+	"/api/b/big/tickets/hints": (HINT, 74, "49 / -"),
+	"/api/b/big/tickets": ({**HINT, "prefix": "API"}, 2364, "1576 / -"),  # ~1550 of it is the create itself (3 board reads); the help adds ~25
+}
+
 
 class PerfTest(unittest.TestCase):
 	@classmethod
@@ -265,6 +275,39 @@ class PerfTest(unittest.TestCase):
 		with mock.patch.object(io, "open", counted):
 			self.get("/api/b/big/knowledge")
 		self.assertEqual(n[0], 0)
+
+	def post(self, path, body):
+		c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port)
+		try:
+			c.request("POST", path, json.dumps(body), {"Content-Type": "application/json"})
+			r = c.getresponse()
+			got = r.read()
+		finally:
+			c.close()
+		self.assertIn(r.status, (200, 201), f"{path}: {got[:300]!r}")
+		return json.loads(got)
+
+	def test_filesystem_calls_per_post_route(self):
+		for path, (body, _, _) in POST_BUDGETS.items():  # warm
+			self.post(path, body)
+		counter, got = Counter(), {}
+		with ExitStack() as stack:
+			for p in counter.patches():
+				stack.enter_context(p)
+			for path, (body, _, _) in POST_BUDGETS.items():
+				counter.n = 0
+				reply = self.post(path, body)
+				got[path] = counter.n
+		self.assertEqual(reply["suggested_touches"], ["src/store/m1.py", "docs/api.md", "src/web/", "docs/guide.md"], reply)  # m2.py: 4 files have that name
+		self.assertEqual(reply["similar"], [reply["id"].split("-")[0] + "-" + str(int(reply["id"].split("-")[1]) - 1)], reply)  # the warm-up's twin
+		self.assertEqual([d["path"] for d in reply["docs_checked"]], ["docs/nope.md"], reply)
+		if os.environ.get("UNBLOCKD_PERF_PRINT"):
+			print(f"\nfilesystem calls per warm POST ({sys.platform}, Python {sys.version.split()[0]}):", file=sys.stderr)
+			for path, n in got.items():
+				print(f"  {n:6}  POST {path}", file=sys.stderr)
+		for path, (_, budget, measured) in POST_BUDGETS.items():
+			with self.subTest(route=path):
+				self.assertLessEqual(got[path], budget, f"POST {path} made {got[path]} filesystem calls, budget {budget} (measured {measured}).")
 
 
 if __name__ == "__main__":
