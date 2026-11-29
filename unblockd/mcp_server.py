@@ -317,13 +317,15 @@ def create_ticket(title: str, agent: str | None = None, board: str | None = None
                   pillar: str | None = None, pillar_step: int | None = None, section: str = "",
                   blocked_by: list[str] | None = None, tags: list[str] | None = None, parent: str | None = None,
                   waiting_on: str = "", body: str = "", touches: list[str] | None = None, docs: list[str] | None = None,
-                  done_when: list[str] | None = None, components: list[str] | None = None,
+                  done_when: list[str] | None = None, guidelines: list[str] | None = None, components: list[str] | None = None,
                   skills: list[str] | None = None, mcp: list[str] | None = None, milestone: str | None = None, request_id: str | None = None,
                   by: str | None = None) -> dict:
 	"""Create a ticket (owner defaults to the board's agent owner). agent (REQUIRED) = your worker name, or your human's name when you
 	create for them (by= is accepted too). Pass prefix (e.g. "BUG") to get
 	the next free number, or an explicit id. tags route it to an agent profile (see board_info). touches = paths/globs the work edits (claims
 	never overlap), docs = repo paths to read, done_when = the acceptance criteria (one short line each),
+	guidelines = limits on HOW to work it that are neither background (body) nor the bar for done: "work in branch feat/x", "run
+	`helm lint charts/x` before each push" (max 10 lines of 200 chars; board-wide rules belong in profile instructions or board docs),
 	components = keys of the architecture components (board_info / architecture_map) the work changes: set them, they link the ticket to its notes and the Map (refused when the board has no architecture or the key is unknown).
 	skills / mcp = names from board_info's `skills` / `mcp` registry this ticket needs beyond the board's and its profile's (unknown names are refused).
 	milestone = the roadmap version it ships in (a key of board_info's `milestones`), separate from parent.
@@ -334,7 +336,7 @@ def create_ticket(title: str, agent: str | None = None, board: str | None = None
 	agent, store = _who(agent, by), BOARDS.get(board)
 	data = {"title": title, "status": status, "priority": priority, "owner": owner or store.config["default_owner"],
 	        "pillar": pillar, "pillar_step": pillar_step, "section": section, "blocked_by": blocked_by or [], "parent": parent,
-	        "tags": tags or [], "waiting_on": waiting_on, "body": body, "touches": touches or [], "docs": docs or [], "done_when": done_when or [], "components": components or [], "skills": skills or [], "mcp": mcp or [], "milestone": milestone}
+	        "tags": tags or [], "waiting_on": waiting_on, "body": body, "touches": touches or [], "docs": docs or [], "done_when": done_when or [], "guidelines": guidelines or [], "components": components or [], "skills": skills or [], "mcp": mcp or [], "milestone": milestone}
 	return store.create(data, tid=id, prefix=prefix, agent=agent, request_id=request_id)
 
 
@@ -361,7 +363,7 @@ def roadmap(board: str | None = None) -> dict:
 def needs_you(board: str | None = None) -> list[dict]:
 	"""What waits on a person (the web board's Needs you panel, same items as GET /api/needs): per board [{id, title, items, gated?}], boards
 	with items (or gated tickets) only; gated = {claim_gate, tag, count, ids}: ready tickets claim_next holds back until a human adds the tag; board= one board, omitted = every board. Each item: id, kind (late_note | review | proposal | question | stuck), title, priority,
-	score, unblocks, since, waiting_on (the question), done_when, result (a review's summary, files, refs, handoff), body (the end of it),
+	score, unblocks, since, waiting_on (the question), done_when, guidelines, result (a review's summary, files, refs, handoff), body (the end of it),
 	notes (the newest 10), late (notes written after the work finished: on review and late_note items), pr (GitHub PR state of a review), and for stuck: open_blockers, missing_blockers, needs (a missing tool),
 	stale_days, claim_note, attempts / failed. Act on them with answer, approve_ticket, reject, accept_ticket (get_ticket for more);
 	a late_note: reopen with update_ticket(status todo) or leave it for the person to dismiss on the board."""
@@ -381,7 +383,7 @@ def update_ticket(id: str, changes: dict, agent: str | None = None, board: str |
 	ticket another agent has claimed (finish with complete, give back with release, ask with ask_human).
 	The argument is `changes` (there is no `fields`): an object of field -> new value, e.g. {"priority": "P1", "done_when": ["..."]}.
 	Every refused field is listed in ONE error with its rule; the numbers are in board_info's `limits`. Fields: title, status, priority, owner, pillar,
-	pillar_step, section, blocked_by, done_when (list of acceptance criteria), parent (id of the group it belongs to; children/progress are derived), milestone (a key of board_info's milestones, or null), tags, touches, docs, components (list of architecture component keys the work changes), skills / mcp (registry names from board_info), waiting_on, body."""
+	pillar_step, section, blocked_by, done_when (list of acceptance criteria), guidelines (list of how-to-work limits), parent (id of the group it belongs to; children/progress are derived), milestone (a key of board_info's milestones, or null), tags, touches, docs, components (list of architecture component keys the work changes), skills / mcp (registry names from board_info), waiting_on, body."""
 	return _ack(BOARDS.get(board).update(id, changes, agent=_who(agent, by)))
 
 
@@ -400,7 +402,7 @@ def split_ticket(id: str, agent: str | None = None, titles: list[str] | None = N
                  claim: int | None = None, principal: str | None = None, branch: str | None = None, board: str | None = None,
                  by: str | None = None) -> dict:
 	"""Use this when a ticket is too big to finish in one go: split it instead of half-doing it. Give titles (short form: one part per
-	title, each a copy of the parent: pillar, owner, priority, tags, touches, docs, components, skills, mcp) or parts = [{title, done_when,
+	title, each a copy of the parent: pillar, owner, priority, tags, touches, docs, guidelines, components, skills, mcp) or parts = [{title, done_when,
 	touches, body, components, blocked_by, ...}]: each part sets its own fields (what create_ticket takes; the rest is copied from the
 	parent), so give each part its OWN touches (parts with the parent's touches overlap and can't run in parallel) and done_when.
 	A part's blocked_by may say "#N" = the Nth part. All or nothing: any problem refuses the split with every one listed ("#2: ...").

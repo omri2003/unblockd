@@ -20,12 +20,12 @@
     python -m unblockd.cli doc PATH                # one file from the project repo
     python -m unblockd.cli attach ID FILE [--name N]   # attach a local text file to a ticket
     python -m unblockd.cli get ID
-    python -m unblockd.cli create --prefix BUG --title "..." [--component KEY]... [--skill NAME]... [--mcp NAME]... [--json '{"priority": "P1", ...}'] [--agent A]   # --agent: strict schema, may park as a proposal
+    python -m unblockd.cli create --prefix BUG --title "..." [--component KEY]... [--guideline TEXT]... [--skill NAME]... [--mcp NAME]... [--json '{"priority": "P1", ...}'] [--agent A]   # --agent: strict schema, may park as a proposal
     python -m unblockd.cli create-many --file plan.json|- [--agent A]   # a JSON array, all or nothing; blocked_by / parent may say "#N" = the Nth item
     python -m unblockd.cli accept ID [--by NAME]   # a human accepts an agent's proposal
     python -m unblockd.cli approve ID [--by NAME]  # a human approves work in review: done, with the approver recorded
     python -m unblockd.cli report ID "summary" [--by NAME] [--file PATH]... [--ref URL]...   # a person adds the summary a done ticket was closed without
-    python -m unblockd.cli update ID [--rev N] [--json '{"status": "done"}'] [--component KEY]... [--skill NAME]... [--mcp NAME]... [--agent A]   # --component SETS the ticket's components (the board's architecture notes)
+    python -m unblockd.cli update ID [--rev N] [--json '{"status": "done"}'] [--component KEY]... [--guideline TEXT]... [--skill NAME]... [--mcp NAME]... [--agent A]   # --component SETS the ticket's components (the board's architecture notes)
     python -m unblockd.cli update-many --file changes.json|- [--agent A]   # [{"id": "UI-12", "changes": {...}}, ...], all or nothing
     python -m unblockd.cli delete ID [--agent A]
     python -m unblockd.cli split ID --title "part one" --title "part two" [--sequential] [--by AGENT]   # too big: make children
@@ -335,6 +335,7 @@ def main(argv: list[str] | None = None) -> int:
 	cr.add_argument("--json", default="{}")
 	cr.add_argument("--agent", help="the worker creating it: the board's schema is strict for agents, and its ticket may park as a proposal until a human accepts it")
 	cr.add_argument("--component", action="append", help="a component key of the board's architecture (repeatable)")
+	cr.add_argument("--guideline", action="append", help="a limit on how to work it, e.g. 'work in branch feat/x' (repeatable, max 10)")
 	cr.add_argument("--milestone", help="the roadmap milestone key (milestones in unblockd.json)")
 	cr.add_argument("--skill", action="append", help="a skill name from the board's registry (repeatable)")
 	cr.add_argument("--mcp", action="append", help="an MCP server name from the board's registry (repeatable)")
@@ -346,6 +347,7 @@ def main(argv: list[str] | None = None) -> int:
 	up.add_argument("id")
 	up.add_argument("--json", default="{}")
 	up.add_argument("--component", action="append", help="set the ticket's components to these keys (repeatable)")
+	up.add_argument("--guideline", action="append", help="set the ticket's guidelines to these lines (repeatable)")
 	up.add_argument("--milestone", help="set the roadmap milestone key; - clears it")
 	up.add_argument("--skill", action="append", help="set the ticket's skills to these registry names (repeatable)")
 	up.add_argument("--mcp", action="append", help="set the ticket's MCP servers to these registry names (repeatable)")
@@ -604,13 +606,13 @@ def main(argv: list[str] | None = None) -> int:
 		elif a.cmd == "get":
 			out = s.get(a.id) if url else s.with_blockers(s.get(a.id))  # remote: GET tickets/<id> already adds them
 		elif a.cmd == "create":
-			out = s.create({**json.loads(a.json), "title": a.title, **{k: v for k, v in (("components", a.component), ("skills", a.skill), ("mcp", a.mcp), ("milestone", a.milestone)) if v}}, tid=a.id, prefix=a.prefix, agent=a.agent, request_id=a.request_id)
+			out = s.create({**json.loads(a.json), "title": a.title, **{k: v for k, v in (("components", a.component), ("guidelines", a.guideline), ("skills", a.skill), ("mcp", a.mcp), ("milestone", a.milestone)) if v}}, tid=a.id, prefix=a.prefix, agent=a.agent, request_id=a.request_id)
 		elif a.cmd == "create-many":
 			out = s.create_many(json.loads(sys.stdin.read() if a.file == "-" else Path(a.file).read_text(encoding="utf-8")), agent=a.agent)
 		elif a.cmd == "update-many":
 			out = s.update_many(json.loads(sys.stdin.read() if a.file == "-" else Path(a.file).read_text(encoding="utf-8")), agent=a.agent, by=a.by)
 		elif a.cmd == "update":
-			out = s.update(a.id, {**json.loads(a.json), **{k: v for k, v in (("components", a.component), ("skills", a.skill), ("mcp", a.mcp)) if v},
+			out = s.update(a.id, {**json.loads(a.json), **{k: v for k, v in (("components", a.component), ("guidelines", a.guideline), ("skills", a.skill), ("mcp", a.mcp)) if v},
 			                     **({"milestone": None if a.milestone == "-" else a.milestone} if a.milestone else {})}, agent=a.agent, by=a.by,
 			               **({"expected_rev": a.rev} if a.rev is not None else {}))
 		elif a.cmd == "report":

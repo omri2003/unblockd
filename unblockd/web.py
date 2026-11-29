@@ -4,7 +4,7 @@ GET    /api/boards                       every board: id, title, ticket counts
 POST   /api/boards                       {"id": "my-game", "title": "My game", "root"?}  (needs UNBLOCKD_ROOT)
 GET    /api/needs                        every board's tickets that wait on a person (read-only, for the UI's Needs you panel):
                                          [{"id", "title", "items": [{"id", "kind": question|review|proposal|stuck|late_note, "title", "priority", "score", "unblocks",
-                                         "since", "waiting_on", "missing_blockers", "stale_days" (only when stale), "done_when", "result", "body" (last 6000 chars), "notes" (newest 10),
+                                         "since", "waiting_on", "missing_blockers", "stale_days" (only when stale), "done_when", "guidelines", "result", "body" (last 6000 chars), "notes" (newest 10),
                                          "late"? (review / late_note: notes that came after the work was finished, Store.late_notes)}]}], boards with items only,
                                          items: score desc, then oldest first
 GET    /api/chat                         {"enabled": bool, "model": ...}

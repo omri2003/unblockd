@@ -75,7 +75,7 @@ DEFAULT_CONFIG = {
 MILESTONE_KEYS = {"key", "title", "goal", "exit_criteria", "target", "closed"}
 MILESTONE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
 SCHEMA_KEYS = ("prefixes", "required", "tags", "body_template")
-SCHEMA_REQUIRED = ("done_when", "priority", "touches", "docs", "pillar", "owner", "parent", "body")
+SCHEMA_REQUIRED = ("done_when", "guidelines", "priority", "touches", "docs", "pillar", "owner", "parent", "body")
 BODY_MAX = 50_000  # chars of body + every note's text
 NOTES_MAX = 500  # notes on one ticket
 NOTE_KINDS = ("note", "decision", "finding", "warning", "question", "answer", "approved", "rejected", "accepted", "released", "expired", "complete")
@@ -127,6 +127,9 @@ FIELDS = {
 	"parent": (None, lambda v: v is None or (isinstance(v, str) and ID_RE.match(v) is not None)),
 	# the bar for done, apart from the background in `body`: shown first in context(), echoed into complete()'s body entry
 	"done_when": ([], lambda v: isinstance(v, list) and len(v) <= 20 and all(isinstance(x, str) and 0 < len(x.strip()) <= 200 for x in v)),
+	# limits on HOW to work this ticket (AI-52): "work in branch feat/x", "run `helm lint charts/x` before each push". Neither the why (body)
+	# nor the bar for done (done_when). Untrusted ticket text: it may only narrow the work (knowledge.RULE, WORK_LOOP); copied by split
+	"guidelines": ([], lambda v: isinstance(v, list) and len(v) <= 10 and all(isinstance(x, str) and 0 < len(x.strip()) <= 200 for x in v)),
 	"waiting_on": ("", lambda v: isinstance(v, str) and len(v) <= QUESTION_MAX),
 	# when a question was parked and which agent asked it (ask() sets both, answer() clears them); read-only. A hand-set waiting_on gets asked_at only
 	"asked_at": ("", lambda v: isinstance(v, str) and len(v) <= 40),
@@ -232,7 +235,7 @@ def summarize(t: dict, fields=()) -> dict:
 # check before it writes. Keep them equal to the validators (tests/test_tool_docs.py checks each one at its edge).
 LIMITS = {"title": {"chars": 200}, "section": {"chars": 80}, "owner": {"chars": 40}, "pillar": {"chars": 40},
           "waiting_on": {"chars": QUESTION_MAX}, "body": {"chars": BODY_MAX, "with_notes": True},
-          "done_when": {"items": 20, "chars": 200}, "touches": {"items": 30, "chars": 200}, "docs": {"items": 30, "chars": 200},
+          "done_when": {"items": 20, "chars": 200}, "guidelines": {"items": 10, "chars": 200}, "touches": {"items": 30, "chars": 200}, "docs": {"items": 30, "chars": 200},
           "tags": {"items": 20, "chars": 40}, "components": {"items": 20, "chars": 100}, "skills": {"items": 20, "chars": 100},
           "mcp": {"items": 20, "chars": 100}, "blocked_by": {"items": None}, "needs": {"items": 20}}
 
@@ -1718,7 +1721,7 @@ class Store:
 	          parts: list[dict] | None = None, claim: int | None = None, principal: str | None = None, branch: str | None = None,
 	          session: str | None = None) -> dict:
 		"""Break a ticket that is too big into parts (same prefix, next free ids, parent = tid; pillar, owner, priority, tags, touches,
-		docs, components, skills, mcp, milestone copied unless the part sets its own; every part inherits the parent's blocked_by;
+		docs, guidelines, components, skills, mcp, milestone copied unless the part sets its own; every part inherits the parent's blocked_by;
 		sequential = each also waits on the one before), and the parent now waits on all of them (a doing parent goes back to todo,
 		its claim dropped). titles = the short form, one part per title (body "Split from X."). parts = [{title, done_when, touches,
 		body, components, blocked_by, ...}] (CORE-50): each part is what create() takes, minus id / prefix / parent / status; its
@@ -1762,7 +1765,7 @@ class Store:
 			prefix = tid.split("-")[0]
 			first = int(self.next_id(prefix).rsplit("-", 1)[1])
 			ids = [f"{prefix}-{first + i}" for i in range(len(items))]
-			keep = {k: parent[k] for k in ("pillar", "owner", "priority", "tags", "touches", "docs", "components", "skills", "mcp", "milestone") if k in parent}
+			keep = {k: parent[k] for k in ("pillar", "owner", "priority", "tags", "touches", "docs", "guidelines", "components", "skills", "mcp", "milestone") if k in parent}
 			errs: list[str] = []
 			def bad(i, e):
 				errs.append(f"#{i}: {e}")
@@ -2512,7 +2515,7 @@ class Store:
 			items.append({"id": t["id"], "kind": kind, "title": t["title"], "priority": t.get("priority"), "score": t["score"],
 			              "unblocks": t["unblocks"], "since": at or str(t.get("updated"))[:10] + "T00:00:00",
 			              "waiting_on": t.get("waiting_on", ""), "missing_blockers": t["missing_blockers"],
-			              "stale_days": t["stale_days"] if t["stale_days"] is not None and t["stale_days"] >= self.stale_days else None, "done_when": t.get("done_when", []), "result": t.get("result"),
+			              "stale_days": t["stale_days"] if t["stale_days"] is not None and t["stale_days"] >= self.stale_days else None, "done_when": t.get("done_when", []), "guidelines": t.get("guidelines", []), "result": t.get("result"),
 			              "body": (t.get("body") or "")[-NEEDS_BODY:], "notes": t.get("notes", [])[-NEEDS_NOTES:],
 			              **({"proposed_by": t["proposed_by"]} if kind == "proposal" else {}),
 			              **({"late": late} if late else {}),
@@ -3042,7 +3045,7 @@ class Store:
 		if (bad := set(f) - FOLLOWUP_KEYS):
 			raise TicketError(f"followup takes {', '.join(sorted(FOLLOWUP_KEYS))}, not {', '.join(sorted(bad))} (the rest is copied from {raw['id']})")
 		who, strict = self._creator(agent)
-		keep = ("pillar", "owner", "priority", "tags", "touches", "docs", "components", "skills", "mcp")
+		keep = ("pillar", "owner", "priority", "tags", "touches", "docs", "guidelines", "components", "skills", "mcp")
 		data = {k: raw[k] for k in keep if raw.get(k) not in (None, "", [])}
 		if raw.get("parent") and self._exists(raw["parent"]):
 			data["parent"] = raw["parent"]

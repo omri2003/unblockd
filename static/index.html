@@ -329,7 +329,7 @@ aside h3{font-size:.82rem;font-weight:700;color:var(--muted);border-top:1px soli
 .none{color:var(--muted);font-size:.9rem;margin:0}
 .body p{margin:0 0 8px;overflow-wrap:anywhere}
 .body .warn{background:var(--amber-soft);padding:6px 10px;border-radius:var(--r)}
-.dw{list-style:none;margin:0 0 8px;padding:0} .dw li{position:relative;padding-left:1.5em;margin:0 0 3px;overflow-wrap:anywhere} .dw li::before{content:'☐';position:absolute;left:0;color:var(--muted)}
+.dw{list-style:none;margin:0 0 8px;padding:0} .dw li{position:relative;padding-left:1.5em;margin:0 0 3px;overflow-wrap:anywhere} .dw li::before{content:'☐';position:absolute;left:0;color:var(--muted)} .dw.gl li::before{content:'–'} /* guidelines (AI-52): limits on how to work it, not checks */
 .body ul,.body ol{margin:0 0 8px;padding-left:1.3em} .body li{margin:0 0 2px;overflow-wrap:anywhere}
 .body .mdh{font-family:var(--display);font-weight:700;margin:12px 0 4px;font-size:1rem} .body h5.mdh{font-size:.95rem} .body h6.mdh{font-size:.88rem;color:var(--muted)}
 .body a{color:var(--jade)}
@@ -1561,7 +1561,7 @@ function needsRow(g,i){
   const k=nkey(g,i),open=NX===k,here=g.id===curBoard(),f=(dk,ph)=>draftField(dk+k,'',ph,open?'textarea':'input'),B=`data-board="${esc(g.id)}" data-id="${esc(i.id)}"`;
   const lab=i.kind==='stuck'?'Open':'Open ticket',openBtn=(cls)=>here?`<button type="button" class="${cls}" data-open="${esc(i.id)}">${lab}</button>`:`<a class="${cls}" href="${esc(bLink(g,i))}">${lab}</a>`;
   const notes=oneEach((i.notes||[]).filter(n=>!(i.kind==='question'&&isAsk(n,i.waiting_on))&&!sameAsResult(n,i.result))).slice(-3);
-  const dw=(i.done_when||[]).length?`<h4>Done when</h4><ul class="dw">${i.done_when.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>`:'';
+  const dw=((i.done_when||[]).length?`<h4>Done when</h4><ul class="dw">${i.done_when.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>`:'')+glHtml(i.guidelines);
   const late=i.late||[],lby=i.kind==='review'?i.result?.by||'the agent':'',lx=lateHtml(late,lby); // a done ticket: "after it was done" (it may have been approved since)
   const x=open?`<div class="nr-x">${lx}${i.kind==='late_note'?`<h4>Result</h4>${resultHtml(i.result,1)||'<p class="none">No result recorded.</p>'}`:''}${i.kind==='review'?`<h4>Result</h4>${prHtml(i.pr)}${resultHtml(i.result)||'<p class="none">No result recorded.</p>'}`:''}${i.kind==='proposal'?`${dw}<h4>Details</h4><div class="body">${bodyHtml((i.body||'').slice(0,3000))||'<p class="none">No details.</p>'}</div>`:dw}${notes.length&&i.kind!=='late_note'?`<h4>Latest notes</h4><ul class="nn">${notes.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(hm(new Date(n.at)))}</time>${repHtml(n)}<p>${esc(noteLine(n).length>900?noteLine(n).slice(0,900)+'…':noteLine(n))}</p></li>`).join('')}</ul>`:''}${i.kind==='stuck'||i.kind==='late_note'?'':`<p>${openBtn('btn ghost sm')}</p>`}</div>`:'';
   const ob=i.open_blockers||[],mb=i.missing_blockers||[],obl=ob.map(b=>`${b.id} (${NAME[b.effective_status]||b.effective_status})`).join(', '),obi=ob.map(b=>b.id).join(', ');
@@ -1915,12 +1915,13 @@ function brList(bs){ // the drawer's Branches row: every unmerged branch linked 
   const why=b=>b.active?'':(b.via.includes('name')||b.via.includes('file')?` · not counted: no commit for ${BRDAYS} days, or moved back to To do`:' · a mention only: not counted as work on it');
   return `<ul class="brl">${bs.map(b=>`<li${b.active?'':' class="off"'}><span class="bn">${glyph('branch')}<code>${esc(b.name)}</code></span><span class="hint">${b.commits} commit${b.commits===1?'':'s'} · last <time data-since="${esc(b.at)}">${esc(ago(b.at))}</time>${b.author?' by '+esc(b.author):''} · linked by ${esc(brVia(b.via))}${why(b)}</span>${b.edit?`<span class="bre">On that branch this ticket is ${esc(NAME[b.edit.status]||b.edit.status||'changed')}${b.edit.notes?` with ${b.edit.notes} new note${b.edit.notes===1?'':'s'}`:''}. You see that here once the branch is merged and this checkout pulls.</span>`:''}</li>`).join('')}</ul>`;
 }
+function glHtml(g,h='h4'){ return (g||[]).length?`<${h}>While working</${h}><ul class="dw gl">${g.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>`:''; } // a ticket's guidelines (AI-52): how to work it, apart from Done when
 function showTicket(id,refresh){
   const t=BY.get(id); if(!t) return; openId=id; editing=false; if(SPLIT&&SPLIT!==id) SPLIT=null;
   if(location.hash!=='#'+id) history.replaceState(null,'','#'+id);
   const s=t.effective_status,DB=`data-board="${esc(curBoard())}" data-id="${esc(t.id)}"`;
   const why=s==='pending'?(t.proposed_by?`Proposal by ${t.proposed_by}`:t.open_blockers.length?`Blocked by ${t.open_blockers.join(', ')}`:t.waiting_on?(t.asked_by?`Question from ${t.asked_by}`:`Parked: ${t.waiting_on}`):''):onBr(t).length?`On branch ${onBr(t)[0].name}, not claimed here`:'';
-  const ms=mentions(t), dw=(t.done_when||[]).length?`<h3>Done when</h3><ul class="dw">${t.done_when.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>`:'';
+  const ms=mentions(t), dw=((t.done_when||[]).length?`<h3>Done when</h3><ul class="dw">${t.done_when.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>`:'')+glHtml(t.guidelines,'h3');
   const par=t.parent&&BY.get(t.parent),
   dm=[ // structured Details (UI-51): one label / value row per field that is set
     msOf(t)&&['Milestone',`<button type="button" class="idlink" data-msgo="${esc(t.milestone)}" title="Show this milestone's tickets on the board">${esc(mtitle(t.milestone))}</button>`],
@@ -1983,7 +1984,7 @@ function editForm(t){
   editing=true;
   const SC=isNew?CFG.schema:null, RQ=new Set(SC?.required||[]), R=f=>RQ.has(f)?' rq-l':'', S=f=>RQ.has(f)?'<b class="rq" title="Required by this board\'s schema"> *</b>':'';
   const opt=(vals,cur)=>vals.map(([v,l])=>`<option value="${esc(v)}" ${String(cur??'')===v?'selected':''}>${esc(l)}</option>`).join('');
-  const keys0=['prefix','title','status','owner','priority','pillar','ms','step','section','done','touches','docs','tags','blocked','comp','skills','mcp','waiting','body'];
+  const keys0=['prefix','title','status','owner','priority','pillar','ms','step','section','done','guide','touches','docs','tags','blocked','comp','skills','mcp','waiting','body'];
   const F={prefix:`${isNew?(SC?.prefixes?`<label for="f-prefix">ID prefix <span class="hint">this board's prefixes</span><select id="f-prefix">${Object.entries(SC.prefixes).map(([k,m])=>`<option value="${esc(k)}"${k===qaPrefix()?' selected':''}>${esc(k)} — ${esc(m)}</option>`).join('')}</select></label>`:`<label for="f-prefix">ID prefix <span class="hint">next free number is picked</span><input id="f-prefix" list="dl-prefix" value="${esc(qaPrefix())}" pattern="[A-Z0-9]+" required>${prefixDl('dl-prefix')}</label>`):''}`,
     title:`<label class="full" for="f-title">Title<input id="f-title" required maxlength="200" value="${esc(t.title)}"></label>${isNew?'<div class="full fsim" id="fSim" role="status" hidden></div>':''}`,
     status:`<label for="f-status">Status<select id="f-status">${opt(COLS,t.status)}</select></label>`,
@@ -1994,6 +1995,7 @@ function editForm(t){
     step:`<label for="f-step">Pillar step<input id="f-step" type="number" min="1" value="${esc(t.pillar_step??'')}"></label>`,
     section:`<label class="full" for="f-section">Section <span class="hint">pick one used on this board or type a new one</span><input id="f-section" maxlength="80" list="dl-section" value="${esc(t.section)}"><datalist id="dl-section">${[...new Set(T.map(x=>x.section).filter(Boolean))].sort().map(x=>`<option value="${esc(x)}">`).join('')}</datalist></label>`,
     done:`<label class="full${R('done_when')}" for="f-done"><span class="lt">Done when${S('done_when')} <span class="hint">one acceptance criterion per line: the bar an agent must meet and answer in its summary</span></span><textarea id="f-done" rows="3">${esc((t.done_when||[]).join('\n'))}</textarea></label>`,
+    guide:`<label class="full${R('guidelines')}" for="f-guide"><span class="lt">While working${S('guidelines')} <span class="hint">one limit per line on how to work it: a branch, a word to avoid, a check to run. The why goes in Details; rules for every ticket go in the profile's instructions</span></span><textarea id="f-guide" rows="2" placeholder="Work in branch feat/x&#10;Run helm lint charts/x before each push">${esc((t.guidelines||[]).join('\n'))}</textarea></label>`,
     touches:`<div class="full lbl${R('touches')}"><span class="lt">Touches${S('touches')} <span class="hint">files, folders or globs the work edits; pick one or type a path (even a new one) and press Enter; claims never overlap</span></span>${pickHtml('f-touches',t.touches||[],{free:'touches',ph:'Search files or type a path…',label:'Touches: search files or type a path'})}</div><div class="full fh" id="fSugT" hidden></div>`,
     docs:`<div class="full lbl${R('docs')}"><span class="lt">Docs${S('docs')} <span class="hint">docs, folders or globs an agent should read; pick one or type a path and press Enter (e.g. <code>docs/notes/combat/</code>)</span></span>${pickHtml('f-docs',t.docs||[],{free:'docs',ph:'Search docs or type a path…',label:'Docs: search docs or type a path'})}</div><div class="full fh fdw" id="fDocW" role="status" hidden></div>`,
     tags:`<div class="full lbl"><span class="lt">Tags <span class="hint">pick or type a new one; <code>agent:name</code> sends it to that agent</span></span>${pickHtml('f-tags',t.tags||[],{free:'tags',ws:1,ph:'Search or add a tag…',label:'Tags: search or add a tag'})}</div>`,
@@ -2004,8 +2006,8 @@ function editForm(t){
     waiting:`<label class="full" for="f-waiting">Waiting on<input id="f-waiting" maxlength="1000" value="${esc(t.waiting_on)}"></label>`,
     body:`<label class="full${R('body')}" for="f-body"><span class="lt">Details${S('body')} <span class="hint">blank line = new paragraph, \`code\`, **bold**</span></span><textarea id="f-body">${esc(t.body||(SC?.body_template||''))}</textarea></label>`};
   // UI-10: a new ticket shows the few fields a person fills every time; the rest folds under More. A schema board's required fields never hide there
-  const NEED={pillar:'pillar',done:'done_when',touches:'touches',docs:'docs'}, front=isNew?['title','prefix','owner','priority','blocked',...Object.keys(NEED).filter(k=>RQ.has(NEED[k])),'body']:keys0, more=isNew?keys0.filter(k=>!front.includes(k)&&F[k]):[];
-  const NAMES={status:'status',pillar:CFG.pillar_label.toLowerCase(),ms:'milestone',step:'pillar step',section:'section',done:'done when',touches:'touches',docs:'docs',tags:'tags',comp:'components',skills:'skills',mcp:'MCP servers',waiting:'waiting on'};
+  const NEED={pillar:'pillar',done:'done_when',guide:'guidelines',touches:'touches',docs:'docs'}, front=isNew?['title','prefix','owner','priority','blocked',...Object.keys(NEED).filter(k=>RQ.has(NEED[k])),'body']:keys0, more=isNew?keys0.filter(k=>!front.includes(k)&&F[k]):[];
+  const NAMES={status:'status',pillar:CFG.pillar_label.toLowerCase(),ms:'milestone',step:'pillar step',section:'section',done:'done when',guide:'while working',touches:'touches',docs:'docs',tags:'tags',comp:'components',skills:'skills',mcp:'MCP servers',waiting:'waiting on'};
   openDrawer(`<div class="dhead"><h2 id="dTitle" style="margin:0">${isNew?'New ticket':'Edit '+esc(t.id)}</h2><span class="sp"><button type="button" class="btn ghost" data-close>Cancel</button></span></div>
   <form class="edit" id="editForm" data-id="${isNew?'':esc(t.id)}" data-rev="${isNew?'':t.rev}">
     ${front.map(k=>F[k]).join('')}
@@ -2045,7 +2047,7 @@ async function submitForm(f){
   const data={title:$('f-title').value,status:$('f-status').value,priority:$('f-priority').value||null,owner:$('f-owner').value,
     pillar:$('f-pillar').value||null,pillar_step:$('f-step').value?parseInt($('f-step').value,10):null,section:$('f-section').value,
     blocked_by:pickIds('f-blocked'),...($('f-ms')?{milestone:$('f-ms').value||null}:{}),...($('f-comp')?{components:pickIds('f-comp')}:{}),...($('f-skills')?{skills:pickIds('f-skills')}:{}),...($('f-mcp')?{mcp:pickIds('f-mcp')}:{}),waiting_on:$('f-waiting').value,body:$('f-body').value,
-    tags:pickIds('f-tags'),touches:pickIds('f-touches'),docs:pickIds('f-docs'),done_when:$('f-done').value.split('\n').map(s=>s.trim()).filter(Boolean)};
+    tags:pickIds('f-tags'),touches:pickIds('f-touches'),docs:pickIds('f-docs'),done_when:$('f-done').value.split('\n').map(s=>s.trim()).filter(Boolean),guidelines:$('f-guide').value.split('\n').map(s=>s.trim()).filter(Boolean)};
   try{
     const t=f.dataset.id ? await api('PATCH','/'+f.dataset.id,data,f.dataset.rev) : await api('POST','',{prefix:$('f-prefix').value.trim().toUpperCase(),...data});
     editing=false; await load(true); showTicket(t.id); if(f.dataset.id) toast(`Saved ${t.id}`); else{ store.set(qaKey(),t.id.replace(/-\d+[a-z]?$/,'')); createdToast(t); }
@@ -3525,7 +3527,7 @@ function propHtml(mi,pi,t,st){ // one proposed ticket: Create / Discard, or what
   const meta=[t.priority,t.owner,t.pillar,t.parent&&'part of '+t.parent,wait.length&&'waits for card '+wait.join(', '),t.blocked_by?.length&&'after '+t.blocked_by.join(', '),t.components?.length&&'in '+t.components.map(ctitle).join(', ')].filter(Boolean).join(' · ');
   const act=st?`<span class="pm">${st==='discarded'?'Discarded':'Created '+esc(st)}</span>`
     :`<button type="button" class="btn sm" data-prop="${mi}:${pi}" data-act="create"${wait.length?` disabled title="Create ${esc(wait.join(', '))} first"`:''}>Create</button><button type="button" class="btn ghost sm" data-prop="${mi}:${pi}" data-act="discard">Discard</button>`;
-  return `<div class="prop${st==='discarded'?' off':''}"><span class="pt">${esc(t.title)}</span>${meta?`<span class="pm">${esc(meta)}</span>`:''}${t.body?`<span class="pm">${esc(t.body)}</span>`:''}<span class="row">${act}</span></div>`;
+  return `<div class="prop${st==='discarded'?' off':''}"><span class="pt">${esc(t.title)}</span>${meta?`<span class="pm">${esc(meta)}</span>`:''}${t.body?`<span class="pm">${esc(t.body)}</span>`:''}${t.guidelines?.length?`<span class="pm">While working: ${esc(t.guidelines.join(' · '))}</span>`:''}<span class="row">${act}</span></div>`;
 }
 async function propAct(mi,pi,act){ // the only write the chat can cause, and it is the normal POST
   const m=CH.log[mi],t=m?.proposals?.[pi];if(!t||m.pst[pi])return;

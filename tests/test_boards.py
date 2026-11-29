@@ -531,7 +531,7 @@ class ApiTest(unittest.TestCase):
 		self.assertEqual([(i["id"], i["kind"]) for i in n[0]["items"]], [("CMB-2", "review"), ("CMB-1", "question")])
 		q = n[0]["items"][1]
 		self.assertEqual((q["waiting_on"], q["since"][:4].isdigit(), q["notes"][-1]["text"]), ("which?", True, "which?"))
-		self.assertEqual({"id", "kind", "title", "priority", "score", "unblocks", "since", "waiting_on", "missing_blockers", "stale_days", "done_when", "result", "body", "notes"}, set(q))  # open_blockers/claim_note: stuck only
+		self.assertEqual({"id", "kind", "title", "priority", "score", "unblocks", "since", "waiting_on", "missing_blockers", "stale_days", "done_when", "guidelines", "result", "body", "notes"}, set(q))  # open_blockers/claim_note: stuck only
 		self.assertEqual([i["id"] for i in n[1]["items"]], ["WEB-1"])
 		self.call("POST", "/api/b/a/tickets/CMB-1/answer", {"text": "this one"})
 		self.assertEqual([i["id"] for i in self.call("GET", "/api/needs")[1][0]["items"]], ["CMB-2"])
