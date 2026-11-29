@@ -405,6 +405,15 @@ form.edit .lbl{display:grid;gap:4px;font-size:.85rem;font-weight:600}
 form.edit label{display:grid;gap:4px;font-size:.85rem;font-weight:600}
 form.edit input,form.edit select,form.edit textarea{border:1px solid var(--line);background:var(--paper);border-radius:var(--r);padding:7px 9px;font-weight:400;min-width:0}
 form.edit textarea{min-height:220px;resize:vertical;font-family:var(--mono);font-size:.86rem}
+/* CORE-77 / CORE-78 / AI-39: what create would add, shown while you type (POST tickets/hints) */
+.fsim{display:grid;gap:3px;padding:8px 10px;border-left:3px solid var(--amber);background:var(--amber-soft);border-radius:6px;font-size:.84rem;font-weight:400}
+.fsim p{margin:0;min-width:0} .fsim .fsr{display:flex;gap:8px;align-items:baseline} .fsim .tid{font-family:var(--mono);font-weight:700;flex:none}
+.fsim .fst{min-width:0;overflow-wrap:anywhere} .fsim .fss{margin-left:auto;flex:none;color:var(--muted);font-size:.78rem} .fsim .hint{color:var(--muted)}
+.fh{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:-4px;font-size:.8rem;color:var(--muted);font-weight:400;min-width:0}
+.sgt{max-width:100%;overflow-wrap:anywhere;text-align:left;border:1px dashed var(--muted);background:transparent;color:var(--ink);border-radius:12px;padding:2px 9px;font:600 .82rem var(--mono);cursor:pointer}
+.sgt:hover{border-style:solid;background:var(--surface)}
+.fdw{display:grid;gap:2px} .fdw p{margin:0;overflow-wrap:anywhere} .fdw .bad{color:var(--amber);font-weight:600} .fdw .bad::before{content:"! ";font-weight:800}
+@media (pointer:coarse){.sgt{min-height:40px}}
 .formrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .msg{font-size:.88rem;color:var(--muted)} .msg.err{color:var(--cinnabar)}
 .hint{color:var(--muted);font-weight:400;font-size:.78rem}
@@ -1967,6 +1976,7 @@ function editForm(t){
   <form class="edit" id="editForm" data-id="${isNew?'':esc(t.id)}" data-rev="${isNew?'':t.rev}">
     ${isNew?(SC?.prefixes?`<label for="f-prefix">ID prefix <span class="hint">this board's prefixes</span><select id="f-prefix">${Object.entries(SC.prefixes).map(([k,m])=>`<option value="${esc(k)}"${k===qaPrefix()?' selected':''}>${esc(k)} — ${esc(m)}</option>`).join('')}</select></label><span></span>`:`<label for="f-prefix">ID prefix <span class="hint">next free number is picked</span><input id="f-prefix" list="dl-prefix" value="${esc(CFG.schema?qaPrefix():'BUG')}" pattern="[A-Z0-9]+" required>${prefixDl('dl-prefix')}</label><span></span>`):''}
     <label class="full" for="f-title">Title<input id="f-title" required maxlength="200" value="${esc(t.title)}"></label>
+    ${isNew?'<div class="full fsim" id="fSim" role="status" hidden></div>':''}
     <label for="f-status">Status<select id="f-status">${opt(COLS,t.status)}</select></label>
     <label class="${R('owner').trim()}" for="f-owner">Owner${S('owner')}<select id="f-owner">${opt(CFG.owners.map(o=>[o.name,o.name]),t.owner)}</select></label>
     <label class="full${R('priority')}" for="f-priority">Priority${S('priority')}<select id="f-priority">${opt(PLAB,t.priority)}</select></label>
@@ -1976,7 +1986,9 @@ function editForm(t){
     <label class="full" for="f-section">Section <span class="hint">pick one used on this board or type a new one</span><input id="f-section" maxlength="80" list="dl-section" value="${esc(t.section)}"><datalist id="dl-section">${[...new Set(T.map(x=>x.section).filter(Boolean))].sort().map(x=>`<option value="${esc(x)}">`).join('')}</datalist></label>
     <label class="full${R('done_when')}" for="f-done">Done when${S('done_when')} <span class="hint">one acceptance criterion per line: the bar an agent must meet and answer in its summary</span><textarea id="f-done" rows="3">${esc((t.done_when||[]).join('\n'))}</textarea></label>
     <div class="full lbl${R('touches')}"><span class="lt">Touches${S('touches')} <span class="hint">files, folders or globs the work edits; pick one or type a path (even a new one) and press Enter; claims never overlap</span></span>${pickHtml('f-touches',t.touches||[],{free:'touches',ph:'Search files or type a path…',label:'Touches: search files or type a path'})}</div>
+    <div class="full fh" id="fSugT" hidden></div>
     <div class="full lbl${R('docs')}"><span class="lt">Docs${S('docs')} <span class="hint">docs, folders or globs an agent should read; pick one or type a path and press Enter (e.g. <code>docs/notes/combat/</code>)</span></span>${pickHtml('f-docs',t.docs||[],{free:'docs',ph:'Search docs or type a path…',label:'Docs: search docs or type a path'})}</div>
+    <div class="full fh fdw" id="fDocW" role="status" hidden></div>
     <div class="full lbl"><span class="lt">Tags <span class="hint">pick or type a new one; <code>agent:name</code> sends it to that agent</span></span>${pickHtml('f-tags',t.tags||[],{free:'tags',ws:1,ph:'Search or add a tag…',label:'Tags: search or add a tag'})}</div>
     <div class="full lbl"><span class="lt">Blocked by <span class="hint">search by id or title</span></span>${pickHtml('f-blocked',t.blocked_by,{skip:t.id})}</div>
     ${COMPS().length?`<div class="full lbl"><span class="lt">Components <span class="hint">the parts of the system it changes; can be several</span></span>${pickHtml('f-comp',t.components||[],{comp:1})}</div>`:''}
@@ -1990,8 +2002,28 @@ function editForm(t){
 }
 function markReq(){ // schema-required fields that are still empty get an amber border; submitting is still allowed
   document.querySelectorAll('#editForm .rq-l').forEach(l=>l.classList.toggle('empty',l.querySelector('.pick')?!l.querySelector('.pc'):!l.querySelector('input,select,textarea').value.trim()));
+  hintsSoon(); // a chip came or went (every picker change calls markReq)
 }
+// CORE-77 / CORE-78 / AI-39: while the form is open, ask what create / update would add (POST tickets/hints, nothing is written):
+// open tickets that look alike (New ticket only), repo paths the text names (dashed chips: a click adds one to Touches; never added
+// by itself) and docs an agent would not get as text. Advice only: a failed request leaves the form as it is.
+let HT=0,HSEQ=0;
+function hintsSoon(){ if(!$('editForm')) return; clearTimeout(HT); HT=setTimeout(formHints,400); }
+async function formHints(){
+  const f=$('editForm'); if(!f) return; const seq=++HSEQ;
+  const body={title:$('f-title').value,body:$('f-body').value,done_when:$('f-done').value.split('\n').map(s=>s.trim()).filter(Boolean),docs:pickIds('f-docs'),touches:pickIds('f-touches'),...(f.dataset.id?{id:f.dataset.id}:{})};
+  let h; try{ h=await jf(API+'/tickets/hints','POST',body); }catch{ return; }
+  if(seq!==HSEQ||$('editForm')!==f) return; // only the newest answer, and only into the form it was asked for
+  const sim=$('fSim'),sg=$('fSugT'),dw=$('fDocW'),s=h.similar||[],t=h.suggested_touches||[],d=h.docs_checked||[];
+  if(sim){ sim.hidden=!s.length; sim.innerHTML=s.length?`<p><b>Already on the board?</b> ${s.length>1?'These open tickets look':'This open ticket looks'} alike:</p>${s.map(x=>`<p class="fsr" title="${esc('Same words: '+x.words.join(', ')+(x.touches.length?' · same files: '+x.touches.join(', '):''))}"><span class="tid">${esc(x.id)}</span><span class="fst">${esc(x.title)}</span><span class="fss">${esc(NAME[x.status]||x.status)}</span></p>`).join('')}<p class="hint">If it is the same work, Cancel and add a note there; otherwise create this one anyway.</p>`:''; }
+  sg.hidden=!t.length; sg.innerHTML=t.length?`<span>Named in the text, not in Touches yet:</span>${t.map(p=>`<button type="button" class="sgt" data-sugt="${esc(p)}" aria-label="Add ${esc(p)} to Touches">+ ${esc(p)}</button>`).join('')}`:'';
+  dw.hidden=!d.length; dw.innerHTML=d.map(x=>x.kind==='image'?`<p><code>${esc(x.path)}</code> is an image: agents get its path, not its content</p>`:`<p class="bad"><code>${esc(x.path)}</code>: ${esc(x.error||x.kind)}</p>`).join('');
+}
+document.addEventListener('click',e=>{ const b=e.target.closest?.('[data-sugt]'); if(!b) return; // a suggested path joins Touches
+  const nx=[...b.parentNode.querySelectorAll('[data-sugt]')].find(x=>x!==b); pickAdd($('f-touches'),b.dataset.sugt,true); b.remove();
+  if(nx) nx.focus(); else { $('fSugT').hidden=true; $('f-touches').querySelector('.pq').focus(); } });
 for(const ev of['input','change']) document.addEventListener(ev,e=>{ if(e.target.closest?.('#editForm .rq-l')) markReq();
+  if(['f-title','f-body','f-done'].includes(e.target.id)) hintsSoon();
   if(e.target.id==='f-prefix'){ const p=$('f-pillar'),v=e.target.value.trim().toUpperCase(); if(p&&(!p.value||p.dataset.auto)&&(PILLARS.includes(v)||p.dataset.auto)){ p.value=PILLARS.includes(v)?v:''; p.dataset.auto=p.value?'1':''; markReq(); } } }); // the pillar follows the prefix until picked by hand
 document.addEventListener('change',e=>{ if(e.target.id==='f-pillar') delete e.target.dataset.auto; });
 async function submitForm(f){

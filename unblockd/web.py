@@ -14,7 +14,9 @@ GET    tickets?status=&pillar=&owner=&priority=&tag=&agent=&parent=&milestone=&q
 GET    next?owner=&pillar=&agent=&tag=&limit=   ready tickets ranked by priority x tickets unblocked
 GET    plan?per_agent=                   ready tickets grouped by agent profile (work_plan)
 GET    tickets/<id>
-POST   tickets                           {"prefix": "BUG", ...fields}  or  {"id": "BUG-13", ...}; "agent"? = the creating worker (strict schema, proposal gate); a human's ticket may come back with "warnings"
+POST   tickets                           {"prefix": "BUG", ...fields}  or  {"id": "BUG-13", ...}; "agent"? = the creating worker (strict schema, proposal gate); a human's ticket may come back with "warnings";
+                                         reply may add "similar" (ids of open look-alikes), "suggested_touches", "docs_checked" (not stored; PATCH adds the last two)
+POST   tickets/hints                     {title?, body?, done_when?, docs?, touches?, id?}  nothing written: what create / update would add -> {"similar"?: [{id, title, status, words, touches}], "suggested_touches"?: [paths], "docs_checked"?: [{path, kind, error?}]}
 POST   tickets/batch                     {"tickets": [{prefix|id, ...fields}, ...], "agent"?}  up to 50, all or nothing; blocked_by / parent may say "#N" (the Nth item) -> {"tickets", "ids": {"#1": id}, "warnings"?}
 POST   tickets/<id>/accept               {"by"?}  accept an agent's proposal (400 unless proposed_by is set)
 POST   tickets/<id>/approve              {"by"?}  review -> done, recording result.approved_by / approved_at (400 unless status is review; not the completer, not a worker)
@@ -396,6 +398,9 @@ class Handler(BaseHTTPRequestHandler):
 				b = self._body()
 				return self._send(200, store.split(rest[1], b.get("titles") or [], sequential=bool(b.get("sequential")), by=b.get("by") or b.get("agent"),
 				                                    parts=b.get("parts"), claim=b.get("claim"), principal=b.get("principal"), branch=b.get("branch"), session=self._session(b)))
+			if method == "POST" and rest == ["tickets", "hints"]:  # the ticket form, while you type: what create / update would add (CORE-77, CORE-78, AI-39)
+				b = self._body()
+				return self._send(200, store.hints(b, tid=b.get("id") or None))
 			if method == "POST" and rest == ["tickets", "batch"]:
 				b = self._body()
 				return self._send(201, store.create_many(b.get("tickets"), agent=b.get("agent")))

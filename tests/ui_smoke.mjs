@@ -1083,8 +1083,13 @@ try {
 		await visible('select#f-prefix', 'prefix select on a schema board');
 		ok((await page.locator('#f-prefix option').allInnerTexts()).includes('ZP — proposed work'), `[${tag}] prefix options should show their meaning`);
 		ok((await page.locator('#editForm .rq-l.empty').count()) >= 1, `[${tag}] empty required fields should be highlighted`);
+		// CORE-77: a title like an open ticket's names that ticket above the form before Save (POST tickets/hints, nothing written)
+		const twin = await page.evaluate(() => fetch('/api/b/zsecond/tickets').then((r) => r.json()).then((a) => a.find((t) => t.status !== 'done' && /^\w+ \w+ \w+/.test(t.title))));
+		await page.fill('#f-title', twin.title);
+		await page.waitForFunction((id) => !document.getElementById('fSim').hidden && document.getElementById('fSim').textContent.includes(id), twin.id, { timeout: 5000 });
 		// form pickers: suggest existing docs/tags, but a typed value (a glob, a path that does not exist yet) is kept too
 		await page.fill('#f-title', 'picker ticket');
+		await page.waitForFunction((id) => !document.getElementById('fSim').textContent.includes(id), twin.id, { timeout: 5000 }); // (an earlier pass's "picker ticket" may be named now)
 		await page.fill('#f-docs .pq', 'guide'); await visible('#f-docs .pl li[data-pk="docs/guide.md"]', 'docs suggestion');
 		await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); // picks the suggestion
 		await page.fill('#f-docs .pq', 'docs/new/**/*.md'); await page.keyboard.press('Enter'); // typed, not in the list
@@ -1098,6 +1103,13 @@ try {
 		await page.fill('#f-tags .pq', 'Fresh Tag'); await page.keyboard.press('Enter');
 		await page.fill('#f-docs .pq', 'AGENT_POLICY.md'); // left typed: blur must keep it
 		await page.fill('#f-done', 'works');
+		// CORE-78 / AI-39: a repo path the text names is a dashed chip (a click adds it to Touches); a docs glob matching nothing is named
+		await page.fill('#f-body', '## Why\nFix the steps in docs/guide.md.');
+		await visible('#fSugT [data-sugt="docs/guide.md"]', 'suggested touch from the body');
+		ok((await page.locator('#fDocW').innerText()).includes('docs/new/**/*.md'), `[${tag}] a docs glob matching nothing should be named under Docs`);
+		await page.click('#fSugT [data-sugt="docs/guide.md"]');
+		ok((await page.locator('#f-touches .pc').evaluateAll(c => c.map(x => x.dataset.id))).join() === 'src/not-yet.py,docs/guide.md', `[${tag}] the clicked suggestion joins Touches`);
+		await noOverflow('form hints');
 		ok((await page.locator('#f-docs .pc').evaluateAll(c => c.map(x => x.dataset.id))).join() === 'docs/guide.md,docs/new/**/*.md,AGENT_POLICY.md', `[${tag}] docs chips (blur keeps typed text)`);
 		ok((await page.locator('#f-tags .pc').evaluateAll(c => c.map(x => x.dataset.id))).join() === 'chore,fresh,tag', `[${tag}] tags chips`);
 		await noOverflow('new ticket form on a schema board');
@@ -1105,7 +1117,7 @@ try {
 		await page.click('#editForm button[type=submit]');
 		await page.waitForFunction(() => document.querySelector('#drawer h2')?.textContent !== 'New ticket', null, { timeout: 5000 });
 		const made = await page.evaluate(() => fetch('/api/b/zsecond/tickets').then((r) => r.json()).then((a) => a.find((t) => t.title === 'picker ticket')));
-		ok(made && made.docs.join() === 'docs/guide.md,docs/new/**/*.md,AGENT_POLICY.md' && made.touches.join() === 'src/not-yet.py' && made.tags.join() === 'chore,fresh,tag', `[${tag}] saved lists: ${JSON.stringify(made)}`);
+		ok(made && made.docs.join() === 'docs/guide.md,docs/new/**/*.md,AGENT_POLICY.md' && made.touches.join() === 'src/not-yet.py,docs/guide.md' && made.tags.join() === 'chore,fresh,tag', `[${tag}] saved lists: ${JSON.stringify(made)}`);
 		await page.keyboard.press('Escape');
 
 		ok(!errs.length, `[${tag}] browser errors:\n  ` + errs.join('\n  '));

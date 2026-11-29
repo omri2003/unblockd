@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import bisect
 import copy
+import fnmatch
 import os
 import re
 import stat
@@ -94,6 +95,116 @@ def repo_files(store) -> dict:
 	if walk(str(base), ""):
 		return {"files": out[:LIST_MAX], "truncated": True}
 	return {"files": out, "truncated": False}
+
+
+REPO_TTL = 30.0  # seconds repo_index() reuses one repo_files() walk (CORE-78: create / update read it on every call)
+_REPO: dict[str, tuple[float, dict]] = {}  # project root -> (when walked, index)
+
+
+def repo_index(store) -> dict | None:
+	"""{files: set, names: {file name: [paths]}, dirs: set ("a/b/"), truncated} from repo_files(), reused for REPO_TTL seconds per
+	project (a file added since may not be named yet: a suggestion lags, nothing breaks). None = no repo (a database board)."""
+	base = root(store)
+	if base is None:
+		return None
+	key, now = str(base), time.monotonic()
+	hit = _REPO.get(key)
+	if hit and now - hit[0] < REPO_TTL:
+		return hit[1]
+	got = repo_files(store)
+	names: dict[str, list[str]] = {}
+	for f in got["files"]:
+		names.setdefault(f.rsplit("/", 1)[-1], []).append(f)
+	idx = {"files": set(got["files"]), "names": names, "truncated": got["truncated"],
+	       "dirs": {f[:i + 1] for f in got["files"] for i, c in enumerate(f) if c == "/"}}
+	_REPO[key] = (now, idx)
+	return idx
+
+
+TOUCH_MAX = 10  # suggested_touches per reply
+PATH_TOKEN = re.compile(r"[\w./*?-]+")  # a glob stays one token, so it never names the folder it starts with
+
+
+def touch_suggestions(store, texts: list[str], have: list[str] = ()) -> list[str]:
+	"""Repo paths named in `texts` (title, body, done_when, docs) that `have` (the ticket's touches) does not cover yet, in order of first
+	mention (CORE-78: only 59 of 340 tickets on a real board had touches, so claims could not keep two workers off the same files).
+	A token counts when it is a repo file (`unblockd/store.py`), a repo folder with a `/` in it (`docs/arch`, `docs/arch/`) or a bare
+	file name only one repo file has (`store.py`); every check is against repo_index(), never the disk. Never written to the ticket."""
+	idx = repo_index(store)
+	if not idx:
+		return []
+	out: list[str] = []
+	for tok in PATH_TOKEN.findall("\n".join(x for x in texts if isinstance(x, str))):
+		tok = tok.rstrip(".,:;-").removeprefix("./")
+		if not tok or tok.startswith("/"):
+			continue
+		if tok in idx["files"]:
+			p = tok
+		elif "/" in tok and tok.rstrip("/") + "/" in idx["dirs"]:
+			p = tok.rstrip("/") + "/"
+		elif "/" not in tok and "." in tok[1:] and len(idx["names"].get(tok, ())) == 1:
+			p = idx["names"][tok][0]
+		else:
+			continue
+		if p not in out and not any(_overlap(p, h) for h in have if isinstance(h, str)):
+			out.append(p)
+			if len(out) >= TOUCH_MAX:
+				break
+	return out
+
+
+DOC_KIND = {"missing": "no such file or folder in the project", "not_text": "not a text file: agents get its path only, never its content",
+            "no_match": "no file matches", "empty": "folder has no text files"}
+
+
+def check_docs(store, docs: list[str]) -> list[dict]:
+	"""AI-39: the docs entries an agent would NOT get as text, checked when a ticket is created or its docs change:
+	[{path, kind, error?}], kind = image (no error: listed as a path, agents open it with their own tools) | missing | outside |
+	not_text | no_match (glob) | empty (folder) | heading (unknown #anchor) | no_repo. Readable docs are left out. A plain path is a
+	resolve + stat; a glob or folder is checked against repo_index() (no repo walk per call); a #heading reads that one file."""
+	base, out = root(store), []
+	if base is None:
+		return [{"path": d, "kind": "no_repo", "error": NO_REPO} for d in docs if isinstance(d, str)]
+	for d in docs:
+		if not isinstance(d, str):
+			continue
+		glob = any(c in d for c in "*?[")
+		entry, _, anchor = (d, "", "") if glob else d.partition("#")
+		try:
+			p = _inside(base, (entry.split("*")[0] or ".") if glob else entry)
+		except TicketError as e:
+			out.append({"path": d, "kind": "outside", "error": str(e)})
+			continue
+		if glob or p.is_dir():
+			idx = repo_index(store)
+			if glob:
+				pat = entry.strip().replace("\\", "/").lstrip("/")
+				hits = [f for f in idx["files"] if fnmatch.fnmatch(f, pat) or fnmatch.fnmatch(f, pat.replace("**/", ""))]
+			else:
+				pre = "" if p == base else p.relative_to(base).as_posix() + "/"
+				hits = [f for f in idx["files"] if f.startswith(pre)]
+			if idx["truncated"]:
+				continue  # the index is not the whole repo: say nothing rather than something false
+			if not hits:
+				out.append({"path": d, "kind": "no_match" if glob else "empty", "error": DOC_KIND["no_match" if glob else "empty"]})
+			elif not any(Path(f).suffix.lower() in TEXT_EXT for f in hits):
+				out.append({"path": d, "kind": "not_text", "error": "no text file " + ("matches" if glob else "in it") + ": agents get text docs only"})
+			continue
+		if not p.exists():
+			out.append({"path": d, "kind": "missing", "error": DOC_KIND["missing"]})
+		elif p.suffix.lower() in IMAGE_EXT:
+			out.append({"path": d, "kind": "image"})
+		elif not _is_text(p):
+			out.append({"path": d, "kind": "not_text", "error": DOC_KIND["not_text"]})
+		elif anchor:
+			try:
+				if p.stat().st_size <= SECTION_FILE_MAX:
+					section(_decode(p)[0], anchor, entry)
+			except TicketError as e:
+				out.append({"path": d, "kind": "heading", "error": str(e)})
+			except OSError:
+				pass
+	return out
 
 
 def _is_text(p: Path) -> bool:
