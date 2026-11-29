@@ -378,6 +378,7 @@ kbd{font-family:var(--mono);font-size:.82rem;background:var(--sunk);border:1px s
 .astat th{font-size:.74rem;color:var(--muted);font-weight:700;text-align:right;padding:0 6px 5px;vertical-align:bottom} .astat td{text-align:right;padding:6px;border-top:1px solid var(--line);vertical-align:top}
 .astat th:first-child,.astat td:first-child{text-align:left;padding-left:0} .astat td:first-child b{display:block} .astat .nm{display:block;font-size:.76rem;color:var(--muted);font-weight:400;overflow-wrap:anywhere}
 .astat td.warn{color:var(--amber);background:var(--amber-soft);font-weight:700} .astat .sub2{display:block;font-size:.72rem;color:var(--muted);font-weight:400}
+.nsug{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:6px 0 0;font-size:.8rem;color:var(--muted)} .nsg{font:inherit;font-size:.8rem;border:1px dashed var(--line);border-radius:999px;padding:2px 9px;background:var(--surface);color:var(--ink);cursor:pointer} .nsg:hover{border-color:var(--jade);border-style:solid}
 .aptabs{margin:0 0 4px} .tlbox{border:1px solid var(--line);border-radius:8px;padding:8px 10px;display:grid;gap:6px} .tlbox h4{margin:0;display:flex;justify-content:space-between;align-items:baseline;font-size:.9rem} .tlbox h4 span{font-size:.76rem;color:var(--muted);font-weight:400}
 .tls{display:flex;flex-wrap:wrap;gap:5px} .tl{font:inherit;font-family:var(--mono);font-size:.76rem;border:1px solid var(--line);border-radius:6px;padding:2px 8px;background:var(--paper);color:var(--muted);cursor:pointer}
 .tl[aria-pressed="true"]{background:var(--jade-soft);border-color:var(--jade);color:var(--ink)} .tl.inh[aria-pressed="true"]{background:none;border-color:var(--jade);border-style:dashed} .tl.off{text-decoration:line-through}
@@ -983,6 +984,7 @@ if(BOARD)setBoard(BOARD);
 const CFG0=()=>({title:'Tickets',owners:[{name:'Me',kind:'human'},{name:'Claude',kind:'agent'}],pillar_label:'Pillar',pillars:[],agents:[],stale_days:7});
 let CFG=CFG0(); // applyConfig merges into it: a board switch starts again from CFG0, so no key of the previous board's config survives
 let PILLARS=[],PNAME={},HUMAN=new Set(),LANES=[['OTHER','All','muted']];
+const unrouted=t=>t.status!=='done'&&!t.agent&&!HUMAN.has(t.owner); // the notice and the Unrouted filter: same tickets
 const pk=k=>'p-'+String(k).toLowerCase().replace(/[^a-z0-9]/g,'_');
 const pname=k=>PNAME[k]||cap(k);
 const DEF_PC=[['#8A4FB5','#B58CE6'],['#CC2F86','#F56CAE'],['#1B6FE0','#3F8BFF'],['#B8641A','#E39A55'],['#2F8F8F','#5FC7C7'],['#6B7A1F','#A9BA4E']]; // checked against the status colours, both themes
@@ -1241,7 +1243,7 @@ function matches(t){
   if(state.comp!=='ALL' && !tcomps(t).includes(state.comp)) return false;
   if(state.ms!=='ALL' && msOf(t)!==(state.ms==='NONE'?'':state.ms)) return false;
   if(state.parent!=='ALL' && t.parent!==state.parent) return false;
-  if(state.agent!=='ALL' && (state.agent==='NONE' ? t.agent : t.agent!==state.agent)) return false;
+  if(state.agent!=='ALL' && (state.agent==='NONE' ? !unrouted(t) : t.agent!==state.agent)) return false;
   if(state.prio.length && !state.prio.includes(t.priority)) return false;
   if(state.q&&state.rx!==null){ if(state.rxErr||!(state.rx.test(t.id+' '+t.title)||state.rx.test(t.id))) return false; }
   else if(state.q){ const hay=(t.id+' '+t.title+' '+t.body+' '+(t.notes||[]).map(n=>n.text).join(' ')+' '+t.section+' '+t.owner+' '+(t.tags||[]).join(' ')+' '+(t.agent||'')).toLowerCase(); if(!state.q.toLowerCase().split(/\s+/).every(w=>hay.includes(w))) return false; }
@@ -1443,8 +1445,8 @@ const lateLine=(late,by)=>late.length?`<p class="nd-q lt"><b>${late.length===1?'
 const lateBtns=(late,B)=>`<button type="button" class="btn sm" data-reopen ${B} title="Back to To do: the next worker gets the note (a person's note is pinned)">Reopen</button><button type="button" class="btn ghost sm" data-dismissnotes="${late.map(n=>n.n).join(',')}" ${B} title="Nothing to do: stop listing this note">Dismiss</button>`;
 const isAsk=(n,q)=>n.kind==='question'&&n.text===q; // the note an ask() left: the panel already shows the question
 const ntime=at=>at.length>10?new Date(at).toLocaleString([],{dateStyle:'medium',timeStyle:'short'}):at; // old complete() notes carry a date only
-function notesHtml(t){const ns=(t.notes||[]).filter(n=>!sameAsResult(n,t.result)); if(!ns.length) return '';
-  return `<h3>Notes <span class="hint">${ns.length}</span></h3><ol class="nn">${ns.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(ntime(n.at))}</time>${n.pinned&&!n.superseded_by?' <span class="hint" title="Always sent to the next agent">· pinned</span>':''}${n.superseded_by?` <span class="hint">· replaced by note ${esc(n.superseded_by)}</span>`:''}<p>${esc(noteLine(n))}</p></li>`).join('')}</ol>`;}
+function notesHtml(t){const ns=oneEach((t.notes||[]).filter(n=>!sameAsResult(n,t.result))); if(!ns.length) return '';
+  return `<h3>Notes <span class="hint">${ns.length}</span></h3><ol class="nn">${ns.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(ntime(n.at))}</time>${n.pinned&&!n.superseded_by?' <span class="hint" title="Always sent to the next agent">· pinned</span>':''}${n.superseded_by?` <span class="hint">· replaced by note ${esc(n.superseded_by)}</span>`:''}${repHtml(n)}<p>${esc(noteLine(n))}</p></li>`).join('')}</ol>`;}
 async function loadNeeds(){ // ETag: an idle poll costs headers only; ?board= = this board only (API-18: every board cost ~1 s per call)
   if(!BOARDS.length) return; const tok=++nTok;
   try{ const r=await fetch('/api/needs?board='+encodeURIComponent(curBoard()),{cache:'no-store',headers:nEtag?{'If-None-Match':nEtag}:{}}); if(r.status===304||tok!==nTok) return; if(!r.ok){ nErr='the server answered '+r.status; if(!$('npanel').hidden) renderNeedsPanel(); return; } const j=await r.json(); if(tok!==nTok) return; NEEDS=j; nLoaded=true; nErr=''; nEtag=r.headers.get('ETag'); } // the tag moves WITH the data: a superseded request must not leave a tag whose data was dropped (later polls would 304 forever)
@@ -1474,7 +1476,7 @@ function renderStore(){
   if(h===sHtml) return; sHtml=h; el.innerHTML=h; el.hidden=!show;
 }
 let rHtml=null; // CORE-82: open tickets no agent profile takes (no pillar or tag a profile works, not a person's): claim_next never offers them
-const unroutedIds=()=>(CFG.agents||[]).length?T.filter(t=>t.status!=='done'&&!t.agent&&!HUMAN.has(t.owner)).map(t=>t.id):[];
+const unroutedIds=()=>(CFG.agents||[]).length?T.filter(unrouted).map(t=>t.id):[];
 function renderRoute(){
   const el=$('routeNote'),ids=unroutedIds(),show=state.view==='board'&&ids.length>0&&store.get('unblockd.routeSeen.'+(BOARD||'default'),'')!==String(ids.length),
     pil=[...new Set((CFG.agents||[]).flatMap(a=>a.pillars||[]))].join(', '),one=ids.length===1;
@@ -1482,7 +1484,18 @@ function renderRoute(){
   if(h===rHtml) return; rHtml=h; el.innerHTML=h; el.hidden=!show;
 }
 const NSEEN='unblockd.nseen'; // {board: [ids]} the badge has shown; an id not in there pulses it once
-function needMark(t){ const n=NEEDS.find(g=>g.id===curBoard())?.items.find(i=>i.id===t.id&&i.kind==='stuck')?.attempts?.length; return n?`<span class="wl fail" title="Failed claims since a human last touched it; a note clears this">Failed ${n} times</span>`:''; }
+// UI-54: a ticket that keeps coming back says what happened ("Released 3 times"), never "Failed" alone: the worker often did its job and only a person can decide
+const xN=n=>n===1?'once':n===2?'twice':n+' times', OUTW={released:'released',expired:'expired',rejected:'sent back'}, nTxt=s=>String(s||'').replace(/\s+/g,' ').trim();
+const triesHead=a=>{const c={};for(const x of a)c[x.outcome]=(c[x.outcome]||0)+1; const s=Object.entries(c).sort((x,y)=>y[1]-x[1]).map(([k,n])=>`${OUTW[k]||k} ${xN(n)}`).join(', '); return s.charAt(0).toUpperCase()+s.slice(1);}; // check: 3 released -> "Released 3 times"; 2 released + 1 expired -> "Released twice, expired once"
+function triesSay(a){ // a = attempts, newest first: the count, then the reason, said once when every try gave the same one
+  const rs=a.map(x=>nTxt(x.note)).filter(Boolean), same=rs.length>1&&rs.length===a.length&&rs.every(r=>r===rs[0]), cut=s=>s.length>300?s.slice(0,300)+'…':/[.!?…:]$/.test(s)?s:s+'.';
+  return `${triesHead(a)} since a person last wrote on it. ${same?'The same reason each time: '+cut(rs[0]):rs.length?'Last reason: '+cut(rs[0]):'No reason given.'} It comes back until someone decides: tell the next worker what to do.`;
+}
+const TRYSUG=[['Say what can wait','These can wait, finish without them and file each as its own ticket: '],['Split into tickets','Split this: file each open problem as its own ticket, block this one on them, then release it.'],['Try another way','Try a different approach: ']];
+const trySug=(a,dk)=>`<p class="nsug" role="group" aria-label="Start the note from"><span>Start from:</span>${(a.some(x=>x.outcome==='expired')?[...TRYSUG.slice(0,2),['Smaller steps','Heartbeat after every step; if one step takes longer than the lease, split the ticket. ']]:TRYSUG).map(([l,t])=>`<button type="button" class="nsg" data-nsug="${esc(t)}" data-dk="${esc(dk)}">${esc(l)}</button>`).join('')}</p>`;
+const oneEach=ns=>{const o=[];for(const n of ns){const p=o[o.length-1]; if(p&&nTxt(n.text)&&nTxt(n.text)===nTxt(p.text)) o[o.length-1]={...p,rep:(p.rep||1)+1,by:p.by.split(', ').includes(n.by)?p.by:p.by+', '+n.by}; else o.push(n);} return o;}; // a note that repeats the one before it (a release reason = the finding just noted) shows once, with how often it came again and everyone who wrote it (3 workers on one wall = the ticket, not a worker)
+const repHtml=n=>n.rep>1?` <span class="hint">· repeated ${xN(n.rep-1)}</span>`:'';
+function needMark(t){ const a=NEEDS.find(g=>g.id===curBoard())?.items.find(i=>i.id===t.id&&i.kind==='stuck')?.attempts; return a?.length?`<span class="wl fail" title="Came back ${a.length} times since a person last wrote on it. Add a note telling the next worker what to do; that clears this">${esc(triesHead(a))}</span>`:''; }
 function paintNeeds(){
   const nm=NEEDS.find(g=>g.id===curBoard())?.items.filter(i=>i.attempts?.length).map(i=>i.id+i.attempts.length).join(); if(nm!==NMARK){ NMARK=nm; if(typeof T!=='undefined'&&T.length) render(); }
   const dl=openId?JSON.stringify(lateFor(curBoard(),openId)):''; if(dl!==DLATE){ DLATE=dl; if(openId&&!editing&&!$('drawer').hidden&&BY.has(openId)) showTicket(openId,true); } // the drawer reads them from NEEDS, which lands after the tickets
@@ -1517,19 +1530,19 @@ document.addEventListener('toggle',e=>{const d=e.target; if(d.dataset?.dsk){d.op
 function needsRow(g,i){
   const k=nkey(g,i),open=NX===k,here=g.id===curBoard(),f=(dk,ph)=>draftField(dk+k,'',ph,open?'textarea':'input'),B=`data-board="${esc(g.id)}" data-id="${esc(i.id)}"`;
   const lab=i.kind==='stuck'?'Open':'Open ticket',openBtn=(cls)=>here?`<button type="button" class="${cls}" data-open="${esc(i.id)}">${lab}</button>`:`<a class="${cls}" href="${esc(bLink(g,i))}">${lab}</a>`;
-  const notes=(i.notes||[]).filter(n=>!(i.kind==='question'&&isAsk(n,i.waiting_on))&&!sameAsResult(n,i.result)).slice(-3);
+  const notes=oneEach((i.notes||[]).filter(n=>!(i.kind==='question'&&isAsk(n,i.waiting_on))&&!sameAsResult(n,i.result))).slice(-3);
   const dw=(i.done_when||[]).length?`<h4>Done when</h4><ul class="dw">${i.done_when.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>`:'';
   const late=i.late||[],lby=i.kind==='review'?i.result?.by||'the agent':'',lx=lateHtml(late,lby); // a done ticket: "after it was done" (it may have been approved since)
-  const x=open?`<div class="nr-x">${lx}${i.kind==='late_note'?`<h4>Result</h4>${resultHtml(i.result,1)||'<p class="none">No result recorded.</p>'}`:''}${i.kind==='review'?`<h4>Result</h4>${prHtml(i.pr)}${resultHtml(i.result)||'<p class="none">No result recorded.</p>'}`:''}${i.kind==='proposal'?`${dw}<h4>Details</h4><div class="body">${bodyHtml((i.body||'').slice(0,3000))||'<p class="none">No details.</p>'}</div>`:dw}${notes.length&&i.kind!=='late_note'?`<h4>Latest notes</h4><ul class="nn">${notes.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(hm(new Date(n.at)))}</time><p>${esc(noteLine(n).length>900?noteLine(n).slice(0,900)+'…':noteLine(n))}</p></li>`).join('')}</ul>`:''}${i.kind==='stuck'||i.kind==='late_note'?'':`<p>${openBtn('btn ghost sm')}</p>`}</div>`:'';
+  const x=open?`<div class="nr-x">${lx}${i.kind==='late_note'?`<h4>Result</h4>${resultHtml(i.result,1)||'<p class="none">No result recorded.</p>'}`:''}${i.kind==='review'?`<h4>Result</h4>${prHtml(i.pr)}${resultHtml(i.result)||'<p class="none">No result recorded.</p>'}`:''}${i.kind==='proposal'?`${dw}<h4>Details</h4><div class="body">${bodyHtml((i.body||'').slice(0,3000))||'<p class="none">No details.</p>'}</div>`:dw}${notes.length&&i.kind!=='late_note'?`<h4>Latest notes</h4><ul class="nn">${notes.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(hm(new Date(n.at)))}</time>${repHtml(n)}<p>${esc(noteLine(n).length>900?noteLine(n).slice(0,900)+'…':noteLine(n))}</p></li>`).join('')}</ul>`:''}${i.kind==='stuck'||i.kind==='late_note'?'':`<p>${openBtn('btn ghost sm')}</p>`}</div>`:'';
   const ob=i.open_blockers||[],mb=i.missing_blockers||[],obl=ob.map(b=>`${b.id} (${NAME[b.effective_status]||b.effective_status})`).join(', '),obi=ob.map(b=>b.id).join(', ');
   const why=[ob.length&&`In progress but blocked by ${obl}. Move it back to To do? It will wait for ${obi} automatically.`,
     !ob.length&&i.stale_days!=null&&`In progress for ${i.stale_days} days with no update. Still being worked on? Release it so someone can pick it up.`,
-    i.failed&&`${i.failed}. Add a note for the next attempt: the next worker reads it first.`,
+    i.failed&&(i.attempts||[]).length&&triesSay(i.attempts),
     mb.length&&`Points at ${mb.join(', ')}, which ${mb.length>1?'were':'was'} deleted. Open it to remove or replace the blocker.`,
     ...(i.needs||[]).map(n=>`Needs tool ${n.tool}${n.profile?` (profile ${n.profile} doesn't have it)`:''}: ${n.why}. Give ${n.profile?'that profile':'the workers'} the tool, then Clear.`)].filter(Boolean).join(' ');
-  const ln=i.kind==='stuck'&&(i.claim_note||(i.attempts||[])[0]?.note&&{by:i.attempts[0].agent,at:i.attempts[0].at,text:i.attempts[0].note}||(i.notes||[]).filter(n=>!isAsk(n,i.waiting_on)).pop()),lt=ln&&noteLine(ln),
+  const ln=i.kind==='stuck'&&!(i.failed&&(i.attempts||[]).length)&&(i.claim_note||(i.notes||[]).filter(n=>!isAsk(n,i.waiting_on)).pop()),lt=ln&&noteLine(ln), // a row with attempts already says the last reason
     lnote=ln?`<p class="nd-ln">Last note (${esc(ln.by)}, ${ago(ln.at)}): ${esc(lt.length>140?lt.slice(0,140)+'…':lt)}</p>`:'';
-  const form=i.kind==='stuck'&&i.failed?`<form class="nd-f" data-nform="notes" ${B}>${f('n:','Add a note for the next attempt…')}<button class="btn sm" type="submit">Add note</button>${openBtn('btn ghost sm')}</form>`:i.kind==='stuck'?`<div class="nd-f">${(i.needs||[]).length?`<button type="button" class="btn sm" data-clearneeds ${B}>Clear</button>`:''}${i.stale_days!=null||ob.length?`<button type="button" class="btn sm" data-release ${B}>Release to To do</button>`:''}${openBtn('btn ghost sm')}</div>`:i.kind==='question'?`<form class="nd-f" data-nform="answer" ${B}>${f('a:','Your answer…')}<button class="btn sm" type="submit">Send</button></form>`
+  const form=i.kind==='stuck'&&i.failed?`${trySug(i.attempts||[],'n:'+k)}<form class="nd-f" data-nform="notes" ${B}>${f('n:','Tell the next worker what to do…')}<button class="btn sm" type="submit">Add note</button>${openBtn('btn ghost sm')}</form>`:i.kind==='stuck'?`<div class="nd-f">${(i.needs||[]).length?`<button type="button" class="btn sm" data-clearneeds ${B}>Clear</button>`:''}${i.stale_days!=null||ob.length?`<button type="button" class="btn sm" data-release ${B}>Release to To do</button>`:''}${openBtn('btn ghost sm')}</div>`:i.kind==='question'?`<form class="nd-f" data-nform="answer" ${B}>${f('a:','Your answer…')}<button class="btn sm" type="submit">Send</button></form>`
     :i.kind==='late_note'?`<div class="nd-f">${lateBtns(late,B)}${openBtn('btn ghost sm')}</div>`
     :i.kind==='proposal'?`<form class="nd-f" data-nform="drop" ${B}><button type="button" class="btn sm" data-accept ${B}>Accept</button>${f('x:','Reject reason (optional)…')}<button class="btn ghost sm" type="submit">Reject</button></form>`
     :reviewForm('r:'+k,B,open?'textarea':'input');
@@ -2043,6 +2056,7 @@ document.addEventListener('click',async e=>{
   if(b=g('[data-release]')){nPatch(b.dataset.board,b.dataset.id,{status:'todo'},{status:'doing'},`${b.dataset.id} released to To do`);return;}
   if(g('#needsBadge')){$('npanel').hidden?openNeeds():closeNeeds();return;}
   if(g('[data-nclose]')||(e.target===$('scrim')&&!$('npanel').hidden)){closeNeeds();return;}
+  if(b=g('[data-nsug]')){const k=b.dataset.dk,el=[...document.querySelectorAll('[data-draft]')].find(x=>x.dataset.draft===k); if(el){const v=nTxt(DRAFTS[k]||el.value);DRAFTS[k]=el.value=(v?v+' ':'')+b.dataset.nsug;el.focus();el.setSelectionRange(el.value.length,el.value.length);growTa(el);}return;} // UI-54: a quick start for the note, edited before Add note
   if(b=g('.nr')){ if(g('[data-ntoggle]')||(e.target.closest('.nd-h,.nd-q')&&!e.target.closest('a,button,time')&&!getSelection().toString())){toggleNX(b.dataset.key);return;} if(!e.target.closest('[data-open]'))return; }
   if(b=g('[data-resume]')){api('PATCH','/'+b.dataset.resume,{waiting_on:''}).then(()=>load(true)).then(()=>toast('Resumed: '+b.dataset.resume)).catch(er=>toast(er.message,{err:1}));return;}
   if(g('[data-splitcancel]')){SPLIT=null;showTicket(openId,true);return;}
