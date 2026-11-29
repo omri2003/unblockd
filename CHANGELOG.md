@@ -21,22 +21,19 @@
 - Connector passwords are stored encrypted with `UNBLOCKD_SECRET_KEY` (unset: generated when the first password is stored, next to a SQLite system database only; back it up separately from it; needs the optional `cryptography` package) and never shown again; every secret env var also takes a `_FILE` form.
 - `claim_gate: "tag:<tag>"` (board config, default off): `claim_next` and `work_plan` hand out only ready tickets with that tag, so agents start only what a person marked go; untagged ready tickets count as waiting on a human (`gated` ids) and Needs you shows how many. An agent claiming an untagged ticket by id (`claim_ticket`, `claim --id`, `split_ticket(claim=)`) is refused ("ask a person to tag it go"); a person is not, and an agent still takes back its own lapsed claim.
 - Claims refused for overlapping touches are counted per (ticket, holder) in a runtime doc (no activity events): CLI `overlaps [--reset]`, REST `GET|DELETE overlaps`.
+- `complete(usage={input, output, cache_read, cache_write, model, source, from, to})` stores measured token counters in `result.usage` (MCP, REST, CLI `--usage`, Remote); an optional Claude Code PreToolUse hook (`python -m unblockd.hooks.usage`) sums them from the session transcript since the claim, and `usage-from-transcript` prints them. The drawer shows them; the Agents panel adds a per-profile median when any ticket has them. Experimental: the hook is not verified in a live Claude Code session. Workers never report usage themselves.
 
 ### Changed
 - Big boards write fast: a write re-derives only the tickets it reaches instead of the whole board, and a files board reads its folder once per locked step. At 20,000 tickets a write holds the board lock 2-80 ms instead of 0.4-0.9 s, so 200 agents at once no longer give up waiting for it.
 - `ask_human` works on an unclaimed todo ticket: no claim (and no context) needed just to ask; a ticket someone else holds is still refused. A `release` whose reason names a person or a decision hints at `ask_human` (AI-56).
 - **CLI `list` shows open tickets by default** (every status but done): a planner's `list` no longer prints every finished ticket. `list --all` gives every ticket as before; `--status done` still lists done ones.
 - The Docs view's suggestions (GET knowledge) keep what each repo doc names and read a doc again only when it changes: a warm call reads no doc (on a 350-doc, 500-ticket test board 40 s -> 1 s), same suggestions.
+- Needs you: a ticket that keeps coming back says what happened in plain words (`Released 3 times`, the last reason, or "the same reason each time"), offers ways to start the note for the next worker, and shows a note that repeats the one before it once, naming everyone who wrote it; the card says the same instead of "Failed N times" (UI-54).
 
 ### Fixed
 - Files board on Windows: a write no longer fails with `PermissionError` when another agent or program is reading the same file at that moment; it retries for up to 5 s, then says which file is held open (CORE-86).
 - Files board on Windows: `unblockd.json` is written with LF line endings like the ticket files, so `migrate` back to a folder gives it byte for byte and saving tools in the Agents panel no longer turns a committed config CRLF (CORE-87).
 - Python 3.10 and 3.11: `unblockd` imports again (one error message used an f-string only 3.12 can parse); CI now compiles everything on 3.10 (CORE-89).
-
-### Changed
-- Needs you: a ticket that keeps coming back says what happened in plain words (`Released 3 times`, the last reason, or "the same reason each time"), offers ways to start the note for the next worker, and shows a note that repeats the one before it once, naming everyone who wrote it; the card says the same instead of "Failed N times" (UI-54).
-
-### Fixed
 - Board: Show them on the "no agent profile takes" notice (the Unrouted filter) lists only the tickets the notice counts, not person-owned or done ones too (UI-107).
 
 ## v0.2.0 (2026-11-22)
