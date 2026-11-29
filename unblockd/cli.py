@@ -7,7 +7,8 @@
     python -m unblockd.cli heartbeat ID --agent A [--note "now: writing tests"] [--until 2026-11-21T18:30:00+00:00]   # --until: a long run ends then (capped at lease_max_minutes)
     python -m unblockd.cli release ID --agent A [--reason "..."] [--next]
     python -m unblockd.cli ask ID --agent A --question "what only a human can decide" [--next]   # releases the claim, waits on a human
-    python -m unblockd.cli complete ID --agent A --summary "cause -> fix -> tests; not verified: ..." [--file PATH]... [--ref PR_OR_URL]... [--handoff "what dependents must know"] [--followup '{"title": "rest", "blocked_by": ["CORE-68"]}'] [--closes ID]... [--touched PATH]... [--next]
+    python -m unblockd.cli complete ID --agent A --summary "cause -> fix -> tests; not verified: ..." [--file PATH]... [--ref PR_OR_URL]... [--handoff "what dependents must know"] [--followup '{"title": "rest", "blocked_by": ["CORE-68"]}'] [--closes ID]... [--touched PATH]... [--usage JSON] [--next]
+    python -m unblockd.cli usage-from-transcript --ticket ID --transcript SESSION.jsonl [--since ISO] [--until ISO]   # token counters for complete --usage, summed from a Claude Code transcript since the claim
         # --next (complete / release / ask): also claim the next ticket (with --principal / --branch): prints {"done": ..., "next": <what claim prints>}
         # env UNBLOCKD_SESSION (claim / heartbeat / release / complete): an id of this worker's session; another session under the same name is warned (CORE-88)
     python -m unblockd.cli answer ID "text" [--by NAME]   # a human answers an ask: note + clears waiting_on
@@ -87,6 +88,26 @@ def _fail(e: Exception, as_json: bool) -> int:
 	else:
 		print(f"error: {e}", file=sys.stderr)
 	return 1
+
+
+def _print_usage(a, since, as_json: bool) -> int:
+	"""usage-from-transcript: the summed counters as one JSON object (what complete --usage takes), or an error when none."""
+	from .hooks import usage as hu
+	try:
+		u = hu.summarize(a.transcript, since=since, until=a.until)
+	except (OSError, ValueError) as e:
+		return _fail(st.TicketError(f"can't read {a.transcript}: {e}"), as_json)
+	if not u:
+		return _fail(st.TicketError(f"no assistant replies with usage in {a.transcript}" + (f" since {since}" if since else "") + ": nothing to report, leave --usage out"), as_json)
+	print(json.dumps(u, ensure_ascii=False))
+	return 0
+
+
+def _json_arg(flag: str, text: str):
+	try:
+		return json.loads(text)
+	except ValueError as e:
+		raise st.TicketError(f"{flag} is not valid JSON ({e}): pass one object in single quotes, e.g. {flag} '{{\"input\": 1200, \"output\": 300, \"source\": \"orchestrator\"}}'")
 
 
 def _json_mode(argv: list[str]) -> bool:
@@ -184,9 +205,10 @@ class Remote:
 	def dismiss_notes(self, tid, by, ns, undo=False): return self._call("POST", f"/tickets/{tid}/dismiss", {"by": by, "notes": ns, "undo": undo})
 	def add_note(self, tid, by, text, kind="note", pin=False, reply_to=None, supersedes=None, request_id=None):
 		return self._call("POST", f"/tickets/{tid}/notes", {"by": by, "text": text, "kind": kind, "pin": pin, "reply_to": reply_to, "supersedes": supersedes, "request_id": request_id})
-	def complete(self, tid, agent, summary, files=None, refs=None, handoff=None, principal=None, request_id=None, followup=None, session=None, closes=None, touched=None):
+	def complete(self, tid, agent, summary, files=None, refs=None, handoff=None, principal=None, request_id=None, followup=None, session=None, closes=None, touched=None, usage=None):
 		return self._call("POST", f"/tickets/{tid}/complete", {"agent": agent, "summary": summary, "files": files, "refs": refs, "handoff": handoff, "principal": principal, "request_id": request_id,
-		                                                       **({"followup": followup} if followup is not None else {}), **_ses(session), **({"closes": closes} if closes else {}), **({"touched": touched} if touched is not None else {})})
+		                                                       **({"followup": followup} if followup is not None else {}), **_ses(session), **({"closes": closes} if closes else {}), **({"touched": touched} if touched is not None else {}),
+		                                                       **({"usage": usage} if usage is not None else {})})
 	def context(self, tid): return self._call("GET", f"/tickets/{tid}/context")
 	def knowledge(self): return self._call("GET", "/knowledge")
 	def read_doc(self, path): return self._call("GET", "/doc", path=path)
@@ -296,6 +318,11 @@ def main(argv: list[str] | None = None) -> int:
 	ov = sub.add_parser("overlaps", help="claims refused because touches overlapped a live claim, top (ticket, holder) pairs by count (CORE-91)")
 	ov.add_argument("--reset", action="store_true", help="empty the counts (shows what they held)")
 	ov.add_argument("--limit", type=int, default=20)
+	ut = sub.add_parser("usage-from-transcript", help="sum a Claude Code transcript's token usage since the ticket's claim: prints the JSON complete --usage takes (AI-65)")
+	ut.add_argument("--ticket", help="the claimed ticket: its live claim's claimed_at is where the sum starts (not needed with --since)")
+	ut.add_argument("--transcript", required=True, help="the session's .jsonl (a Claude Code hook gets it as transcript_path)")
+	ut.add_argument("--since", help="UTC ISO start instead of the claim's")
+	ut.add_argument("--until", help="UTC ISO end (default: the newest reply)")
 	sub.add_parser("health", help="is the board reachable? local: the folder exists; remote (UNBLOCKD_URL): GET /healthz. Exit 1 when down")
 	mm = sub.add_parser("migrate-milestones", help="move tickets from a version epic (parent) to a milestone: REL-1=v0.1 REL-2=v0.2 ...")
 	mm.add_argument("pairs", nargs="+", metavar="PARENT=KEY")
@@ -365,6 +392,7 @@ def main(argv: list[str] | None = None) -> int:
 	cp.add_argument("--handoff", help="what tickets waiting on this one must know")
 	cp.add_argument("--touched", action="append", help="a path you really edited (repeatable): ones outside the ticket's touches, or in another doing ticket's, are warned about")
 	cp.add_argument("--closes", action="append", help="another open ticket this work also finished: it goes to done under this one (repeatable; all or nothing)")
+	cp.add_argument("--usage", help="JSON {input, output, cache_read?, cache_write?, model?, source, from?, to?}: token counters MEASURED by a hook, orchestrator or person (usage-from-transcript prints one); never estimate")
 	cp.add_argument("--followup", help="JSON {title, done_when?, blocked_by?, body?, priority?, touches?}: the part left to do becomes its own ticket, ready once blocked_by is done")
 	sub.add_parser("agents")
 	sub.add_parser("context").add_argument("id")
@@ -459,6 +487,8 @@ def main(argv: list[str] | None = None) -> int:
 		print(json.dumps(out, indent=2, ensure_ascii=False))
 		return 0
 
+	if a.cmd == "usage-from-transcript" and (a.since or not a.ticket):  # needs no board
+		return _print_usage(a, a.since, as_json)
 	if a.cmd == "migrate":  # needs no board of its own (--dir is not used)
 		try:
 			out = connectors.migrate(a.src, a.dst, force=a.force)
@@ -491,6 +521,11 @@ def main(argv: list[str] | None = None) -> int:
 			out = s.roadmap()
 		elif a.cmd == "overlaps":
 			out = s.overlaps(reset=a.reset, limit=a.limit)
+		elif a.cmd == "usage-from-transcript":
+			since = ((s.get(a.ticket) or {}).get("claim") or {}).get("claimed_at")
+			if not since:
+				raise st.TicketError(f"{a.ticket} has no live claim to start from: pass --since (UTC ISO), or run this before complete")
+			return _print_usage(a, since, as_json)
 		elif a.cmd == "health":
 			out = s.health() if url else {"status": "ok", "version": __version__, "dir": connectors.describe(a.dir) if connectors.is_db(a.dir) else Path(a.dir).resolve().as_posix(), "tickets": len(s.list())}
 		elif a.cmd == "migrate-milestones":
@@ -524,7 +559,8 @@ def main(argv: list[str] | None = None) -> int:
 			out = s.ask(a.id, a.agent, a.question, request_id=a.request_id)
 		elif a.cmd == "complete":
 			out = s.complete(a.id, a.agent, a.summary, files=a.file, refs=a.ref, handoff=a.handoff, principal=a.principal, request_id=a.request_id, session=ses,
-			                 **({"closes": a.closes} if a.closes else {}), **({"touched": a.touched} if a.touched else {}), **({"followup": json.loads(a.followup)} if a.followup else {}))
+			                 **({"closes": a.closes} if a.closes else {}), **({"touched": a.touched} if a.touched else {}), **({"followup": json.loads(a.followup)} if a.followup else {}),
+			                 **({"usage": _json_arg("--usage", a.usage)} if a.usage else {}))
 		elif a.cmd == "agents-md":
 			board = a.board or (os.environ.get("UNBLOCKD_BOARD") or "default" if url else s.config["id"])
 			text = bd.agents_md(board, a.dir)

@@ -156,12 +156,15 @@ FIELDS = {
 	"mcp": ([], lambda v: isinstance(v, list) and len(v) <= 20 and all(isinstance(x, str) and 0 < len(x) <= 100 for x in v)),
 	# what complete() produced, for reviewers and downstream tickets (context().upstream): {summary, files, refs, handoff, by, at}
 	"result": (None, lambda v: v is None or (isinstance(v, dict) and set(v) <= RESULT_KEYS and isinstance(v.get("summary"), str)
-	                                          and all(_short_list(v.get(k, [])) for k in ("files", "refs")) and isinstance(v.get("handoff", ""), str) and len(v.get("handoff", "")) <= 2000)),
+	                                          and all(_short_list(v.get(k, [])) for k in ("files", "refs")) and isinstance(v.get("handoff", ""), str) and len(v.get("handoff", "")) <= 2000
+	                                          and isinstance(v.get("usage", {}), dict))),
 }
 
 
-RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside"}  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
+RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage"}  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
 CLOSES_MAX = 20  # tickets one complete(closes=) may close (AI-57)
+USAGE_KEYS = {"input", "output", "cache_read", "cache_write", "model", "source", "from", "to"}  # complete(usage=) (AI-65)
+USAGE_COUNTERS = ("input", "output", "cache_read", "cache_write")
 FOLLOWUP_KEYS = {"title", "done_when", "blocked_by", "body", "priority", "touches"}  # what complete(followup=) takes; the rest is copied (AI-60)
 LIST_IDS_MAX = 200  # list(ids=): a pasted plan or review, not a board dump
 
@@ -2825,7 +2828,7 @@ class Store:
 	def complete(self, tid: str, agent: str, summary: str, files: list[str] | None = None,
 	             refs: list[str] | None = None, handoff: str | None = None, principal: str | None = None, request_id: str | None = None,
 	             followup: dict | None = None, session: str | None = None, closes: list[str] | None = None,
-	             touched: list[str] | None = None) -> dict:
+	             touched: list[str] | None = None, usage: dict | None = None) -> dict:
 		"""Finish a claimed ticket: status done (or review when the board's `review` is on), summary appended to the body (dated, signed).
 		Also stored as `result` {summary, files, refs, handoff, by, at}: files = paths changed, refs = PR / commit / URL, handoff = what a
 		downstream ticket must know. `result.principal` = the human the claim was made for (copied from the claim). Tickets that wait on this one get it in their context() as `upstream`.
@@ -2836,14 +2839,17 @@ class Store:
 		board) with a note and result "Done under <id>: <summary>"; all or nothing (a closed, missing, claimed-by-another ticket refuses the
 		complete too). result.closes lists them, each one's result.under = this id.
 		touched = the paths the work really edited (CORE-47): stored as result.touched; the ones outside the ticket's touches as
-		result.outside, and the reply warns about them and about any other doing ticket whose touches meet one of them."""
+		result.outside, and the reply warns about them and about any other doing ticket whose touches meet one of them.
+		usage = {input, output, cache_read?, cache_write?, model?, source, from?, to?} (AI-65): token counters MEASURED outside the model
+		(a Claude Code hook summing the transcript, an orchestrator, a person), stored as result.usage; a worker never guesses it."""
 		_check_result_input("complete", summary, files, refs, handoff)
 		closes = _closes_input(tid, closes)
 		if touched is not None:
 			_check_result_input("complete", summary, touched, None, None)
 			touched = list(dict.fromkeys(x.strip() for x in touched if x.strip()))
+		used = _check_usage(usage) if usage is not None else None  # refused before anything changes
 		result = {"summary": summary.strip(), "files": [x.strip() for x in files or []], "refs": [x.strip() for x in refs or []],
-		          "handoff": (handoff or "").strip(), "by": agent, "at": _now()}
+		          "handoff": (handoff or "").strip(), "by": agent, "at": _now(), **({"usage": used} if used else {})}
 		def done():
 			if (seen := self._seen_request(agent, request_id, "complete", tid) or self._repeat(tid, agent, "complete")):
 				return seen
@@ -3099,6 +3105,45 @@ def _check_result_input(op: str, summary, files, refs, handoff) -> None:
 		raise TicketError("handoff must be text up to 2000 chars: what the tickets that wait on this one need to know")
 
 
+def _check_usage(u) -> dict:
+	"""complete(usage=), checked before anything changes (AI-65): counters are ints >= 0 (input and output required), source says who
+	measured them, from / to = the window summed (UTC ISO). Returns the cleaned dict, absent keys left out."""
+	how = "usage = {input, output, cache_read?, cache_write?, model?, source, from?, to?}: counters measured outside the model (hook, orchestrator, person); leave it out rather than estimate"
+	if not isinstance(u, dict):
+		raise TicketError(f"usage must be an object: {how}")
+	if bad := sorted(set(u) - USAGE_KEYS):
+		raise TicketError(f"usage has unknown keys {', '.join(map(str, bad))}: {how}")
+	out = {}
+	for k in USAGE_COUNTERS:
+		v = u.get(k)
+		if v is None:
+			if k in ("input", "output"):
+				raise TicketError(f"usage.{k} is missing: {how}")
+			continue
+		if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v < 10**12:
+			raise TicketError(f"usage.{k} must be a whole number of tokens >= 0")
+		out[k] = v
+	for k, cap, need in (("model", 100, False), ("source", 80, True)):
+		v = u.get(k)
+		if v is None or v == "":
+			if need:
+				raise TicketError(f"usage.source is missing: name who measured it, e.g. claude-code-transcript, orchestrator, a person's name")
+			continue
+		if not isinstance(v, str) or "\n" in v or len(v.strip()) > cap or not v.strip():
+			raise TicketError(f"usage.{k} must be one line of text up to {cap} chars")
+		out[k] = v.strip()
+	for k in ("from", "to"):
+		if (v := u.get(k)) is not None:
+			try:
+				_ts(str(v))
+			except ValueError:
+				raise TicketError(f"usage.{k} must be a UTC ISO time, e.g. 2026-11-22T10:00:00Z")
+			out[k] = str(v)
+	if "from" in out and "to" in out and _ts(out["from"]) > _ts(out["to"]):
+		raise TicketError("usage.from is after usage.to: the window summed runs from the claim to the complete")
+	return out
+
+
 def _append_note(raw: dict, by: str, text: str, strict: bool = True, kind: str = "note", **extra) -> bool:
 	"""The one way a note enters a ticket (caller holds the lock and writes): {by, at, kind, text, **extra} at the end of `notes`.
 	Over BODY_MAX (body + notes) or NOTES_MAX: strict raises (explicit writes), otherwise the note is skipped and False comes back
@@ -3167,7 +3212,7 @@ def _parse(t: dict) -> dict:
 
 def _copy(t: dict) -> dict:
 	"""A copy of a cached ticket that a caller may change freely (lists and dicts copied two levels deep: result.files, claim)."""
-	return {k: v[:] if isinstance(v, list) else {a: b[:] if isinstance(b, list) else b for a, b in v.items()} if isinstance(v, dict) else v
+	return {k: v[:] if isinstance(v, list) else {a: b[:] if isinstance(b, list) else dict(b) if isinstance(b, dict) else b for a, b in v.items()} if isinstance(v, dict) else v
 	        for k, v in t.items()}
 
 

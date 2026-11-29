@@ -869,7 +869,7 @@ try {
 		{ // UI-79: a done ticket opens on its outcome: Result (summary first, folded past ~600 chars, NOT verified as its own line) above Details
 			const fid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'finished with a long summary', '--json', '{"owner":"Claude","body":"The brief."}')).id;
 			cli('claim', '--agent', 'backend-1', '--id', fid);
-			cli('complete', fid, '--agent', 'backend-1', '--summary', 'Cause: the **cache** kept a stale entry. ' + 'Fix: re-read the row when its version moved, and drop it on delete. '.repeat(10) + 'Tests: 4 new. NOT verified: real Docker, touch devices.', '--file', 'unblockd/sql.py');
+			cli('complete', fid, '--agent', 'backend-1', '--summary', 'Cause: the **cache** kept a stale entry. ' + 'Fix: re-read the row when its version moved, and drop it on delete. '.repeat(10) + 'Tests: 4 new. NOT verified: real Docker, touch devices.', '--file', 'unblockd/sql.py', '--usage', '{"input":2140,"output":18420,"cache_read":1284300,"model":"claude-test","source":"orchestrator"}');
 			await refresh();
 			await page.waitForFunction((i) => document.querySelector(`[data-open="${i}"]`), fid);
 			await page.evaluate((i) => document.querySelector(`#board [data-open="${i}"]`).click(), fid);
@@ -878,6 +878,7 @@ try {
 			ok(!(await page.innerText('#drawer .rsum')).includes('NOT verified'), `[${tag}] UI-79: NOT verified is not repeated in the summary`);
 			ok(await page.evaluate(() => { const h = [...document.querySelectorAll('#drawer h3')].map((x) => x.textContent); return h.indexOf('Result') >= 0 && h.indexOf('Result') < h.indexOf('Details'); }), `[${tag}] UI-79: a done ticket's Result sits above Details`);
 			ok(await page.locator('#drawer .rsum.fold').count() === 1, `[${tag}] UI-79: a long summary is folded`);
+			ok((await page.innerText('#drawer .rbox .usg')).replace(/\s+/g, ' ') === '2.1k input · 18k output · 1.3M cache read', `[${tag}] AI-65: measured token counters show in the result: ${await page.innerText('#drawer .rbox .usg')}`);
 			await page.click('#drawer [data-rmore]');
 			ok(await page.locator('#drawer .rsum.fold').count() === 0 && (await page.innerText('#drawer [data-rmore]')) === 'Show less', `[${tag}] UI-79: Show more unfolds it`);
 			await refresh(); // the 4 s poll keeps it unfolded

@@ -182,6 +182,35 @@ complete(id, agent, summary)   or   release(id, agent, reason)
   orphaned, or work on a branch) whose touches meet one of them. Never refused. `files` alone is not checked. A claim reply carries
   `overlapping` [{id, title, agent (live claim's, or null), files, branch}] = the other doing tickets whose touches meet the claimed
   one's (with no live claim in the way, or on another branch, the claim is allowed; this says who else is in those files).
+- **Token usage** (AI-65): `complete(..., usage={input, output, cache_read?, cache_write?, model?, source, from?, to?})` (MCP arg, CLI
+  `--usage '<json>'`, REST body key, `Remote.complete(usage=)`) stores token counters as `result.usage`, written only by that
+  complete (heartbeats never touch the ticket file). Counters are whole numbers >= 0 (`input` and `output` required; `cache_read` /
+  `cache_write` = prompt-cache reads and writes, kept apart because a cache read costs about a tenth of fresh input), `source` says who
+  measured them, `from` / `to` = the window summed. Raw counters plus model, no price: price tables change. Absent stays absent:
+  tickets without it are left out of every figure. **A worker never fills it**: a model cannot see its own token use, so the number
+  would be invented. Only the harness, an orchestrator or a person supplies it. For Claude Code, an optional hook does it: Claude
+  Code writes each API reply to the session transcript (`transcript_path`, JSONL; assistant entries carry `message.usage` and
+  `message.model`; one reply spans several entries with the same `message.id`, counted once), and
+  `python -m unblockd.hooks.usage` sums it from the ticket's claim (`claimed_at` of the live claim) to now and adds `usage` to the
+  complete call. Wire it yourself in `.claude/settings.json` (unblockd changes no settings):
+
+  ```json
+  {"hooks": {"PreToolUse": [
+    {"matcher": "mcp__unblockd__complete|Bash|PowerShell",
+     "hooks": [{"type": "command", "command": "python -m unblockd.hooks.usage --dir /path/to/project/tickets"}]}
+  ]}}
+  ```
+
+  It answers only for unblockd's `complete` (the MCP tool, or a single `python -m unblockd.cli ... complete ID` command, which gets
+  `--usage '<json>'` appended) that has no usage yet, with `hookSpecificOutput.updatedInput` = the same call plus usage; anything
+  else, or anything it can't work out (no live claim, no transcript, `UNBLOCKD_URL` down), prints nothing and the call runs
+  unchanged. It reads the board like the CLI: `--dir` (or `TICKETS_DIR`), the command's own `--dir`, or `UNBLOCKD_URL`. Inside a
+  subagent (`agent_id` set) it reads that subagent's own transcript (`<session>/subagents/agent-<id>.jsonl`) when it exists.
+  The window is approximate when one transcript works several tickets at once (subagents in the same file, two claims open): that is
+  why `source` and `from` / `to` are stored. Other harnesses: `python -m unblockd.cli usage-from-transcript --ticket ID
+  --transcript SESSION.jsonl [--since ISO] [--until ISO]` prints the same JSON for any Claude Code-shaped transcript; otherwise pass
+  `--usage` with your own measured counters and your own `source`. Not verified against a live Claude Code session: whether
+  `updatedInput` is applied when the hook sets no `permissionDecision` (the hook leaves permissions to your normal flow).
 - **Notes that land as a worker finishes** (AI-50): `complete`, `release` and `ask_human` replies carry the same `inbox` (same caps,
   flag `unread_before_complete` / `_release` / `_ask`) for notes left after the worker's last heartbeat, and `complete` stores their
   numbers as `result.unread` for the reviewer.
