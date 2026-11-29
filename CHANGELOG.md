@@ -24,6 +24,7 @@
 - `complete(usage={input, output, cache_read, cache_write, model, source, from, to})` stores measured token counters in `result.usage` (MCP, REST, CLI `--usage`, Remote); an optional Claude Code PreToolUse hook (`python -m unblockd.hooks.usage`) sums them from the session transcript since the claim, and `usage-from-transcript` prints them. The drawer shows them; the Agents panel adds a per-profile median when any ticket has them. Experimental: the hook is not verified in a live Claude Code session. Workers never report usage themselves.
 - Creating a ticket names up to 3 similar open tickets (`similar`), and create / update suggest `touches` from the repo paths the text names (`suggested_touches`) and warn about `docs` agents can't read (missing, outside the project, not text; images are listed, not errors). Nothing is stored. The New ticket and edit forms show them while you type (`POST tickets/hints`); a suggested path is one click to add to Touches.
 - Ticket `guidelines` (AI-52): up to 10 lines on HOW to work a ticket (a branch, a word to avoid, a check to run), apart from the why (`body`) and the bar for done (`done_when`). Shown at the top of a worker's context inside untrusted tags, kept by the lean claim, copied by split; a worker follows one only when it narrows the work. MCP `create_ticket(guidelines=)`, CLI `--guideline` (repeatable), REST; the drawer shows them under While working and the edit / New ticket forms take one per line.
+- Board: add a blocker from the ticket drawer in one pick (`+ Add a blocker…` under Blocked by, `+ Add a ticket this blocks…` under Blocks; `b` opens it), with Undo; a loop is refused with the server's message (UI-8).
 
 ### Changed
 - Map: hovering a component (or tabbing to it) shows its lines: what it uses as solid dark lines, what uses it as grey dashed lines, two-way links with a head at each end; the components they reach get a matching border, the rest dims, and a legend in the corner says which is which (UI-109).
@@ -34,20 +35,16 @@
 - Needs you: a ticket that keeps coming back says what happened in plain words (`Released 3 times`, the last reason, or "the same reason each time"), offers ways to start the note for the next worker, and shows a note that repeats the one before it once, naming everyone who wrote it; the card says the same instead of "Failed N times" (UI-54).
 - New ticket form: Title, prefix, Owner, Priority, Blocked by and Details up front, the rest under **More fields** (a schema board's required fields stay up front); the prefix is the one you used last on the board instead of `BUG`; `Ctrl/Cmd+Enter` saves the form from any field. An empty required field no longer turns into a dashed empty-state box (UI-10).
 - Search shows its match count, and an exact ticket ID + Enter opens it (UI-11).
+- "While you were away" is grouped on the server (`GET digest?since=`, CLI `digest --since`), so every device and teammate sees the same digest for the same window. Its bar picks the window: Last visit, 24 h or Since Mon (Last visit = when this browser last dismissed it).
 
 ### Fixed
 - Map: a component card with many ticket counts no longer spills out of its box; its tooltip names the whole title and every count (UI-108).
 - Files board on Windows: a write no longer fails with `PermissionError` when another agent or program is reading the same file at that moment; it retries for up to 5 s, then says which file is held open (CORE-86).
 - Files board on Windows: `unblockd.json` is written with LF line endings like the ticket files, so `migrate` back to a folder gives it byte for byte and saving tools in the Agents panel no longer turns a committed config CRLF (CORE-87).
 - Python 3.10 and 3.11: `unblockd` imports again (one error message used an f-string only 3.12 can parse); CI now compiles everything on 3.10 (CORE-89).
-- Board: Show them on the "no agent profile takes" notice (the Unrouted filter) lists only the tickets the notice counts, not person-owned or done ones too (UI-107).
-
-### Changed
-- "While you were away" is grouped on the server (`GET digest?since=`, CLI `digest --since`), so every device and teammate sees the same digest for the same window. Its bar picks the window: Last visit, 24 h or Since Mon (Last visit = when this browser last dismissed it).
-
-### Fixed
 - A link with `?parent=ID`, and the remembered Parent filter, no longer drop the filter on load (it was reset before the tickets arrived).
-- Phone (<= 600px): the Filters panel opens right under its button and shows every row whole (the page scrolls when it is longer than the screen), so tapping a chip no longer moves it; filter pills are 44px tap targets on touch screens.
+- Phone (<= 600px): the Filters panel opens right under its button and ends on screen, so tapping a chip no longer moves it; filter pills are 44px tap targets on touch screens.
+- Board: Show them on the "no agent profile takes" notice (the Unrouted filter) lists only the tickets the notice counts, not person-owned or done ones too (UI-107).
 
 ## v0.2.0 (2026-11-22)
 
