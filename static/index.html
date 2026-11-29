@@ -653,8 +653,17 @@ i.c-done{background:var(--jade)} i.c-review{background:var(--plum)} i.c-doing{ba
 .eg:hover .ev,.eg.s .ev{stroke:var(--ink);stroke-width:2}
 .eg.x:hover .ev,.eg.x.s .ev{stroke:var(--cinnabar)}
 .eg.fade{opacity:.1} .eg.fade:hover{opacity:1}
+/* hovering (or tabbing to) a card shows its lines (owner pick 2026-11-29, quiet on purpose): uses = ink solid, used by = slate dashed,
+   both ways = ink with a head at each end (a two-way link counts as uses); the cards they reach get a thin border to match; other lines dim. #mLeg says so */
+.eg.o{--m:url(#mAhO)} .eg.i{--m:url(#mAhI)} .eg.o,.eg.i{opacity:1}
+.eg.o .ev{stroke:var(--ink);stroke-width:1.6} .eg.i .ev{stroke:var(--slate);stroke-width:1.6;stroke-dasharray:6 4}
+#mapSvg.hov .eg:not(.o):not(.i){opacity:.15}
+#mAhO path{fill:var(--ink)} #mAhI path{fill:var(--slate)}
+.mc.no{border-color:var(--ink)} .mc.ni{border-color:var(--slate);border-style:dashed}
+.mleg{position:absolute;left:10px;bottom:10px;z-index:6;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;max-width:calc(100% - 220px);background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh1);padding:5px 10px;font-size:.8rem;color:var(--muted);cursor:default}
+.mleg span{display:inline-flex;align-items:center;gap:6px;color:var(--ink)} .mleg svg{flex:none;overflow:visible}
 #mAh path{fill:var(--muted)} #mAhS path{fill:var(--ink)} #mAhX path{fill:var(--cinnabar)}
-.mc{position:absolute;width:184px;height:76px;display:flex;flex-direction:column;justify-content:center;gap:1px;padding:6px 12px;text-align:left;cursor:pointer;min-width:0;
+.mc{position:absolute;width:184px;height:76px;display:flex;flex-direction:column;justify-content:center;gap:1px;padding:6px 12px;text-align:left;cursor:pointer;min-width:0;overflow:hidden;
   border:1px solid var(--line);border-radius:var(--r);background:color-mix(in srgb,var(--surface),var(--slate) calc(var(--h,0)*24%));transition:opacity .18s ease-out}
 .mc:hover{border-color:var(--ink)}
 .mc.doing{outline:2px solid var(--amber);outline-offset:-2px}
@@ -662,7 +671,7 @@ i.c-done{background:var(--jade)} i.c-review{background:var(--plum)} i.c-doing{ba
 .mc.fade{opacity:.4} .mc.fade:hover{opacity:1}
 .mc .t{font:700 .92rem var(--display);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:12px}
 .mc .k{font:.72rem var(--mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mc .n{display:flex;flex-wrap:wrap;gap:0 9px;font-size:.74rem;font-weight:700;font-variant-numeric:tabular-nums;margin-top:3px}
+.mc .n{display:flex;flex-wrap:nowrap;overflow:hidden;white-space:nowrap;gap:0 9px;font-size:.74rem;font-weight:700;font-variant-numeric:tabular-nums;margin-top:3px}
 .mc .c-doing{color:var(--amber)} .mc .c-todo{color:var(--muted)} .mc .c-pending{color:var(--slate)} .mc .c-review{color:var(--plum)}
 .mc .pd{position:absolute;top:9px;right:9px;width:8px;height:8px;border-radius:50%;background:var(--cinnabar)}
 .maptip{position:absolute;z-index:5;max-width:320px;background:var(--ink);color:var(--paper);border-radius:6px;padding:6px 10px;font-size:.82rem;pointer-events:none;box-shadow:0 6px 18px rgba(0,0,0,.25)} .maptip code{color:inherit;background:none;padding:0}
@@ -689,7 +698,7 @@ i.c-done{background:var(--jade)} i.c-review{background:var(--plum)} i.c-doing{ba
 .mapmsg .btn{margin-bottom:4px}
 @media (max-width:700px){
   .mapstage,#mapWrap .mhint{display:none} .mlist{display:grid}
-  .mlist .mc{position:relative;width:100%;height:auto;min-height:64px}
+  .mlist .mc{position:relative;width:100%;height:auto;min-height:64px} .mlist .mc .n{flex-wrap:wrap}
   .mcon{list-style:none;margin:6px 0 0;padding:0 0 0 10px;border-left:2px solid var(--line);display:grid;gap:6px;font-size:.88rem}
   .mcon li{display:grid;grid-template-columns:2.2em minmax(0,1fr);gap:0 4px} .mcon .dir{color:var(--muted);font-size:.74rem;padding-top:2px} .mcon .ctr{grid-column:2}
 }
@@ -861,7 +870,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
       <span class="hint mhint">An arrow goes from the note that lists a link to the note it links to. Darker cards have more open tickets. Click a component to see its neighbours; hover an edge to read what crosses it. Drag a component to move it, drag the background to pan, scroll to zoom.</span></div>
     <p class="mnote" id="mNote" hidden></p>
     <div class="mapmsg" id="mapMsg" hidden></div>
-    <div class="mapstage" id="mapStage"><div class="mapin" id="mapIn"><svg id="mapSvg" aria-hidden="true"></svg><div id="mapCards"></div></div><div class="maptip" id="mapTip" hidden role="tooltip"></div><div class="mzoom" id="mZoom" role="group" aria-label="Map view"><button type="button" class="btn ghost sm" data-mz="out" title="Zoom out (-)" aria-label="Zoom out">−</button><button type="button" class="btn ghost sm" data-mz="in" title="Zoom in (+)" aria-label="Zoom in">+</button><button type="button" class="btn ghost sm" data-mz="fit" title="Fit all components (0)">Fit</button><button type="button" class="btn ghost sm" data-mz="reset" id="mReset" title="Forget the positions you dragged on this board">Reset layout</button></div></div>
+    <div class="mapstage" id="mapStage"><div class="mapin" id="mapIn"><svg id="mapSvg" aria-hidden="true"></svg><div id="mapCards"></div></div><div class="maptip" id="mapTip" hidden role="tooltip"></div><div class="mleg" id="mLeg" hidden>Hover a component:<span><svg width="26" height="10" aria-hidden="true"><line x1="1" y1="5" x2="19" y2="5" style="stroke:var(--ink)" stroke-width="1.6"/><path d="M18,1 26,5 18,9z" style="fill:var(--ink)"/></svg>uses</span><span><svg width="26" height="10" aria-hidden="true"><line x1="1" y1="5" x2="19" y2="5" style="stroke:var(--slate)" stroke-width="1.6" stroke-dasharray="6 4"/><path d="M18,1 26,5 18,9z" style="fill:var(--slate)"/></svg>used by</span><span><svg width="30" height="10" aria-hidden="true"><line x1="7" y1="5" x2="23" y2="5" style="stroke:var(--ink)" stroke-width="1.6"/><path d="M8,1 0,5 8,9z M22,1 30,5 22,9z" style="fill:var(--ink)"/></svg>both ways</span></div><div class="mzoom" id="mZoom" role="group" aria-label="Map view"><button type="button" class="btn ghost sm" data-mz="out" title="Zoom out (-)" aria-label="Zoom out">−</button><button type="button" class="btn ghost sm" data-mz="in" title="Zoom in (+)" aria-label="Zoom in">+</button><button type="button" class="btn ghost sm" data-mz="fit" title="Fit all components (0)">Fit</button><button type="button" class="btn ghost sm" data-mz="reset" id="mReset" title="Forget the positions you dragged on this board">Reset layout</button></div></div>
     <ol class="mlist" id="mapList"></ol>
   </section>
   <section class="graphwrap" id="graphWrap" hidden aria-label="Blocking graph">
@@ -3012,8 +3021,8 @@ function mapWhy(d){ // component key -> reasons it carries the problem dot
   return w;
 }
 function mapCard(c,why,max,xy){
-  const n=MCNT.filter(([k])=>c.counts[k]).map(([k,l])=>`<span class="c-${k}">${c.counts[k]} ${l}</span>`).join(''),w=why[c.key];
-  return `<button type="button" class="mc${c.counts.doing?' doing':''}" data-mc="${esc(c.key)}" aria-pressed="false" style="${xy?`left:${xy.x}px;top:${xy.y}px;`:''}--h:${(c.tickets.length/max).toFixed(2)}"${w?` title="${esc(w.join('. '))}"`:''}><span class="t">${esc(c.title)}</span>${c.key.toLowerCase()!==c.title.toLowerCase()?`<span class="k">${esc(c.key)}</span>`:''}${n?`<span class="n">${n}</span>`:''}${w?'<i class="pd" aria-label="Has a problem"></i>':''}</button>`;
+  const n=MCNT.filter(([k])=>c.counts[k]).map(([k,l])=>`<span class="c-${k}">${c.counts[k]} ${l}</span>`).join(''),w0=why[c.key],cn=MCNT.filter(([k])=>c.counts[k]).map(([k,l])=>`${c.counts[k]} ${l}`).join(', '),w=w0||cn?[c.title+(cn?': '+cn:''),...(w0||[])]:null; // the tooltip names the whole title and every count: the card cuts both to one line
+  return `<button type="button" class="mc${c.counts.doing?' doing':''}" data-mc="${esc(c.key)}" aria-pressed="false" style="${xy?`left:${xy.x}px;top:${xy.y}px;`:''}--h:${(c.tickets.length/max).toFixed(2)}"${w?` title="${esc(w.join('. '))}"`:''}><span class="t">${esc(c.title)}</span>${c.key.toLowerCase()!==c.title.toLowerCase()?`<span class="k">${esc(c.key)}</span>`:''}${n?`<span class="n">${n}</span>`:''}${w0?'<i class="pd" aria-label="Has a problem"></i>':''}</button>`;
 }
 function mapConns(d,k){ // [{dir:'Out'|'In', key, title, text}] for one component
   const T=mapBy();
@@ -3049,14 +3058,14 @@ function renderMap(){
     if(!l){const n={from:e.from,to:e.to,text:e.text};seen.set(k,n);MV.links.push(n);}else if(l.from!==e.from&&!l.both){l.both=true;l.rev=e.text;}}); // A->B + B->A = one link, l.rev = the B->A contract
   const L=MV.L=mapLayout(d.components,MV.links,$('mapStage').clientWidth);L.base=L.paths;L.paths=L.paths.map((p,i)=>mapOv(MV.links[i].from)||mapOv(MV.links[i].to)?mapDirect(MV.links[i]):p);const why=mapWhy(d),max=Math.max(1,...d.components.map(c=>c.tickets.length)),T=mapBy();
   const ah=(id)=>`<marker id="mAh${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0,1 10,5 0,9z"/></marker>`;
-  const svg=`<defs>${ah('')}${ah('S')}${ah('X')}</defs>`+MV.links.map((e,i)=>`<g class="eg${e.both?' both':''}${e.text&&(!e.both||e.rev)?'':' x'}" data-e="${i}"><path class="ev" d="${L.paths[i]}"/><path class="eh" d="${L.paths[i]}"/></g>`).join('');
+  const svg=`<defs>${ah('')}${ah('S')}${ah('X')}${ah('O')}${ah('I')}</defs>`+MV.links.map((e,i)=>`<g class="eg${e.both?' both':''}${e.text&&(!e.both||e.rev)?'':' x'}" data-e="${i}"><path class="ev" d="${L.paths[i]}"/><path class="eh" d="${L.paths[i]}"/></g>`).join('');
   const cards=d.components.map(c=>mapCard(c,why,max,mapXY(c.key))).join('');
   const list=L.order.map(k=>{const c=T.get(k),cs=mapConns(d,k);
     return `<li>${mapCard(c,why,max)}${cs.length?`<ul class="mcon">${cs.map(x=>`<li><span class="dir">${x.dir}</span><button type="button" class="idlink" data-mfocus="${esc(x.key)}">${esc(x.title)}</button><span class="ctr${x.text?'':' none'}">${x.text?inline(x.text):'no contract written'}</span></li>`).join('')}</ul>`:''}</li>`;}).join('');
   const m=$('mapIn'),sv=$('mapSvg');
   if(m._h!==svg+cards){m._h=svg+cards;m.style.width=L.W+'px';m.style.height=L.H+'px';sv.setAttribute('width',L.W);sv.setAttribute('height',L.H);sv.innerHTML=svg;$('mapCards').innerHTML=cards;} // same markup = untouched, so the poll never re-animates
   if($('mapList')._h!==list){$('mapList')._h=list;$('mapList').innerHTML=list;}
-  markMap();$('mReset').disabled=!Object.keys(mpos()).length;
+  markMap();$('mReset').disabled=!Object.keys(mpos()).length;$('mLeg').hidden=!MV.links.length; // the legend only where there are lines to read
   if(!MV.fitted&&$('mapStage').clientWidth){MV.fitted=true;mapFit();}
 }
 function mapCenter(){ // the side panel covers the right of the stage: pan just enough to keep the focused cluster out from under it
@@ -3104,7 +3113,7 @@ function mapReset(){ // forget this board's dragged positions: cards slide back 
  const pt=e=>{const r=st.getBoundingClientRect();return [e.clientX-r.left,e.clientY-r.top];};
  st.addEventListener('wheel',e=>{e.preventDefault();const [x,y]=pt(e);mapZoomAt(Math.exp(-e.deltaY*(e.deltaMode?16:1)*(e.ctrlKey?.01:.002)),x,y);},{passive:false});
  st.addEventListener('pointerdown',e=>{
-   if(e.button||e.target.closest('.mzoom'))return;
+   if(e.button||e.target.closest('.mzoom,.mleg'))return;
    P.set(e.pointerId,pt(e));
    if(P.size>1){if(g?.moved&&g.key)mapDragEnd();g={pinch:1};return;}
    const b=e.target.closest('.mc');g={key:b?.dataset.mc,sx:e.clientX,sy:e.clientY,lx:e.clientX,ly:e.clientY,moved:false};
@@ -3152,10 +3161,22 @@ function markMap(){ // classes only; cheap
   const s=mapSel();
   document.querySelectorAll('#mapWrap [data-mc]').forEach(b=>{const k=b.dataset.mc;b.classList.toggle('fade',!!s&&!s.show.has(k));b.classList.toggle('on',!!s&&s.core.has(k));b.setAttribute('aria-pressed',!!s&&s.core.has(k));});
   document.querySelectorAll('#mapSvg .eg').forEach(g=>{const on=!!s&&s.edge(MV.links[g.dataset.e]);g.classList.toggle('s',on);g.classList.toggle('fade',!!s&&!on);});
+  mapHov(MV.hov);
   document.querySelectorAll('#mProb [data-mprob]').forEach(b=>b.setAttribute('aria-pressed',MV.f===b.dataset.mprob));
   const n=$('mNote'),T=mapBy();n.hidden=!MV.multi;
   if(MV.multi)n.innerHTML=`<b>${esc(MV.multi.id)}</b> touches ${MV.multi.keys.length} components: ${MV.multi.keys.map(k=>esc(T.get(k).title)).join(', ')}. Their neighbours are shown too. <button type="button" class="idlink" data-mclear>Clear</button>`;
 }
+function mapHov(k){ // the hovered / focused card: its lines coloured by direction, the cards they reach outlined the same (classes only)
+  MV.hov=k&&!MV.drag&&MV.links.some(l=>l.from===k||l.to===k)?k:null;k=MV.hov;const out=new Set(),inn=new Set();
+  document.querySelectorAll('#mapSvg .eg').forEach(g=>{const l=MV.links[g.dataset.e],o=!!k&&(l.from===k||!!l.both&&l.to===k),i=!!k&&!o&&l.to===k;
+    g.classList.toggle('o',o);g.classList.toggle('i',i);if(o)out.add(l.from===k?l.to:l.from);if(i)inn.add(l.from);});
+  $('mapSvg').classList.toggle('hov',!!k);
+  document.querySelectorAll('#mapCards .mc').forEach(b=>{const x=b.dataset.mc;b.classList.toggle('no',out.has(x));b.classList.toggle('ni',!out.has(x)&&inn.has(x));});
+}
+{const mc=$('mapCards'),at=e=>e.target.closest?.('.mc')?.dataset.mc||null;
+ mc.addEventListener('pointerover',e=>{if(e.pointerType==='mouse')mapHov(at(e));});
+ mc.addEventListener('pointerout',e=>{if(e.pointerType==='mouse'&&!e.relatedTarget?.closest?.('.mc'))mapHov(null);});
+ mc.addEventListener('focusin',e=>mapHov(at(e)));mc.addEventListener('focusout',()=>mapHov(null));}
 function mapFocus(k){if(MV.ui.mode==='edit'||MV.ui.ce||MV.ui.add)dropDrafts('ae:'),dropDrafts('ac:'),dropDrafts('ce:');MV.ui=ui0();MV.foc=k;MV.multi=MV.f=null;markMap();openMapPanel();}
 function mapClear(fromClose){
   dropDrafts('ae:');dropDrafts('ac:');dropDrafts('ce:');MV.ui=ui0();

@@ -547,6 +547,15 @@ try {
 				await page.mouse.move(mid[0], mid[1]);
 				await page.waitForFunction(() => { const t = document.getElementById('mapTip').textContent; return t.includes('REST API → Web UI:') && t.includes('Web UI → REST API:'); });
 				await page.mouse.move(5, 5);
+				{ // UI-109: hovering a card colours its lines by direction (out jade, in plum), outlines the cards they reach, dims the rest; UI-108: nothing spills out of a card
+					await page.hover('#mapIn [data-mc="api"]');
+					const h = await page.evaluate(() => ({ hov: document.getElementById('mapSvg').classList.contains('hov'), o: document.querySelectorAll('#mapSvg .eg.o').length, i: document.querySelectorAll('#mapSvg .eg.i').length, all: document.querySelectorAll('#mapSvg .eg').length, nb: document.querySelectorAll('#mapIn .mc.no, #mapIn .mc.ni').length, both: document.querySelectorAll('#mapSvg .eg.o.i').length, oc: getComputedStyle(document.querySelector('#mapSvg .eg.o .ev') || document.body).stroke }));
+					ok(h.hov && h.o >= 1 && h.o + h.i < h.all && h.nb >= 1 && !h.both, `[${tag}] map hover: api's lines coloured by direction, not every line: ${JSON.stringify(h)}`);
+					ok(await page.isVisible('#mLeg') && /uses\s+used by\s+both ways/.test((await page.innerText('#mLeg')).replace(/\s+/g, ' ')), `[${tag}] map legend names uses / used by / both ways`);
+					await page.mouse.move(5, 5);
+					ok(await page.evaluate(() => !document.querySelector('#mapSvg.hov, #mapSvg .eg.o, #mapSvg .eg.i, #mapIn .mc.no, #mapIn .mc.ni')), `[${tag}] map hover: leaving the card clears the colours`);
+					ok(await page.evaluate(() => [...document.querySelectorAll('#mapIn .mc')].every((b) => { const r = b.getBoundingClientRect(); return [...b.children].every((c) => { const q = c.getBoundingClientRect(); return q.top >= r.top - 1 && q.bottom <= r.bottom + 1; }); })), `[${tag}] map: every card's lines sit inside the card`);
+				}
 				await page.click('#mapIn [data-mc="store"]');
 				await visible('#drawer #dTitle', 'map panel');
 				ok((await page.locator('#drawer #dTitle').innerText()) === 'Ticket store' && (await page.locator('#drawer .mcl li').count()) >= 2, `[${tag}] map panel: title and connections`);
