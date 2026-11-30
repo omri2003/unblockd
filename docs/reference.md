@@ -434,6 +434,14 @@ Optional. Without it you get two owners (`Me`, `Claude`) and no pillars.
 | `agent_tickets` | `"open"` (default): agents create ready tickets. `"propose"`: a ticket an agent creates is a proposal until a human accepts it; turn it on for boards where several people or agents create work you want to vet. |
 | `claim_gate` | `null` (default): `claim_next` hands out any ready ticket. `"tag:<tag>"` (e.g. `"tag:go"`): `claim_next`, `work_plan` and a worker's `next_ready` hand out only ready tickets with that tag, so agents start only what a person marked go. See Claim gate below. |
 
+**Change settings without editing the file** (API-16): MCP `update_board(changes, by)`, CLI `update-board '{"wip_limit": 3}' [--by NAME]`
+(or `--file PATH|-`), REST `PATCH config {"changes", "by"?}`, `Remote.update_board`. Each key you send replaces that setting whole (send
+the full `agents` list, not one profile); `null` drops a key, back to its default. The result is checked exactly like a hand edit, against
+the settings as they are when the board lock is taken: every problem comes back in ONE error (`2 problems, nothing changed: (1) ...; (2) ...`)
+and nothing is written. A key that needs another one from the same change (a skill registered and named by an agent) passes. Other keys and
+their order are kept, the file is re-indented (2 spaces, LF), and one `config` activity event names the keys. A worker (a name that resolves to
+a profile, like `backend-1`) is refused: board settings are the owner's (tell the human with `ask_human`). Returns `{changed, settings, warnings?}`.
+
 ### Ticket schema and the proposal gate
 
 ```json
@@ -688,6 +696,7 @@ python -m unblockd.cli --dir <repo>/tickets note BUG-10 "a signed, dated finding
 python -m unblockd.cli --dir <repo>/tickets roadmap                          # milestones in order with progress
 python -m unblockd.cli --dir <repo>/tickets overlaps [--reset] [--limit N]   # claims refused for overlapping touches, top pairs by count
 python -m unblockd.cli --dir <repo>/tickets digest --since monday            # what happened since (ISO, 24h, 7d, monday), grouped like the board's digest
+python -m unblockd.cli --dir <repo>/tickets update-board '{"wip_limit": 3, "schema": null}' --by omri   # change board settings; every problem in one error
 python -m unblockd.cli --dir <repo>/tickets update BUG-10 --milestone v0.2   # - clears it
 python -m unblockd.cli --dir <repo>/tickets migrate-milestones REL-1=v0.1 REL-2=v0.2   # version epics -> milestones
 python -m unblockd.cli health                                               # remote: GET /healthz; local: the folder; exit 1 when down
@@ -736,6 +745,7 @@ POST   claim                          {"agent", "profile"?, "note"?, "principal"
 POST   tickets/<id>/claim|heartbeat|release|complete   {"agent", "note" | "reason" | "summary", "principal"?, "session"?}   (session: or header X-Unblockd-Session; CORE-88)
 GET    tickets/<id>/context?inline=0  docs + attached files to read before working it (?content=0: each doc's `sent`, without its text; a sent doc with 2 or more headings also gets `outline` + `outline_chars`; when a doc is too big or the budget ran out, `fits_budget` = the smallest `context_budget` in characters at which every doc would be sent)
 GET    overlaps[?limit=]              claims refused for overlapping touches, top pairs by count: {pairs: [{ticket, holder, agent, files, count, first, last}], pairs_total, refusals, since}; DELETE overlaps = the same, then empties it
+PATCH  config                         {"changes": {key: value | null}, "by"?}  change board settings (update_board): every problem in one 400, nothing written; a worker is refused -> {changed, settings, warnings?}
 GET    knowledge                      who reads what (tickets, docs, edges with the tag / profile that sent them, rules, budget, problems)
 GET    architecture                   component notes, edges with contracts, open tickets per component, problems
 POST   architecture/components        {key, title, summary?, paths?: [globs], by?}  new note (folder created) -> the architecture payload (201)

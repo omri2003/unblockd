@@ -30,6 +30,7 @@
 - Keyboard verbs on the focused card or the open ticket: `e` edit, `1`-`4` status, `x` done (Approve in Review), `o` assign to me (`m` stays the Map); in the `?` sheet and the tooltips (UI-7).
 - Each file under a result's Files changed links to its lines: its diff in the GitHub PR (or commit) the ticket's refs name, or the file on the branch; no such ref keeps plain text.
 - The Docs view shows skills: a Skills band (each skill's file, size and readers, marked not inlined) and a Skills list in a ticket's preview, outside the budget; a skill file that went missing counts as a broken reference. `GET /knowledge` reports skill reads and nodes. Skills are still never inlined into a worker's context.
+- `update_board` changes the board settings (`unblockd.json`) without editing the file: every problem in one error and nothing written, other keys kept, one `config` event; refused for a worker. MCP, REST `PATCH config`, CLI `update-board`.
 
 ### Changed
 - Map: hovering a component (or tabbing to it) shows its lines: what it uses as solid dark lines, what uses it as grey dashed lines, two-way links with a head at each end; the components they reach get a matching border, the rest dims, and a legend in the corner says which is which (UI-109).
@@ -49,10 +50,8 @@
 - Python 3.10 and 3.11: `unblockd` imports again (one error message used an f-string only 3.12 can parse); CI now compiles everything on 3.10 (CORE-89).
 - A link with `?parent=ID`, and the remembered Parent filter, no longer drop the filter on load (it was reset before the tickets arrived).
 - Phone (<= 600px): the Filters panel opens right under its button and ends on screen, so tapping a chip no longer moves it; filter pills are 44px tap targets on touch screens.
-- Board: Show them on the "no agent profile takes" notice (the Unrouted filter) lists only the tickets the notice counts, not person-owned or done ones too (UI-107).
-
-### Fixed
 - On a board with a schema, the toast after a quick add names the missing fields by their form labels ("Done when, Priority"), not by field names like `done_when`.
+- Board: Show them on the "no agent profile takes" notice (the Unrouted filter) lists only the tickets the notice counts, not person-owned or done ones too (UI-107).
 
 ## v0.2.0 (2026-11-22)
 

@@ -101,6 +101,7 @@ Optional; `DEFAULT_CONFIG` in store.py is schema; unknown keys refused.
 - `session_tickets` (int > 0 or null, default 5), `docs_resend` ({claims, minutes} ints >= 0): see Worker guards. `strict_sessions` bool, default false: see Claims "Session".
 - `claim_gate` (CORE-90): null (default) | `"tag:<tag>"` (`TAG_RE`), else refused naming both forms. On: `Store._gated(t)` = tag missing; see Claims "Claim gate".
 - `milestones`: roadmap `[{key, title, goal?, exit_criteria?, target?, closed?}]` in order; `_check_milestones`: key `MILESTONE_RE`, unique, title <= 80, goal one line <= 300, exit_criteria <= 20 lines, target ISO date, closed bool, unknown keys refused.
+- **Writing it** (API-16, tests/test_update_board.py): `Store.update_board(changes, by)` (MCP `update_board`, REST `PATCH config {changes, by?}`, CLI `update-board JSON|--file`, `Remote.update_board`): top-level keys replaced whole, `null` = drop (default). Under lock, on fresh settings: `config_from` on the whole change; failing that, keys applied one by one until none passes (a key may need another, e.g. skill registered + named by agent), each left = one problem; unknown keys too; ONE `N problems, nothing changed: (1) ...` error. `_save_config` (shared with `set_tools`) writes, reloads, logs `config`. Worker-shaped `by` refused (safe default). `FileBackend.write_config` writes bytes: `write_text` made CRLF on Windows.
 
 ## How the pieces work
 

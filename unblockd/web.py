@@ -48,6 +48,8 @@ GET    knowledge                         who reads what: tickets, docs, ticket->
 GET    files                             project file paths (no .git / node_modules / tickets/, capped at 3000): what the form suggests for docs and touches
 GET    tools                             worker tool sets: {all, default, base, profiles: [{name, tools, tools_off, effective}]}
 PUT    tools                             {"base": [...], "profiles": {name: {"tools", "tools_off"}}, "by"?}  save them to unblockd.json -> the same
+PATCH  config                            {"changes": {key: value | null}, "by"?}  change the board's settings (update_board): each key replaced whole, null = back to the default;
+                                         every problem in one 400, nothing written; 400 for a worker -> {changed, settings, warnings?}
 GET    roadmap                           the milestones in order with progress counts, the next one, and the unscheduled counts
 GET    overlaps[?limit=]                 claims refused for overlapping touches: {pairs: [{ticket, holder, agent, files, count, first, last}], pairs_total, refusals, since}
 DELETE overlaps                          the same, then empties the counts
@@ -334,6 +336,9 @@ class Handler(BaseHTTPRequestHandler):
 			if method == "PUT" and rest == ["tools"]:
 				b = self._body()
 				return self._send(200, store.set_tools(b.get("base"), b.get("profiles") or {}, str(b.get("by") or "human")))
+			if method == "PATCH" and rest == ["config"]:  # update_board (API-16)
+				b = self._body()
+				return self._send(200, store.update_board(b.get("changes"), str(b.get("by") or "human")))
 			if method == "GET" and rest == ["roadmap"]:
 				return self._send(200, store.roadmap())
 			if method in ("GET", "DELETE") and rest == ["overlaps"]:  # CORE-91: claims refused for overlapping touches; DELETE = reset

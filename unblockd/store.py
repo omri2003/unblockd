@@ -317,7 +317,7 @@ MCP_TOOLS = ("accept_ticket", "add_note", "agents_now", "answer", "approve_ticke
              "arch_remove_edge", "arch_set_edge", "arch_update_component", "architecture_map", "ask_human", "attach_file", "board_info",
              "claim_next", "claim_ticket", "complete", "create_board", "create_ticket", "create_tickets", "delete_ticket", "detach_file", "get_context",
              "get_ticket", "heartbeat", "knowledge_graph", "list_boards", "list_tickets", "needs_you", "next_ready", "read_doc", "reject", "release",
-             "report_ticket", "roadmap", "split_ticket", "update_ticket", "update_tickets", "work_plan")
+             "report_ticket", "roadmap", "split_ticket", "update_board", "update_ticket", "update_tickets", "work_plan")
 BATCH_MAX = 50  # tickets per create_many
 UPDATE_MAX = 200  # tickets per update_many (the UI's bulk bar sends its whole selection in one request)
 NEEDS_BODY = 6000  # Store.needs: chars of body (the description) sent per item
@@ -745,12 +745,76 @@ class Store:
 						ag[k] = v
 					else:
 						ag.pop(k, None)
-			self.backend.write_config(raw)
-			self.config = config_from(*self.backend.read_config(), self.dir)
-			self._cfg_sig = json.dumps(self.config, sort_keys=True)
-			self._log("config", None, by, "worker tools")
+			self._save_config(raw, by, "worker tools")
 		self._locked(run)
 		return self.tools_view()
+
+	def _save_config(self, raw: dict, by: str, note: str) -> None:
+		"""Write the board's own settings (caller holds the lock; files: unblockd.json re-indented, other keys kept), reload them, log one `config` event."""
+		self.backend.write_config(raw)
+		self.config = config_from(*self.backend.read_config(), self.dir)
+		self._cfg_sig = json.dumps(self.config, sort_keys=True)
+		self._log("config", None, by, note)
+
+	def update_board(self, changes: dict, by: str = "human") -> dict:
+		"""Change the board's own settings (API-16; files: unblockd.json, databases: the board's settings). changes = {key: value}: each
+		top-level key is replaced whole (a list or object is not merged: send all of `agents`); null drops the key (back to its default).
+		Checked like a hand edit (config_from), under the lock, against the settings as they are now: EVERY problem in one error and
+		nothing written; else only these keys change. A worker (a name that resolves to a profile) is refused: settings are the owner's.
+		Returns {changed: [keys that differ], settings: the board's own settings now, warnings?}."""
+		by = str(by or "human").strip()[:40] or "human"
+		if self.profile_of(by):
+			raise TicketError(f"board settings are the owner's to change, and {by!r} is a worker: tell the human what to change (ask_human) or add_note")
+		if not isinstance(changes, dict) or not changes:
+			raise TicketError('changes must be an object of settings, e.g. {"wip_limit": 3} (null drops a key, back to its default); board_info shows the current ones')
+		def put(base: dict, keys) -> dict:
+			out = dict(base)
+			for k in keys:
+				if changes[k] is None:
+					out.pop(k, None)
+				else:
+					out[k] = changes[k]
+			return out
+		def run():
+			raw, where = self.backend.read_config()
+			raw = dict(raw or {})
+			problem = lambda e: str(e).removeprefix(f"{CONFIG_FILE}: ").removeprefix(f"{where}: ")
+			unknown = sorted(set(changes) - set(DEFAULT_CONFIG))
+			problems = [f"unknown key(s) {', '.join(unknown)}: known keys are {', '.join(DEFAULT_CONFIG)}"] if unknown else []
+			keys = [k for k in changes if k in DEFAULT_CONFIG]
+			try:
+				config_from(put(raw, keys), where, self.dir)  # the usual case: all of it is fine together
+			except TicketError:
+				# Find every bad key: apply the keys that pass one by one until none does (a key may need another one first,
+				# e.g. a new skill in the registry before an agent names it); what is left is wrong on its own.
+				done, left, errs = raw, list(keys), {}
+				while left:
+					moved = False
+					for k in list(left):
+						try:
+							config_from(put(done, [k]), where, self.dir)
+						except TicketError as e:
+							errs[k] = problem(e)
+							continue
+						done, moved = put(done, [k]), True
+						left.remove(k)
+						errs.pop(k, None)
+					if not moved:
+						break
+				problems += [errs[k] for k in left]
+			if problems:
+				raise TicketError(f"{len(problems)} problem{'s' if len(problems) > 1 else ''}, nothing changed: "
+				                  + "; ".join(f"({i}) {p}" for i, p in enumerate(problems, 1)))
+			new = put(raw, keys)
+			changed = [k for k in keys if (k in raw) != (k in new) or raw.get(k) != new.get(k)]
+			if changed:
+				self._save_config(new, by, "update_board: " + ", ".join(changed))
+			return changed, new
+		changed, settings = self._locked(run)
+		out = {"changed": changed, "settings": settings}
+		if "id" in changed:
+			out["warnings"] = [f"the board's id is now {self.config.get('id') or 'the project folder name'}: board=, UNBLOCKD_BOARD and /api/b/<board>/ must use it"]
+		return out
 
 	def next_milestone(self) -> str | None:
 		"""The current roadmap step: the first milestone not closed."""
