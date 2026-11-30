@@ -208,6 +208,30 @@ try {
 			ok(/^live · /.test(await page.locator(`${busy} time`).innerText()), `[${tag}] UI-87: no until = live again`);
 			if (tab0) await page.click(`#tabs [data-tab="${tab0}"]`);
 		}
+		{ // UI-7: keyboard verbs on the focused card and in the open ticket: 1-4 status, x done, o assign to me (m stays the Map), e edit; listed in the ? sheet
+			const ts = await page.evaluate(() => fetch('/api/tickets').then((r) => r.json()));
+			const rt = ts.find((t) => t.status === 'todo' && t.effective_status === 'todo' && !t.claim && !t.proposed_by), id = rt.id, card = `#board .card[data-open="${id}"]`;
+			const st = () => page.evaluate((i) => fetch('/api/tickets/' + i).then((r) => r.json()), id);
+			if (w > 600) { // a phone shows one column: the moved card leaves the tab (the drawer part below covers 390 px)
+				await page.focus(card); await page.keyboard.press('2');
+				await page.waitForFunction((i) => document.querySelector(`#board [data-col="doing"] .card[data-open="${i}"]`), id);
+				ok(await page.evaluate((i) => document.activeElement?.dataset.open === i, id), `[${tag}] UI-7: 2 moved the card to In progress and kept it focused`);
+				await page.keyboard.press('1'); await page.waitForFunction((i) => document.querySelector(`#board [data-col="todo"] .card[data-open="${i}"]`), id);
+			}
+			if (rt.owner === 'Me') { await page.evaluate((i) => fetch('/api/tickets/' + i, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ owner: 'Claude' }) }), id); rt.owner = 'Claude'; await refresh(); }
+			await page.focus(card); await page.keyboard.press('o'); await page.waitForFunction((i) => fetch('/api/tickets/' + i).then((r) => r.json()).then((t) => t.owner === 'Me'), id);
+			await page.click('#toasts button:has-text("Undo")'); await page.waitForFunction(([i, o]) => fetch('/api/tickets/' + i).then((r) => r.json()).then((t) => t.owner === o), [id, rt.owner]);
+			await page.focus(card); await page.keyboard.press('e'); await visible('#editForm #f-title', 'edit form from e');
+			ok(await page.locator('#f-title').inputValue() === rt.title, `[${tag}] UI-7: e opens the edit form of the focused card`);
+			await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); // form -> ticket -> closed
+			await page.evaluate((s) => document.querySelector(s).click(), card); await visible('#drawer #dTitle', 'drawer');
+			ok(await page.locator('#drawer [data-setstatus="doing"]').getAttribute('title') === 'In progress (2)' && await page.locator('#drawer [data-edit]').getAttribute('title') === 'Edit (e)', `[${tag}] UI-7: tooltips name the keys`);
+			await page.keyboard.press('2'); await page.waitForFunction(() => document.querySelector('#drawer [data-setstatus="doing"]')?.getAttribute('aria-pressed') === 'true');
+			ok((await st()).status === 'doing', `[${tag}] UI-7: 2 in the open ticket moves it`);
+			await page.keyboard.press('1'); await page.waitForFunction(() => document.querySelector('#drawer [data-setstatus="todo"]')?.getAttribute('aria-pressed') === 'true');
+			await page.keyboard.press('Escape');
+			await page.keyboard.press('?'); ok(/Assign it to me/.test(await page.locator('#kb').innerText()) && /Done; in Review, Approve/.test(await page.locator('#kb').innerText()), `[${tag}] UI-7: the ? sheet lists the verbs`); await page.keyboard.press('Escape');
+		}
 		ok(await page.evaluate(() => /unblockd/.test(document.title) && !!document.querySelector('link[rel=icon]')), `[${tag}] title / favicon missing`);
 		await noOverflow('board');
 		const dgExtra = Array.from({ length: 7 }, (_, i) => JSON.parse(cli('create', '--prefix', 'SM', '--title', `digest filler ${i + 1}`, '--json', '{"pillar":"API"}').toString()).id); // UI-82: a New section past 6 rows, so it has "+N more"; deleted after the digest checks

@@ -962,6 +962,10 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
     <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Next or previous card; with a ticket open, the next or previous ticket</dd>
     <dt><kbd>Enter</kbd></dt><dd>Open the focused card</dd>
     <dt><kbd>b</kbd></dt><dd>Add a blocker to the focused card or open ticket: type, then pick (one pick saves it)</dd>
+    <dt><kbd>e</kbd></dt><dd>Edit the open ticket or the focused card</dd>
+    <dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dt><dd>Move it to To do, In progress, Review or Done (Undo in the toast)</dd>
+    <dt><kbd>x</kbd></dt><dd>Done; in Review, Approve (records that you looked)</dd>
+    <dt><kbd>o</kbd></dt><dd>Assign it to me (owner: you, as set in Settings, or the board's only person)</dd>
     <dt><kbd>p</kbd> then <kbd>0</kbd> <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Set the priority of the focused card or open ticket (<kbd>-</kbd> clears it, <kbd>Esc</kbd> cancels)</dd>
     <dt><kbd>t</kbd></dt><dd>Cycle the theme: System, Light, Dark</dd>
     <dt><kbd>?</kbd></dt><dd>Show or hide this list</dd>
@@ -1404,6 +1408,7 @@ async function bulk(field,val){ // ONE request for the whole selection (PATCH ti
   toast(`${ids.length} updated`,{undo:async()=>{try{await api('PATCH','',{tickets:was});toast('Reverted');}catch(er){toast(`Couldn't undo: ${er.message}`,{err:1});} await load(true);}});
 }
 document.addEventListener('change',e=>{const f=e.target.dataset?.bulk,v=e.target.value.trim();if(f&&v)bulk(f,v);});
+const SKEY={'1':'todo','2':'doing','3':'review','4':'done',x:'done'}; // UI-7: status keys (the drawer's status buttons name them)
 const mvMenu=t=>`<details class="mv"><summary aria-label="Move ${esc(t.id)} to another column">Move to ▸</summary><div class="mvm">${COLS.filter(([k])=>k!==(onBr(t).length?'doing':t.status)&&k!=='pending').map(([k,n])=>`<button type="button" data-moveto="${k}" data-id="${esc(t.id)}">${n}</button>`).join('')}</div></details>`;
 const ord=t=>[t.pillar?PILLARS.indexOf(t.pillar):9, t.pillar_step||99, prioIdx(t.priority)];
 function cmp(a,b){const x=ord(a),y=ord(b);for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]-y[i];return 0;}
@@ -1953,7 +1958,7 @@ function showTicket(id,refresh){
     (t.branches||[]).length&&['Branches',brList(t.branches)],
     ['Updated',esc(t.updated)+(t.created&&t.created!==t.updated?` <span class="hint">· created ${esc(t.created)}</span>`:'')]].filter(Boolean);
   if(!MV.data&&!MV.tried)loadMap().then(()=>{if(openId===t.id&&!editing&&!$('drawer').hidden)showTicket(t.id,true);}); // so "Show on map" knows whether this ticket has a component
-  openDrawer(`<div class="dhead"><span class="tid">${esc(t.id)}</span>${t.priority?`<span class="seal ${t.priority.toLowerCase()}">${t.priority}</span>`:''}<span class="sp"><span class="pstep" role="group" aria-label="Step through tickets"><button type="button" class="btn ghost sm" data-pstep="-1" title="Previous ticket (k)" aria-label="Previous ticket">↑</button><button type="button" class="btn ghost sm" data-pstep="1" title="Next ticket (j)" aria-label="Next ticket">↓</button></span><button type="button" class="btn" data-edit>Edit</button><button type="button" class="btn ghost" data-close>Close</button><details class="ovf"><summary class="btn ghost" aria-label="More actions">⋯</summary><div class="ovm">${t.status!=='done'?'<button type="button" data-split>Split…</button>':''}<button type="button" data-ask-about="${esc(t.id)}">Ask about this</button><button type="button" data-ingraph>Show in graph</button>${!MV.data||MV.data.ticket_map[t.id]?'<button type="button" data-onmap>Show on map</button>':''}<button type="button" class="dz" data-delete>Delete</button></div></details></span></div>
+  openDrawer(`<div class="dhead"><span class="tid">${esc(t.id)}</span>${t.priority?`<span class="seal ${t.priority.toLowerCase()}">${t.priority}</span>`:''}<span class="sp"><span class="pstep" role="group" aria-label="Step through tickets"><button type="button" class="btn ghost sm" data-pstep="-1" title="Previous ticket (k)" aria-label="Previous ticket">↑</button><button type="button" class="btn ghost sm" data-pstep="1" title="Next ticket (j)" aria-label="Next ticket">↓</button></span><button type="button" class="btn" data-edit title="Edit (e)">Edit</button><button type="button" class="btn ghost" data-close>Close</button><details class="ovf"><summary class="btn ghost" aria-label="More actions">⋯</summary><div class="ovm">${t.status!=='done'?'<button type="button" data-split>Split…</button>':''}<button type="button" data-ask-about="${esc(t.id)}">Ask about this</button><button type="button" data-ingraph>Show in graph</button>${!MV.data||MV.data.ticket_map[t.id]?'<button type="button" data-onmap>Show on map</button>':''}<button type="button" class="dz" data-delete>Delete</button></div></details></span></div>
     <h2 id="dTitle">${inline(t.title)}</h2>
     <div class="srow"><div class="segc" role="group" aria-label="Status" data-pk="${esc(t.id)}">${chipsHtml(COLS.filter(c=>c[0]!=='pending'),t.status,'setstatus')}</div>${ownHtml(t.owner)}${s!==t.status?`<span class="status ${s}">shows as ${NAME[s]}</span>`:''}${why?`<span class="why">${esc(why)}</span>`:''}</div>
     <dl class="props">${dm.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>
@@ -1976,6 +1981,7 @@ function showTicket(id,refresh){
     <h3>Knowledge <span class="hint">what an agent reads before working this</span></h3><ul class="know" id="know" data-for="${esc(t.id)}">${ldHtml('Reading what an agent gets',2,'li')}</ul>
     <div class="formrow" style="margin-top:6px"><button type="button" class="btn ghost sm" data-attach>Attach files</button><span class="hint">or drop text files here</span><input type="file" id="kfile" multiple hidden accept=".md,.txt,.json,.yaml,.yml,.toml,.csv,.py,.gd,.js,.ts,.html,.css,.sh,.xml"></div>
     <h3>Agent activity</h3><ul class="acts" id="acts" data-for="${esc(t.id)}">${ldHtml('Reading the activity log',2,'li')}</ul></details>`, refresh);
+  $('drawer').querySelectorAll('[data-setstatus]').forEach(b=>b.title=`${b.textContent.trim()} (${Object.keys(SKEY).find(k=>SKEY[k]===b.dataset.setstatus)})`); // UI-7: each status says its key
   peek(true); loadActs(id); loadKnowledge(id); if(t.claim?.until) tickAges(); // fills the busy / overdue phrase of the claim line (UI-87)
 }
 // Peek (UI-51): a ticket's drawer is not modal. No scrim, the board stays clickable (another card swaps the ticket) and on wide
@@ -2292,6 +2298,21 @@ $('cmdL').addEventListener('mousedown',e=>{ const o=e.target.closest('[data-ci]'
 $('cmdL').addEventListener('mousemove',e=>{ const o=e.target.closest('[data-ci]'); if(o&&+o.dataset.ci!==CMD.i) cmdMark(+o.dataset.ci); });
 $('cmdScrim').addEventListener('click',()=>cmdClose());
 function toggleKb(force){const show=force??$('kb').hidden; if(show===!$('kb').hidden) return; if(show) kbFocus=document.activeElement; $('kb').hidden=!show;$('kbScrim').hidden=!show; if(show)$('kb').querySelector('[data-kbclose]').focus(); else kbFocus?.focus?.();}
+// UI-7 keyboard verbs, on the open ticket (peek drawer) else the focused card: e edit, 1-4 status (To do, In progress, Review, Done), x done
+// (Approve on a Review ticket: records who), o assign to me (m is the Map). Same actions as the buttons (moveTo, approveTicket, editForm), so the same refusals and Undo
+const vTarget=()=>!$('drawer').hidden&&document.body.classList.contains('peek')&&openId&&!editing&&BY.has(openId)?openId:document.activeElement?.closest?.('#board [data-open],#nextUp [data-open]')?.dataset.open;
+const meOwner=()=>me()||(HUMAN.size===1?[...HUMAN][0]:''); // "I am", or the board's only human owner
+async function verbKey(id,k){
+  const t=BY.get(id); if(!t) return; const card=$('drawer').hidden&&document.activeElement?.closest?.('[data-open]'), back=()=>{ if(card) document.querySelector(`#board [data-open="${id}"]`)?.focus(); }; // keep the card focused so keys chain
+  if(k==='e'){ openId=id; editForm(t); return; }
+  if(k==='o'){ const m=meOwner(); if(!m) return toast(HUMAN.size>1?'Assign to me: pick who you are in Settings (I am) first.':'Assign to me: this board has no human owner (owners in unblockd.json).',{err:1});
+    if(t.owner===m) return toast(`${id} is already ${m}'s.`); const from=t.owner||null;
+    try{ await api('PATCH','/'+id,{owner:m}); await load(true); back(); toast(`${id} assigned to ${m}`,{undo:()=>api('PATCH','/'+id,{owner:from}).then(()=>load(true)).catch(er=>toast(er.message,{err:1}))}); }
+    catch(er){ toast('Assign failed: '+er.message,{err:1}); } return; }
+  const to=SKEY[k]; if(to==='done'&&t.status==='review'){ await approveTicket(curBoard(),id); back(); return; } // review: done = Approve, like Needs you
+  if(to===t.status) return toast(`${id} is already ${NAME[to]}.`);
+  await moveTo(id,to); back();
+}
 const visibleCards=()=>[...document.querySelectorAll('#nextUp .nx, #board .card, #board .lrow')].filter(c=>c.offsetParent!==null);
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){
@@ -2323,6 +2344,10 @@ document.addEventListener('keydown',e=>{
   if(state.view==='map'&&'+=-0'.includes(e.key)&&$('mapStage').offsetParent&&$('kb').hidden&&$('npanel').hidden){ e.preventDefault(); e.key==='0'?mapFit(1):mapZoom(e.key==='-'?1/1.25:1.25,1); return; } // zoom the Map (the panel may be open)
   if(!$('drawer').hidden&&openId&&!editing&&$('kb').hidden&&(e.key==='j'||e.key==='k')){ e.preventDefault(); peekStep(e.key==='j'?1:-1); return; }
   if(e.key==='b'&&$('kb').hidden&&$('npanel').hidden&&!editing){ e.preventDefault(); blockerKey(); return; } // UI-8 (Shift+B = boards)
+  if($('kb').hidden&&$('npanel').hidden&&(/^[1-4exo]$/.test(e.key))){ const id=vTarget(); // UI-7: verbs on the open ticket, else the focused card
+    if(id){ e.preventDefault(); verbKey(id,e.key); return; }
+    if(state.view==='board'&&'exo'.includes(e.key)&&$('drawer').hidden){ toast(`${{e:'Edit',x:'Done',o:'Assign to me'}[e.key]}: focus a card (j / k) or open a ticket first.`); return; }
+  }
   if(!$('drawer').hidden||!$('kb').hidden) return;
   if(e.key==='/'){ e.preventDefault(); if(state.view==='docs'){$('dQ').focus();return;} if(state.view!=='board') setView('board'); $('q').focus(); }
   else if(e.key==='g') viewTo(state.view==='board'?'graph':'board');

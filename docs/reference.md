@@ -531,6 +531,9 @@ Every ticket comes back with derived fields: `effective_status`,
 
 **Add a blocker in one pick**: the drawer has a `+ Add a blocker…` picker under *Blocked by* and `+ Add a ticket this blocks…` under *Blocks*; picking a ticket saves it at once (with an Undo toast). A pick that would make a loop is refused with the server's message, and a ticket someone saved since you loaded it is refused too (the board reloads). `b` opens the picker for the open ticket, else the focused card.
 
+
+**Keyboard verbs** (UI-7), on the open ticket, else the focused card (`j` / `k`): `e` edit; `1` `2` `3` `4` To do, In progress, Review, Done; `x` Done (on a Review ticket: Approve); `o` assign to me (you as set in Settings > I am, or the board's only person). Each has Undo; `?` lists them.
+
 - **Links**: the view is in the address bar, so a link reproduces it: `?view=graph&q=auth&priority=P0,P1&pillar=…&owner=…&agent=…&parent=…&show=paths&group=pillar&dep=FREE&me=1` (`dep` only in the Graph; only non-default values appear; `?board=` and `#ID` are kept; bad values are ignored). A link with any of these defines the whole view; without them your remembered filters apply. Switching board drops them.
 - **Header**: one row: logo, board title (switcher), view switch and the Needs you badge on the left; Ask, New ticket, Agents, ⚙ and `?` on the right. There is no status strip: the column heads carry the counts.
 - **Search**: words (title, body, notes, tags...), an ID, or `/regex/` over id and title; `/` focuses it. While it holds text it shows how many tickets match (filters included). An exact ticket ID (`BUG-12`, any case, `#BUG-12` too) plus Enter opens that ticket. `Ctrl/Cmd+K` is the command palette, which also jumps to an ID.
