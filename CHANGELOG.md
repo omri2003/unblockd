@@ -30,7 +30,7 @@
 - Keyboard verbs on the focused card or the open ticket: `e` edit, `1`-`4` status, `x` done (Approve in Review), `o` assign to me (`m` stays the Map); in the `?` sheet and the tooltips (UI-7).
 - Each file under a result's Files changed links to its lines: its diff in the GitHub PR (or commit) the ticket's refs name, or the file on the branch; no such ref keeps plain text.
 - The Docs view shows skills: a Skills band (each skill's file, size and readers, marked not inlined) and a Skills list in a ticket's preview, outside the budget; a skill file that went missing counts as a broken reference. `GET /knowledge` reports skill reads and nodes. Skills are still never inlined into a worker's context.
-- `update_board` changes the board settings (`unblockd.json`) without editing the file: every problem in one error and nothing written, other keys kept, one `config` event; refused for a worker. MCP, REST `PATCH config`, CLI `update-board`.
+- `update_board` changes the board settings (`unblockd.json`) without editing the file: every problem in one error and nothing written, other keys kept, one `config` event that records each changed key before and after; refused for a worker. Send `expected` (the `settings_sha` from `board_info` / GET meta) and a change made by someone else since is refused instead of overwritten. MCP, REST `PATCH config`, CLI `update-board`. Saving the worker tool sets and writing repo docs (`PUT docs/<path>`) are refused for a worker too.
 - `GET` / `PUT docs/<path>` read and write a repo doc (`.md` / `.txt` inside the project, never the tickets folder or `.git`) with a content-hash `If-Match`: a stale one gets 409 with the current text; line endings kept, one `doc` event per write.
 
 ### Changed

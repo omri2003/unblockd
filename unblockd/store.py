@@ -7,6 +7,7 @@ storage itself: it calls the connector's methods (see files.FileBackend for the 
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import math
 import os
@@ -96,6 +97,7 @@ SUMMARY_MAX = 10_000  # chars in a complete() summary (stored in body and result
 # CORE-68: a ticket done on or after this day (done_at, UTC) with no result summary reads `unreported` (UI: Finished without a summary);
 # the day it shipped, so the ~100 older hand-closed tickets never flood the board
 UNREPORTED_SINCE = "2026-11-21"
+CONFIG_DIFF_MAX = 2000  # chars per side of a key in a config event's before / after
 ACTIVITY_MAX = 5_000_000  # bytes; past this the activity log rotates (files: activity.jsonl -> activity.1.jsonl, one old file kept)
 HISTORY_DAYS_MAX = 36_500  # config history_days: 1 .. this (100 years), or None
 _PRUNED: dict[str, str] = {}  # connector key -> UTC day this process last ran (or skipped) history cleanup: at most once a day (CORE-37)
@@ -712,6 +714,9 @@ class Store:
 	def set_tools(self, base: list[str], profiles: dict, by: str = "human") -> dict:
 		"""Save the worker tool sets to unblockd.json: `base` = every worker's set, `profiles` = {name: {tools: [...], tools_off: [...]}}
 		(only the differences from base are stored). Only these keys are rewritten; the rest of the file stays as it is (re-indented)."""
+		by = str(by or "human").strip()[:40] or "human"
+		if self.profile_of(by):  # a worker must not widen its own tool set (same rule as update_board)
+			raise TicketError(f"the worker tool sets are the owner's to change, and {by!r} is a worker: tell the human which tool you need (release with missing=, or ask_human)")
 		def check(names, what):
 			if not (isinstance(names, list) and all(isinstance(x, str) for x in names)):
 				raise TicketError(f"{what} must be a list of tool names")
@@ -730,6 +735,7 @@ class Store:
 			raise TicketError(f"unknown profile(s) {', '.join(unknown)}: profiles are {', '.join(names) or 'none'}")
 		def run():
 			raw = self.backend.read_config()[0] or {}
+			old = json.loads(json.dumps(raw))  # for the config event's before / after
 			if base == list(WORKER_TOOLS):
 				raw.pop("worker_tools", None)
 			else:
@@ -745,23 +751,37 @@ class Store:
 						ag[k] = v
 					else:
 						ag.pop(k, None)
-			self._save_config(raw, by, "worker tools")
+			self._save_config(raw, by, "worker tools", before=old)
 		self._locked(run)
 		return self.tools_view()
 
-	def _save_config(self, raw: dict, by: str, note: str) -> None:
-		"""Write the board's own settings (caller holds the lock; files: unblockd.json re-indented, other keys kept), reload them, log one `config` event."""
+	def _save_config(self, raw: dict, by: str, note: str, before: dict | None = None) -> None:
+		"""Write the board's own settings (caller holds the lock; files: unblockd.json re-indented, other keys kept), reload them, log one
+		`config` event carrying `changes` = {key: {before, after}} for every top-level key that differs from `before` (each side as JSON
+		text, cut at CONFIG_DIFF_MAX; a key that was absent / dropped = null), so a database board, with no git history, still shows what
+		changed and who did it."""
 		self.backend.write_config(raw)
 		self.config = config_from(*self.backend.read_config(), self.dir)
 		self._cfg_sig = json.dumps(self.config, sort_keys=True)
-		self._log("config", None, by, note)
+		diff = None
+		if before is not None:
+			txt = lambda v: None if v is None else (lambda s: s if len(s) <= CONFIG_DIFF_MAX else s[:CONFIG_DIFF_MAX] + "...")(json.dumps(v, ensure_ascii=False, sort_keys=True))
+			diff = {k: {"before": txt(before.get(k)), "after": txt(raw.get(k))} for k in sorted(set(before) | set(raw)) if before.get(k) != raw.get(k)}
+		self._log("config", None, by, note, changes=diff)
 
-	def update_board(self, changes: dict, by: str = "human") -> dict:
+	@staticmethod
+	def settings_sha(raw: dict | None) -> str:
+		"""Fingerprint of the board's own settings (sha256 of canonical JSON: key order and layout don't count), for update_board(expected=)."""
+		return hashlib.sha256(json.dumps(raw or {}, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+
+	def update_board(self, changes: dict, by: str = "human", expected: str | None = None) -> dict:
 		"""Change the board's own settings (API-16; files: unblockd.json, databases: the board's settings). changes = {key: value}: each
 		top-level key is replaced whole (a list or object is not merged: send all of `agents`); null drops the key (back to its default).
 		Checked like a hand edit (config_from), under the lock, against the settings as they are now: EVERY problem in one error and
 		nothing written; else only these keys change. A worker (a name that resolves to a profile) is refused: settings are the owner's.
-		Returns {changed: [keys that differ], settings: the board's own settings now, warnings?}."""
+		expected = the `sha` an earlier reply (or board_info) gave: settings changed since = Conflict (409) with the current {sha, settings},
+		nothing written (two people editing different profiles of one `agents` list would otherwise lose one edit); none = last write wins.
+		Returns {changed: [keys that differ], settings: the board's own settings now, sha, warnings?}."""
 		by = str(by or "human").strip()[:40] or "human"
 		if self.profile_of(by):
 			raise TicketError(f"board settings are the owner's to change, and {by!r} is a worker: tell the human what to change (ask_human) or add_note")
@@ -778,6 +798,9 @@ class Store:
 		def run():
 			raw, where = self.backend.read_config()
 			raw = dict(raw or {})
+			if expected is not None and str(expected) != self.settings_sha(raw):
+				raise Conflict("the board settings changed since you read them: nothing changed; look at the current ones (sha, settings) and send your change again with that sha",
+				               {"sha": self.settings_sha(raw), "settings": raw})
 			problem = lambda e: str(e).removeprefix(f"{CONFIG_FILE}: ").removeprefix(f"{where}: ")
 			unknown = sorted(set(changes) - set(DEFAULT_CONFIG))
 			problems = [f"unknown key(s) {', '.join(unknown)}: known keys are {', '.join(DEFAULT_CONFIG)}"] if unknown else []
@@ -808,10 +831,10 @@ class Store:
 			new = put(raw, keys)
 			changed = [k for k in keys if (k in raw) != (k in new) or raw.get(k) != new.get(k)]
 			if changed:
-				self._save_config(new, by, "update_board: " + ", ".join(changed))
+				self._save_config(new, by, "update_board: " + ", ".join(changed), before=raw)
 			return changed, new
 		changed, settings = self._locked(run)
-		out = {"changed": changed, "settings": settings}
+		out = {"changed": changed, "settings": settings, "sha": self.settings_sha(settings)}
 		if "id" in changed:
 			out["warnings"] = [f"the board's id is now {self.config.get('id') or 'the project folder name'}: board=, UNBLOCKD_BOARD and /api/b/<board>/ must use it"]
 		return out
@@ -1984,10 +2007,12 @@ class Store:
 	def _save_claims(self, claims: dict) -> None:
 		self.backend.save_claims(claims)
 
-	def _log(self, event: str, tid: str | None, agent: str | None, note: str = "", principal: str | None = None) -> None:
+	def _log(self, event: str, tid: str | None, agent: str | None, note: str = "", principal: str | None = None, changes: dict | None = None) -> None:
 		line = {"ts": _now(), "event": event, "ticket": tid, "agent": agent, "note": note[:500]}
 		if principal:
 			line["principal"] = principal
+		if changes:
+			line["changes"] = changes  # config events: {key: {before, after}} (database boards have no git history to read it from)
 		self.backend.append_event(line, self._locked, ACTIVITY_MAX)
 		if not getattr(self, "_held", False):
 			self._prune_history()

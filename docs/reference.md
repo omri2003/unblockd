@@ -313,7 +313,7 @@ alone). The work loop uses it for every context doc without content and every sk
 **Editing docs** (API-20; the backend for in-app editing): `GET docs/<path>` returns the doc's text and `sha` (sha256 of its
 bytes); `PUT docs/<path> {"text", "by"?}` with `If-Match: <sha>` writes it under the board lock, so of two saves from the same sha one
 wins and the other gets 409 with the current `content` and `sha` to merge into. No If-Match = create: the file must not exist and its
-folder must. Only `.md` and `.txt` inside the project (after symlinks; no `..`), never under the tickets folder or `.git`, at most
+folder must. Only `.md` and `.txt` inside the project (after symlinks; no `..`), never under the tickets folder or `.git`, never by a worker (a name like `backend-1`), at most
 300000 bytes, valid UTF-8. A file that used CRLF keeps CRLF and a final newline it had stays (a browser sends LF); unchanged text is not
 written. Each write logs one `doc` activity event; the edit stays uncommitted in the repo. An architecture note written this way shows on
 the Map at once. A database board has no repo: refused with "no repo linked". `cli.Remote.get_doc` / `write_doc` call them. Any `.md` /
@@ -448,8 +448,11 @@ Optional. Without it you get two owners (`Me`, `Claude`) and no pillars.
 the full `agents` list, not one profile); `null` drops a key, back to its default. The result is checked exactly like a hand edit, against
 the settings as they are when the board lock is taken: every problem comes back in ONE error (`2 problems, nothing changed: (1) ...; (2) ...`)
 and nothing is written. A key that needs another one from the same change (a skill registered and named by an agent) passes. Other keys and
-their order are kept, the file is re-indented (2 spaces, LF), and one `config` activity event names the keys. A worker (a name that resolves to
-a profile, like `backend-1`) is refused: board settings are the owner's (tell the human with `ask_human`). Returns `{changed, settings, warnings?}`.
+their order are kept, the file is re-indented (2 spaces, LF), and one `config` activity event names the keys and holds each one's value
+before and after (`changes`). Send `expected` (CLI `--expected`, REST body key or `If-Match`) = the `settings_sha` that `board_info` / GET meta
+gave: if someone changed the settings since, nothing is written and the error (409) carries the current `sha` and `settings`. A worker (a name
+that resolves to a profile, like `backend-1`) is refused: board settings are the owner's (tell the human with `ask_human`); so is saving the
+worker tool sets. Returns `{changed, settings, sha, warnings?}`.
 
 ### Ticket schema and the proposal gate
 
@@ -754,7 +757,7 @@ POST   claim                          {"agent", "profile"?, "note"?, "principal"
 POST   tickets/<id>/claim|heartbeat|release|complete   {"agent", "note" | "reason" | "summary", "principal"?, "session"?}   (session: or header X-Unblockd-Session; CORE-88)
 GET    tickets/<id>/context?inline=0  docs + attached files to read before working it (?content=0: each doc's `sent`, without its text; a sent doc with 2 or more headings also gets `outline` + `outline_chars`; when a doc is too big or the budget ran out, `fits_budget` = the smallest `context_budget` in characters at which every doc would be sent)
 GET    overlaps[?limit=]              claims refused for overlapping touches, top pairs by count: {pairs: [{ticket, holder, agent, files, count, first, last}], pairs_total, refusals, since}; DELETE overlaps = the same, then empties it
-PATCH  config                         {"changes": {key: value | null}, "by"?}  change board settings (update_board): every problem in one 400, nothing written; a worker is refused -> {changed, settings, warnings?}
+PATCH  config                         {"changes": {key: value | null}, "by"?, "expected"?}  change board settings (update_board): every problem in one 400, nothing written; a worker is refused; stale expected = 409 {sha, settings} -> {changed, settings, sha, warnings?}
 GET    knowledge                      who reads what (tickets, docs, edges with the tag / profile that sent them, rules, budget, problems)
 GET    architecture                   component notes, edges with contracts, open tickets per component, problems
 POST   architecture/components        {key, title, summary?, paths?: [globs], by?}  new note (folder created) -> the architecture payload (201)

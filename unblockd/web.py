@@ -48,7 +48,7 @@ GET    knowledge                         who reads what: tickets, docs, ticket->
 GET    files                             project file paths (no .git / node_modules / tickets/, capped at 3000): what the form suggests for docs and touches
 GET    tools                             worker tool sets: {all, default, base, profiles: [{name, tools, tools_off, effective}]}
 PUT    tools                             {"base": [...], "profiles": {name: {"tools", "tools_off"}}, "by"?}  save them to unblockd.json -> the same
-PATCH  config                            {"changes": {key: value | null}, "by"?}  change the board's settings (update_board): each key replaced whole, null = back to the default;
+PATCH  config                            {"changes": {key: value | null}, "by"?, "expected"?}  change the board's settings (update_board): each key replaced whole, null = back to the default;
                                          every problem in one 400, nothing written; 400 for a worker -> {changed, settings, warnings?}
 GET    roadmap                           the milestones in order with progress counts, the next one, and the unscheduled counts
 GET    overlaps[?limit=]                 claims refused for overlapping touches: {pairs: [{ticket, holder, agent, files, count, first, last}], pairs_total, refusals, since}
@@ -310,6 +310,7 @@ class Handler(BaseHTTPRequestHandler):
 			if method == "GET" and rest == ["meta"]:
 				return self._send(200, {"statuses": st.STATUSES, "priorities": st.PRIORITIES, "fields": list(st.FIELDS),
 				                        "config": store.config, "board": board or next(iter(BOARDS.all())), "version": __version__,
+				                        "settings_sha": store.settings_sha(store.backend.read_config()[0]),  # for PATCH config's expected
 				                        # UI-81: a slow Docker Desktop mount (files boards only; a database board has no folder)
 				                        "storage": files.storage(store.backend.dir, store.backend.key) if getattr(store.backend, "kind", "") == "files" else None})
 			if method == "GET" and rest == ["git"]:  # how the board's checkout compares with origin (branches.py); {} fields when git evidence is off
@@ -341,7 +342,8 @@ class Handler(BaseHTTPRequestHandler):
 				return self._send(200, store.set_tools(b.get("base"), b.get("profiles") or {}, str(b.get("by") or "human")))
 			if method == "PATCH" and rest == ["config"]:  # update_board (API-16)
 				b = self._body()
-				return self._send(200, store.update_board(b.get("changes"), str(b.get("by") or "human")))
+				return self._send(200, store.update_board(b.get("changes"), str(b.get("by") or "human"),  # expected: body key or If-Match
+				                                          expected=b.get("expected") or (self.headers.get("If-Match") or "").strip().strip('"') or None))
 			if method == "GET" and rest == ["roadmap"]:
 				return self._send(200, store.roadmap())
 			if method in ("GET", "DELETE") and rest == ["overlaps"]:  # CORE-91: claims refused for overlapping touches; DELETE = reset

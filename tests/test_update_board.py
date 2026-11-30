@@ -98,6 +98,39 @@ class UpdateBoardStore(unittest.TestCase):
 				self.s.update_board(bad)
 		self.assertEqual(self.raw()["wip_limit"], 4)
 
+	def test_expected_sha_refuses_a_stale_change_and_the_reply_gives_the_new_sha(self):
+		from unblockd.errors import Conflict
+		sha = Store.settings_sha(self.raw())
+		got = self.s.update_board({"wip_limit": 3}, by="omri", expected=sha)
+		self.assertEqual(got["sha"], Store.settings_sha(self.raw()))
+		self.assertNotEqual(got["sha"], sha)
+		with self.assertRaises(Conflict) as e:  # someone changed it since `sha` was read: nothing written
+			self.s.update_board({"wip_limit": 2}, by="dana", expected=sha)
+		self.assertIn("changed since you read them", str(e.exception))
+		self.assertEqual((e.exception.extra["sha"], e.exception.extra["settings"]["wip_limit"]), (got["sha"], 3))
+		self.assertEqual(self.raw()["wip_limit"], 3)
+		self.s.update_board({"wip_limit": 2}, by="dana", expected=got["sha"])  # with the current sha it goes through
+		self.assertEqual(self.raw()["wip_limit"], 2)
+		self.assertEqual(Store.settings_sha({"a": 1, "b": 2}), Store.settings_sha({"b": 2, "a": 1}))  # key order / layout don't count
+
+	def test_the_config_event_records_before_and_after_per_key(self):
+		self.s.update_board({"wip_limit": 3, "review": True, "title": None}, by="omri")
+		ev = self.s.activity(limit=1)[0]
+		self.assertEqual(ev["changes"], {"review": {"before": None, "after": "true"}, "title": {"before": '"T"', "after": None},
+		                                 "wip_limit": {"before": "4", "after": "3"}})
+		self.s.update_board({"agents": [{"name": "backend", "tags": ["api"], "instructions": "x" * 5000}]}, by="omri")
+		after = self.s.activity(limit=1)[0]["changes"]["agents"]["after"]
+		self.assertTrue(after.endswith("...") and len(after) == 2003)  # one side capped at CONFIG_DIFF_MAX
+
+	def test_set_tools_refuses_a_worker_and_records_its_change(self):
+		with self.assertRaisesRegex(TicketError, "worker tool sets are the owner's.*backend-1"):
+			self.s.set_tools(["claim_next", "complete", "read_doc"], {}, by="backend-1")
+		self.assertNotIn("worker_tools", self.raw())
+		self.s.set_tools(["claim_next", "complete", "read_doc"], {}, by="omri")
+		ev = self.s.activity(limit=1)[0]
+		self.assertEqual((ev["event"], ev["agent"]), ("config", "omri"))
+		self.assertEqual(ev["changes"]["worker_tools"]["before"], None)
+
 	def test_changing_the_id_warns(self):
 		got = self.s.update_board({"id": "q"})
 		self.assertIn("q", got["warnings"][0])
@@ -134,6 +167,10 @@ class UpdateBoardFrontDoors(unittest.TestCase):
 			self.r.update_board({"wip_limit": -1, "review": "yes"})
 		with self.assertRaisesRegex(TicketError, "worker"):
 			self.r.update_board({"wip_limit": 1}, by="backend-2")
+		from unblockd.errors import Conflict
+		with self.assertRaises(Conflict) as e:  # a stale expected sha = 409, the current sha in the reply
+			self.r.update_board({"wip_limit": 1}, by="dana", expected="0" * 64)
+		self.assertEqual(e.exception.extra.get("sha"), Store.settings_sha(json.loads((self.dir / "unblockd.json").read_text(encoding="utf-8"))))
 		import urllib.error
 		import urllib.request
 		req = urllib.request.Request(f"http://127.0.0.1:{self.srv.server_port}/api/config", method="PATCH",

@@ -38,6 +38,15 @@ class WriteDocStore(unittest.TestCase):
 	def tearDown(self):
 		self.tmp.cleanup()
 
+	def test_a_worker_may_not_write_a_repo_doc(self):
+		(self.proj / "tickets" / "unblockd.json").write_text(json.dumps({"id": "p", "agents": [{"name": "backend"}]}), encoding="utf-8")
+		s = Store(self.proj / "tickets")
+		d = kn.get_doc(s, "docs/guide.md")
+		with self.assertRaisesRegex(TicketError, "owner's to change here.*backend-1' is a worker"):
+			kn.write_doc(s, "docs/guide.md", "# Hijacked\n", expected=d["sha"], by="backend-1")
+		self.assertEqual((self.proj / "docs" / "guide.md").read_bytes(), b"# Guide\n\nOne.\n")
+		kn.write_doc(s, "docs/guide.md", "# Guide\n\nTwo.\n", expected=d["sha"], by="omri")  # a person still may
+
 	def test_edit_with_the_sha_you_read_and_one_event(self):
 		d = kn.get_doc(self.s, "docs/guide.md")
 		self.assertEqual((d["path"], d["content"]), ("docs/guide.md", "# Guide\n\nOne.\n"))

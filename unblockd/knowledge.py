@@ -494,6 +494,8 @@ def write_doc(store, path: str, text: str, expected: str | None = None, by: str 
 		raise TicketError("text must be the doc's whole content as a string")
 	expected = (expected or "").strip().strip('"') or None
 	by = str(by or "human").strip()[:40] or "human"
+	if store.profile_of(by):  # repo docs become trusted context (board / profile docs, skills): a worker must not rewrite them
+		raise TicketError(f"repo docs are the owner's to change here, and {by!r} is a worker: put the change in a note (add_note) or ask_human; an architecture contract goes through arch_set_edge")
 
 	def run():
 		if p.exists() and not p.is_file():
