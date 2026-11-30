@@ -985,7 +985,9 @@ try {
 		await page.click(`#npList .nr:has(.nb.r) .nid`);
 		await visible('#drawer .rbox a[href^="https://github.com/example/demo/pull/1"]', 'review result with link');
 		ok((await page.getAttribute('#drawer .rbox a.rfile', 'href')) === 'https://github.com/example/demo/pull/1/files#diff-' + createHash('sha256').update('a.py').digest('hex'), `[${tag}] UI-57: a changed file links to its diff in the PR`);
-		ok((await page.locator('#drawer .rbox h5').allInnerTexts()).join('|') === 'Files changed|References|Handoff', `[${tag}] result box labels`);
+		ok((await page.locator('#drawer .rbox h5').allInnerTexts()).join('|') === 'Files changed|Handoff', `[${tag}] result box labels (the PR is the pill, so References, holding only it, is gone)`);
+		{ const pl = await page.evaluate(() => { const a = document.querySelector('#drawer .rbox a.prl'); return a && { href: a.getAttribute('href'), text: a.innerText.trim(), icon: !!a.querySelector('svg'), after: a.previousElementSibling?.className, html: a.parentElement.innerHTML.slice(0, 300) }; });
+		ok(pl && pl.href === 'https://github.com/example/demo/pull/1' && /^PR #1\b/.test(pl.text) && pl.icon && /\brsum\b/.test(pl.after || ''), `[${tag}] UI-111: the result's PR is a PR #1 pill with the GitHub icon, right under the summary: ${JSON.stringify(pl)}`); }
 		ok(await page.locator('#drawer .rbox > .rsum:first-child strong').innerText() === 'thing', `[${tag}] UI-79: the result box leads with the summary, as markdown`);
 		ok(!(await page.locator('#drawer ol.nn').count()) || !(await page.innerText('#drawer ol.nn')).includes('Did the'), `[${tag}] UI-79: the complete note equal to the summary is not repeated in Notes`);
 		ok((await page.locator('#drawer .rbox a').first().evaluate((e) => getComputedStyle(e).color)) !== 'rgb(0, 0, 238)', `[${tag}] result link should use the app link colour`);
