@@ -50,6 +50,9 @@
 - Phone (<= 600px): the Filters panel opens right under its button and ends on screen, so tapping a chip no longer moves it; filter pills are 44px tap targets on touch screens.
 - Board: Show them on the "no agent profile takes" notice (the Unrouted filter) lists only the tickets the notice counts, not person-owned or done ones too (UI-107).
 
+### Fixed
+- On a board with a schema, the toast after a quick add names the missing fields by their form labels ("Done when, Priority"), not by field names like `done_when`.
+
 ## v0.2.0 (2026-11-22)
 
 79 pull requests since v0.1.0. Drafted with `scripts/release_notes.py v0.1.0`, then edited (docs/releasing.md).

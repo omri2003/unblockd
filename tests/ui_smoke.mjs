@@ -1223,6 +1223,23 @@ try {
 		await page.waitForFunction(() => document.getElementById('needsBadge').hidden);
 		ok((await page.evaluate((i) => fetch('/api/b/zsecond/tickets/' + i).then((r) => r.json()), pid)).proposed_by === '', `[${tag}] Accept should clear proposed_by`);
 		await page.keyboard.press('Escape');
+		{ // UI-27: the drawer's Accept, and a title-only quick add on a schema board (created, with a toast that names what is missing in form words + Open)
+			const did = JSON.parse(cliB('create', '--prefix', 'ZP', '--title', 'drawer idea', '--agent', 'backend-1', '--json', '{"priority":"P3","done_when":["ok"],"body":"## Why: because"}')).id;
+			await page.goto(base + '?board=zsecond#' + did); await page.reload(); await visible('#drawer [data-accept]', 'Accept in a proposal drawer');
+			await noOverflow('proposal drawer');
+			await page.click('#drawer [data-accept]');
+			await page.waitForFunction(() => !document.querySelector('#drawer [data-accept]') && /Accepted:/.test(document.getElementById('toasts').innerText));
+			ok((await page.evaluate((i) => fetch('/api/b/zsecond/tickets/' + i).then((r) => r.json()), did)).proposed_by === '', `[${tag}] the drawer's Accept should clear proposed_by`);
+			await page.keyboard.press('Escape');
+			if (w <= 600) await page.click('#tabs [data-tab=todo]');
+			await page.fill('.qa-t', 'quick idea'); await page.keyboard.press('Enter');
+			const qt = page.locator('#toasts .toast:has(button[data-open])').last(); await qt.waitFor();
+			const qtx = await qt.innerText();
+			ok(/^Created ZQ-\d+\. The board's schema wants Done when, Priority filled in\./.test(qtx) && !qtx.includes('done_when'), `[${tag}] quick add on a schema board: the toast names the missing fields by their form labels: ${qtx}`);
+			await noOverflow('schema warnings toast');
+			await qt.locator('button[data-open]').click(); await page.waitForFunction(() => /quick idea/.test(document.querySelector('#drawer h2')?.textContent || ''));
+			await page.keyboard.press('Escape');
+		}
 		await page.goto(base + '?board=zsecond'); await page.waitForSelector('.card', { state: 'attached' });
 		await page.keyboard.press('n');
 		await visible('select#f-prefix', 'prefix select on a schema board');

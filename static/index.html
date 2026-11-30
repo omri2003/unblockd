@@ -1652,7 +1652,9 @@ async function acceptTicket(bd,id){
 function createdToast(t){ // a human's ticket that breaks the board's schema, or that no agent profile takes (CORE-82), is still created: say what is missing, one click to fix it
   if(!t.warnings?.length) return toast(`Created ${t.id}`);
   const rt=t.warnings.filter(w=>/^no agent profile takes /.test(w)),sc=t.warnings.filter(w=>!rt.includes(w));
-  const n=document.createElement('span'); n.append(`Created ${t.id}.${sc.length?` The board's schema wants: ${sc.join('; ')}.`:''}${rt.length?` No agent profile takes it: set its ${CFG.pillar_label.toLowerCase()} or a tag a profile works.`:''} `);
+  const req=sc.map(w=>/^(\w+) is required$/.exec(w)?.[1]).filter(Boolean), other=sc.filter(w=>!/^\w+ is required$/.test(w)); // UI-27: required fields by their form label, never the field name (done_when)
+  const lab={done_when:'Done when',priority:'Priority',touches:'Touches',docs:'Docs',pillar:CFG.pillar_label||'Pillar',owner:'Owner',parent:'Parent',body:'Details'}, wants=[req.length?`${req.map(f=>lab[f]||f).join(', ')} filled in`:'',...other].filter(Boolean);
+  const n=document.createElement('span'); n.append(`Created ${t.id}.${wants.length?` The board's schema wants ${wants.join('; ')}.`:''}${rt.length?` No agent profile takes it: set its ${CFG.pillar_label.toLowerCase()} or a tag a profile works.`:''} `);
   const b=document.createElement('button'); b.type='button'; b.dataset.open=t.id; b.textContent='Open'; n.append(b); toast(n);
 }
 async function nPatch(bd,id,ch,back,msg){ // approve / release from the panel; Undo = one PATCH back
