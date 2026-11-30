@@ -226,7 +226,9 @@ complete(id, agent, summary)   or   release(id, agent, reason)
 
 A claimed card carries a **liveness line** (agent, `live · 40 s` with a filled dot, or
 `quiet · 11 min` with a hollow dot once the last heartbeat is older than half the lease, plus a
-thin bar of heartbeat age over `lease_minutes`) and the claim note; the Agents button says
+thin bar of heartbeat age over `lease_minutes`) and the claim note. A worker that heartbeats with
+`until` (a long build) shows a clock and `busy until 18:30` instead, then `overdue · 4 min` (amber)
+if that time passes with no heartbeat; the drawer's claim line says the same; the Agents button says
 `Agents · 2 live`. The graph has a dashed ring, and each ticket's **Agent activity** in its
 drawer. Claims and the activity log live in `tickets/.unblockd/`, which
 ignores itself in git.
@@ -528,6 +530,9 @@ Every ticket comes back with derived fields: `effective_status`,
 **Priority** means: P0 breaks things or blocks people now; P1 must happen for the goal; P2 should happen; P3 nice to have; none counts like P3. The pickers (new/edit ticket, bulk bar) and the `?` sheet show these lines. Keyboard: `p` then `0`-`3` (or `-` to clear) sets the priority of the open ticket, else the focused card, with an Undo toast.
 
 **Add a blocker in one pick**: the drawer has a `+ Add a blocker…` picker under *Blocked by* and `+ Add a ticket this blocks…` under *Blocks*; picking a ticket saves it at once (with an Undo toast). A pick that would make a loop is refused with the server's message, and a ticket someone saved since you loaded it is refused too (the board reloads). `b` opens the picker for the open ticket, else the focused card.
+
+
+**Keyboard verbs** (UI-7), on the open ticket, else the focused card (`j` / `k`): `e` edit; `1` `2` `3` `4` To do, In progress, Review, Done; `x` Done (on a Review ticket: Approve); `o` assign to me (you as set in Settings > I am, or the board's only person). Each has Undo; `?` lists them.
 
 - **Links**: the view is in the address bar, so a link reproduces it: `?view=graph&q=auth&priority=P0,P1&pillar=…&owner=…&agent=…&parent=…&show=paths&group=pillar&dep=FREE&me=1` (`dep` only in the Graph; only non-default values appear; `?board=` and `#ID` are kept; bad values are ignored). A link with any of these defines the whole view; without them your remembered filters apply. Switching board drops them.
 - **Header**: one row: logo, board title (switcher), view switch and the Needs you badge on the left; Ask, New ticket, Agents, ⚙ and `?` on the right. There is no status strip: the column heads carry the counts.

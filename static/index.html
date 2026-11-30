@@ -245,6 +245,8 @@ a.btn{display:inline-block;text-decoration:none}
 .liv .who{display:inline-flex;align-items:center;gap:4px;font-weight:700;min-width:0;overflow-wrap:anywhere} .liv .st{margin-left:auto;display:inline-flex;align-items:center;gap:5px;color:var(--amber);font-weight:700;white-space:nowrap}
 .liv .pulse{width:9px;height:9px;box-sizing:border-box} .liv.quiet .pulse{animation:none;background:transparent;border:2px solid var(--amber)} .liv.quiet .st{color:var(--cinnabar)}
 .lbar{display:block;height:3px;border-radius:2px;background:var(--line);overflow:hidden;margin-top:4px} .lbar i{display:block;height:100%;width:0;background:var(--amber)} .liv.quiet+.lbar i{background:var(--cinnabar)}
+/* UI-87: a heartbeat(until=) = "busy until 18:30" with a clock in place of the dot; past that time with no word = "overdue" (amber wash): a stuck worker never hides behind busy */
+.liv .st .gl{display:none} .liv:is(.busy,.over) .st .gl{display:block} .liv:is(.busy,.over) .pulse{display:none} .liv.busy .st{color:var(--slate)} .wk .bz{color:var(--slate)} .wk .bz .gl{display:inline;vertical-align:-1px;margin-right:3px} .wk .bz.over{color:var(--amber);background:var(--amber-soft);border-radius:99px;padding:0 6px} .liv.over .st{background:var(--amber-soft);border-radius:99px;padding:0 6px}
 .gl{flex:none;display:block}
 .wl{display:block;margin-top:5px;font-size:.78rem;font-weight:600}
 .wl.miss,.wl.fail{color:var(--cinnabar)} .wl.stale{color:var(--amber)}
@@ -960,6 +962,10 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
     <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Next or previous card; with a ticket open, the next or previous ticket</dd>
     <dt><kbd>Enter</kbd></dt><dd>Open the focused card</dd>
     <dt><kbd>b</kbd></dt><dd>Add a blocker to the focused card or open ticket: type, then pick (one pick saves it)</dd>
+    <dt><kbd>e</kbd></dt><dd>Edit the open ticket or the focused card</dd>
+    <dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dt><dd>Move it to To do, In progress, Review or Done (Undo in the toast)</dd>
+    <dt><kbd>x</kbd></dt><dd>Done; in Review, Approve (records that you looked)</dd>
+    <dt><kbd>o</kbd></dt><dd>Assign it to me (owner: you, as set in Settings, or the board's only person)</dd>
     <dt><kbd>p</kbd> then <kbd>0</kbd> <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Set the priority of the focused card or open ticket (<kbd>-</kbd> clears it, <kbd>Esc</kbd> cancels)</dd>
     <dt><kbd>t</kbd></dt><dd>Cycle the theme: System, Light, Dark</dd>
     <dt><kbd>?</kbd></dt><dd>Show or hide this list</dd>
@@ -1360,7 +1366,7 @@ function setQ(v){ // one place that parses the search box: /pattern/ is a regex 
   if(m){try{state.rx=new RegExp(m[1],'i');}catch(e){state.rx=/(?!)/;state.rxErr=e.message;}}
   $('q').classList.toggle('err',!!state.rxErr);$('q').title=state.rxErr||$('q').dataset.tip;
 }
-const GL={slow:'<circle cx="8" cy="8.5" r="5.5"/><path d="M8 5.5v3l2 1.5M6.5 1.5h3"/>',human:'<circle cx="8" cy="5.5" r="2.5"/><path d="M3 14c0-3 2.2-4.5 5-4.5s5 1.5 5 4.5"/>',agent:'<rect x="3" y="5.5" width="10" height="7.5" rx="2"/><path d="M8 5.5V3"/><circle cx="6" cy="9" r=".7"/><circle cx="10" cy="9" r=".7"/>',branch:'<circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><path d="M5 5v6M11 7c0 2.5-6 2-6 4"/>'};
+const GL={clock:'<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/>',slow:'<circle cx="8" cy="8.5" r="5.5"/><path d="M8 5.5v3l2 1.5M6.5 1.5h3"/>',human:'<circle cx="8" cy="5.5" r="2.5"/><path d="M3 14c0-3 2.2-4.5 5-4.5s5 1.5 5 4.5"/>',agent:'<rect x="3" y="5.5" width="10" height="7.5" rx="2"/><path d="M8 5.5V3"/><circle cx="6" cy="9" r=".7"/><circle cx="10" cy="9" r=".7"/>',branch:'<circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><path d="M5 5v6M11 7c0 2.5-6 2-6 4"/>'};
 const onBr=t=>t.status==='todo'&&t.effective_status==='doing'?(t.branches||[]).filter(b=>b.active):[]; // in progress only because of a pushed branch nobody claimed here (server: Store._on_branch)
 const brVia=v=>v.map(x=>({name:'its name',commit:'a commit message',file:"an edit to this ticket's file"}[x]||x)).join(', '); // person / bot, stroke only: who is a human or an agent is a shape + a word, not colour
 const glyph=k=>`<svg class="gl" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">${GL[k]}</svg>`;
@@ -1385,7 +1391,7 @@ function card(t){
   const pc=PILLARS.includes(t.pillar)?' '+pk(t.pillar):'',fl=flash.get(t.id);
   const cls=(t.priority==='P0'&&s!=='done'?' p0':'')+(s==='pending'?' blocked':'')+(t.claim?' claimed':'');
   if(s==='done') return `<div class="cw dc"><button type="button" class="card dc${pc}${SEL.has(t.id)?' sel':''}${onp?' onpath':''}${dm?' dimmed':''}" draggable="true" data-open="${esc(t.id)}" title="${esc(t.title+(t.result&&doneTip(t.result)?' · '+doneTip(t.result):'')+(t.unreported?' · closed '+t.updated:''))}"><span class="tid">${esc(t.id)}</span><span class="ttl">${inline(t.title)}</span>${t.unreported?'<span class="unr" title="Finished without a summary: open it to add what changed">no summary</span>':meta[0]}</button>${mvMenu(t)}</div>`; // ONE compact row: id, title (ellipsis), age
-  return `<div class="cw"><button type="button" class="card${pc}${cls}${fl?' flash':''}${SEL.has(t.id)?' sel':''}${onp?' onpath':''}${dm?' dimmed':''}"${fl?` style="animation-delay:-${Date.now()-fl}ms"`:''} draggable="true" data-open="${esc(t.id)}" title="${s==='todo'?'Score '+t.score+' (priority x tickets unblocked)':s==='done'&&t.result?esc(doneTip(t.result)):''}">${why}<span class="top"><span class="tid">${esc(t.id)}</span>${t.priority?`<span class="seal ${t.priority.toLowerCase()}">${t.priority}</span>`:''}${ownHtml(t.owner)}</span><span class="ttl" title="${esc(t.title)}">${inline(t.title)}</span>${meta.length?`<span class="meta">${meta.join('')}</span>`:''}${t.claim?`<span class="liv"><span class="who">${glyph('agent')}${esc(t.claim.agent)}${t.claim.principal?' for '+esc(t.claim.principal):''}</span><span class="st"><i class="pulse" aria-hidden="true"></i><time data-hb="${esc(t.claim.heartbeat_at)}"${t.claim.expires_at?` data-exp="${esc(t.claim.expires_at)}"`:''}></time></span></span><span class="lbar" role="img"><i></i></span>`:''}${t.claim?.note?`<span class="wk">“${esc(t.claim.note)}”</span>`:''}${!t.claim&&onBr(t).length?brLine(onBr(t)[0]):''}${warn}</button>${mvMenu(t)}</div>`;
+  return `<div class="cw"><button type="button" class="card${pc}${cls}${fl?' flash':''}${SEL.has(t.id)?' sel':''}${onp?' onpath':''}${dm?' dimmed':''}"${fl?` style="animation-delay:-${Date.now()-fl}ms"`:''} draggable="true" data-open="${esc(t.id)}" title="${s==='todo'?'Score '+t.score+' (priority x tickets unblocked)':s==='done'&&t.result?esc(doneTip(t.result)):''}">${why}<span class="top"><span class="tid">${esc(t.id)}</span>${t.priority?`<span class="seal ${t.priority.toLowerCase()}">${t.priority}</span>`:''}${ownHtml(t.owner)}</span><span class="ttl" title="${esc(t.title)}">${inline(t.title)}</span>${meta.length?`<span class="meta">${meta.join('')}</span>`:''}${t.claim?`<span class="liv"><span class="who">${glyph('agent')}${esc(t.claim.agent)}${t.claim.principal?' for '+esc(t.claim.principal):''}</span><span class="st"><i class="pulse" aria-hidden="true"></i>${glyph('clock')}<time data-hb="${esc(t.claim.heartbeat_at)}"${t.claim.expires_at?` data-exp="${esc(t.claim.expires_at)}"`:''}${t.claim.until?` data-until="${esc(t.claim.until)}"`:''} data-ag="${esc(t.claim.agent)}"></time></span></span><span class="lbar" role="img"><i></i></span>`:''}${t.claim?.note?`<span class="wk">“${esc(t.claim.note)}”</span>`:''}${!t.claim&&onBr(t).length?brLine(onBr(t)[0]):''}${warn}</button>${mvMenu(t)}</div>`;
 }
 function renderBulk(){ // rebuilt only when the selection changes or after an edit (never by the poll: it would eat a half-typed tag)
   const el=$('bulk'),n=SEL.size; el.hidden=!n; document.body.classList.toggle('hasbulk',!!n); if(!n){el.innerHTML='';return;}
@@ -1402,6 +1408,7 @@ async function bulk(field,val){ // ONE request for the whole selection (PATCH ti
   toast(`${ids.length} updated`,{undo:async()=>{try{await api('PATCH','',{tickets:was});toast('Reverted');}catch(er){toast(`Couldn't undo: ${er.message}`,{err:1});} await load(true);}});
 }
 document.addEventListener('change',e=>{const f=e.target.dataset?.bulk,v=e.target.value.trim();if(f&&v)bulk(f,v);});
+const SKEY={'1':'todo','2':'doing','3':'review','4':'done',x:'done'}; // UI-7: status keys (the drawer's status buttons name them)
 const mvMenu=t=>`<details class="mv"><summary aria-label="Move ${esc(t.id)} to another column">Move to ▸</summary><div class="mvm">${COLS.filter(([k])=>k!==(onBr(t).length?'doing':t.status)&&k!=='pending').map(([k,n])=>`<button type="button" data-moveto="${k}" data-id="${esc(t.id)}">${n}</button>`).join('')}</div></details>`;
 const ord=t=>[t.pillar?PILLARS.indexOf(t.pillar):9, t.pillar_step||99, prioIdx(t.priority)];
 function cmp(a,b){const x=ord(a),y=ord(b);for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]-y[i];return 0;}
@@ -1722,13 +1729,22 @@ function toolsHtml(){
     ${baseBox}${prof||'<p class="hint">No agent profiles on this board yet (agents in unblockd.json): every worker gets the set above.</p>'}
     <div class="tlact"><button type="button" class="btn sm" data-tsave${dirty?'':' disabled'}>Save to unblockd.json</button>${dirty?'<button type="button" class="btn ghost sm" data-treset>Undo changes</button>':''}<button type="button" class="btn ghost sm" data-tmore>${AP.more?'Fewer tools':'All '+all.length+' tools'}</button></div>`;
 }
+// UI-87: a claim whose heartbeat promised `until` (AI-58): busy while that time is ahead; past it with no heartbeat since = overdue; otherwise '' (live / quiet as before).
+// Computed here from timestamps, never stored (the JSON stays stable between polls)
+const busyOf=(ag,hb,until,exp)=>{const u=Date.parse(until||''),h=Date.parse(hb||''),x=Date.parse(exp||'');if(!(u>0))return {k:''};const at=hm(new Date(u)),heard=ago(hb);
+  if(Date.now()<u) return {k:'busy',u,word:'busy until '+at,tip:`${ag} said it's running a long step until ${at} · last heard ${heard}`};
+  if(h<u) return {k:'over',u,tip:`${ag} said it would be done by ${at} and hasn't been heard from since (last heard ${heard}).${x>Date.now()?` The claim ends at ${hm(new Date(x))} if it stays silent.`:''}`};
+  return {k:''};};
 // heartbeat ages on cards: filled from the timestamp, so the JSON stays stable between polls; late = older than half the lease (10 min if unknown)
 function tickAges(){document.querySelectorAll('[data-since]').forEach(e=>{const d=e.dataset.since,n=Math.floor((Date.now()-Date.parse(d))/864e5);e.textContent=d.includes('T00:00:00')?(n<1?'today':n+'d'):ago(d);e.title=e.dataset.since;});
   const short=ms=>{const m=ms/6e4;return ms<6e4?Math.round(ms/1e3)+' s':m<60?Math.round(m)+' min':m<1440?Math.round(m/60)+' h':Math.round(m/1440)+' d';};
   document.querySelectorAll('[data-hb]').forEach(e=>{const hb=Date.parse(e.dataset.hb),ex=Date.parse(e.dataset.exp||''),lease=ex>hb?Math.round((ex-hb)/6e4):CFG.lease_minutes||20, // the claim's own lease: its profile's, or a heartbeat(until=) (CORE-83)
     ms=Math.max(0,Date.now()-hb),q=ms>lease*30000,l=e.closest('.liv'),pct=Math.min(100,100*ms/(lease*6e4)),lb=l.nextElementSibling,tip=`${Math.min(lease,Math.round(ms/6e4))} of ${lease} min lease used`;
-    e.textContent=(q?'quiet · ':'live · ')+short(ms);l.classList.toggle('quiet',q);l.title=q?'No heartbeat for a while. The claim expires if it stays quiet.':'Heard from recently';
+    b=busyOf(e.dataset.ag,e.dataset.hb,e.dataset.until,e.dataset.exp);
+    e.textContent=b.k==='busy'?b.word:b.k==='over'?'overdue · '+short(Date.now()-b.u):(q?'quiet · ':'live · ')+short(ms);l.classList.toggle('quiet',q&&!b.k);l.classList.toggle('busy',b.k==='busy');l.classList.toggle('over',b.k==='over');
+    l.title=b.k?b.tip:q?'No heartbeat for a while. The claim expires if it stays quiet.':'Heard from recently';
     if(lb?.classList.contains('lbar')){lb.firstChild.style.width=pct+'%';lb.title=tip;lb.setAttribute('aria-label',tip);}});
+  document.querySelectorAll('[data-bz]').forEach(e=>{const c=BY.get(e.dataset.bz)?.claim,b=c?busyOf(c.agent,c.heartbeat_at,c.until,c.expires_at):{k:''};e.hidden=!b.k;e.classList.toggle('over',b.k==='over');e.lastChild.textContent=b.k==='busy'?`running a long step until ${hm(new Date(b.u))}`:b.k==='over'?`overdue: said it would be done by ${hm(new Date(b.u))}`:'';e.title=b.tip||'';}); // the drawer's claim line says the same (UI-87)
   document.querySelectorAll('[data-up]').forEach(e=>{const d=Math.floor((Date.now()-Date.parse(e.dataset.up+'T00:00:00'))/864e5);if(isNaN(d))return;const done=e.dataset.st==='done';
     e.hidden=!done&&d<STALE; // an open card shows its age only once it is stale (UI-46): "today" on every card said nothing
     e.textContent=d<1?'today':d+'d';e.title=done?'Closed '+(d<1?'today':d+' days ago'):'No update for '+d+' days';e.classList.toggle('late',e.dataset.st==='doing'&&d>=STALE);});}
@@ -1942,12 +1958,12 @@ function showTicket(id,refresh){
     (t.branches||[]).length&&['Branches',brList(t.branches)],
     ['Updated',esc(t.updated)+(t.created&&t.created!==t.updated?` <span class="hint">· created ${esc(t.created)}</span>`:'')]].filter(Boolean);
   if(!MV.data&&!MV.tried)loadMap().then(()=>{if(openId===t.id&&!editing&&!$('drawer').hidden)showTicket(t.id,true);}); // so "Show on map" knows whether this ticket has a component
-  openDrawer(`<div class="dhead"><span class="tid">${esc(t.id)}</span>${t.priority?`<span class="seal ${t.priority.toLowerCase()}">${t.priority}</span>`:''}<span class="sp"><span class="pstep" role="group" aria-label="Step through tickets"><button type="button" class="btn ghost sm" data-pstep="-1" title="Previous ticket (k)" aria-label="Previous ticket">↑</button><button type="button" class="btn ghost sm" data-pstep="1" title="Next ticket (j)" aria-label="Next ticket">↓</button></span><button type="button" class="btn" data-edit>Edit</button><button type="button" class="btn ghost" data-close>Close</button><details class="ovf"><summary class="btn ghost" aria-label="More actions">⋯</summary><div class="ovm">${t.status!=='done'?'<button type="button" data-split>Split…</button>':''}<button type="button" data-ask-about="${esc(t.id)}">Ask about this</button><button type="button" data-ingraph>Show in graph</button>${!MV.data||MV.data.ticket_map[t.id]?'<button type="button" data-onmap>Show on map</button>':''}<button type="button" class="dz" data-delete>Delete</button></div></details></span></div>
+  openDrawer(`<div class="dhead"><span class="tid">${esc(t.id)}</span>${t.priority?`<span class="seal ${t.priority.toLowerCase()}">${t.priority}</span>`:''}<span class="sp"><span class="pstep" role="group" aria-label="Step through tickets"><button type="button" class="btn ghost sm" data-pstep="-1" title="Previous ticket (k)" aria-label="Previous ticket">↑</button><button type="button" class="btn ghost sm" data-pstep="1" title="Next ticket (j)" aria-label="Next ticket">↓</button></span><button type="button" class="btn" data-edit title="Edit (e)">Edit</button><button type="button" class="btn ghost" data-close>Close</button><details class="ovf"><summary class="btn ghost" aria-label="More actions">⋯</summary><div class="ovm">${t.status!=='done'?'<button type="button" data-split>Split…</button>':''}<button type="button" data-ask-about="${esc(t.id)}">Ask about this</button><button type="button" data-ingraph>Show in graph</button>${!MV.data||MV.data.ticket_map[t.id]?'<button type="button" data-onmap>Show on map</button>':''}<button type="button" class="dz" data-delete>Delete</button></div></details></span></div>
     <h2 id="dTitle">${inline(t.title)}</h2>
     <div class="srow"><div class="segc" role="group" aria-label="Status" data-pk="${esc(t.id)}">${chipsHtml(COLS.filter(c=>c[0]!=='pending'),t.status,'setstatus')}</div>${ownHtml(t.owner)}${s!==t.status?`<span class="status ${s}">shows as ${NAME[s]}</span>`:''}${why?`<span class="why">${esc(why)}</span>`:''}</div>
     <dl class="props">${dm.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>
     ${(t.status!=='done'&&((t.missing_blockers||[]).length||(t.stale_days!=null&&t.stale_days>=STALE)))?`<div class="dwarn">${(t.missing_blockers||[]).length?`<span class="miss">Missing blocker: ${esc(t.missing_blockers.join(', '))}</span>`:''}${t.stale_days>=STALE?`<span class="stale">No update for ${t.stale_days} days</span>`:''}</div>`:''}
-    ${t.claim?`<div class="wk" style="font-size:.9rem"><i class="pulse" aria-hidden="true"></i>${esc(t.claim.agent)}${t.claim.principal?' for '+esc(t.claim.principal):''} is working on this (since ${esc(ago(t.claim.claimed_at))}, last heard ${esc(ago(t.claim.heartbeat_at))})${t.claim.note?`: “${esc(t.claim.note)}”`:''}</div>`:''}
+    ${t.claim?`<div class="wk" style="font-size:.9rem"><i class="pulse" aria-hidden="true"></i><span>${esc(t.claim.agent)}${t.claim.principal?' for '+esc(t.claim.principal):''} is working on this (since ${esc(ago(t.claim.claimed_at))}, last heard ${esc(ago(t.claim.heartbeat_at))})${t.claim.until?` <span class="bz" data-bz="${esc(t.id)}" hidden>${glyph('clock')}<span></span></span>`:''}${t.claim.note?`: “${esc(t.claim.note)}”`:''}</span></div>`:''}
     ${SPLIT===t.id?splitForm(t):''}
     ${t.proposed_by?`<h3>Proposal</h3><p class="nd-q">${esc(t.proposed_by)} suggested this ticket. It is not ready, and no agent can claim it, until you accept it. Rejecting deletes it.</p><form class="nd-f" data-nform="drop" ${DB}><button type="button" class="btn sm" data-accept ${DB}>Accept</button>${draftField('x:'+curBoard()+'/'+t.id,'','Reject reason (optional)…','textarea')}<button class="btn ghost sm" type="submit">Reject</button></form>`:''}
     ${t.waiting_on&&!t.asked_by?`<h3>Parked</h3><p class="nd-q">${esc(t.waiting_on)}</p><button type="button" class="btn sm" data-resume="${esc(t.id)}">Clear / resume</button>`:''}
@@ -1965,7 +1981,8 @@ function showTicket(id,refresh){
     <h3>Knowledge <span class="hint">what an agent reads before working this</span></h3><ul class="know" id="know" data-for="${esc(t.id)}">${ldHtml('Reading what an agent gets',2,'li')}</ul>
     <div class="formrow" style="margin-top:6px"><button type="button" class="btn ghost sm" data-attach>Attach files</button><span class="hint">or drop text files here</span><input type="file" id="kfile" multiple hidden accept=".md,.txt,.json,.yaml,.yml,.toml,.csv,.py,.gd,.js,.ts,.html,.css,.sh,.xml"></div>
     <h3>Agent activity</h3><ul class="acts" id="acts" data-for="${esc(t.id)}">${ldHtml('Reading the activity log',2,'li')}</ul></details>`, refresh);
-  peek(true); loadActs(id); loadKnowledge(id);
+  $('drawer').querySelectorAll('[data-setstatus]').forEach(b=>b.title=`${b.textContent.trim()} (${Object.keys(SKEY).find(k=>SKEY[k]===b.dataset.setstatus)})`); // UI-7: each status says its key
+  peek(true); loadActs(id); loadKnowledge(id); if(t.claim?.until) tickAges(); // fills the busy / overdue phrase of the claim line (UI-87)
 }
 // Peek (UI-51): a ticket's drawer is not modal. No scrim, the board stays clickable (another card swaps the ticket) and on wide
 // screens moves left to make room. The edit form and every other drawer use stay modal (openDrawer resets it).
@@ -2281,6 +2298,21 @@ $('cmdL').addEventListener('mousedown',e=>{ const o=e.target.closest('[data-ci]'
 $('cmdL').addEventListener('mousemove',e=>{ const o=e.target.closest('[data-ci]'); if(o&&+o.dataset.ci!==CMD.i) cmdMark(+o.dataset.ci); });
 $('cmdScrim').addEventListener('click',()=>cmdClose());
 function toggleKb(force){const show=force??$('kb').hidden; if(show===!$('kb').hidden) return; if(show) kbFocus=document.activeElement; $('kb').hidden=!show;$('kbScrim').hidden=!show; if(show)$('kb').querySelector('[data-kbclose]').focus(); else kbFocus?.focus?.();}
+// UI-7 keyboard verbs, on the open ticket (peek drawer) else the focused card: e edit, 1-4 status (To do, In progress, Review, Done), x done
+// (Approve on a Review ticket: records who), o assign to me (m is the Map). Same actions as the buttons (moveTo, approveTicket, editForm), so the same refusals and Undo
+const vTarget=()=>!$('drawer').hidden&&document.body.classList.contains('peek')&&openId&&!editing&&BY.has(openId)?openId:document.activeElement?.closest?.('#board [data-open],#nextUp [data-open]')?.dataset.open;
+const meOwner=()=>me()||(HUMAN.size===1?[...HUMAN][0]:''); // "I am", or the board's only human owner
+async function verbKey(id,k){
+  const t=BY.get(id); if(!t) return; const card=$('drawer').hidden&&document.activeElement?.closest?.('[data-open]'), back=()=>{ if(card) document.querySelector(`#board [data-open="${id}"]`)?.focus(); }; // keep the card focused so keys chain
+  if(k==='e'){ openId=id; editForm(t); return; }
+  if(k==='o'){ const m=meOwner(); if(!m) return toast(HUMAN.size>1?'Assign to me: pick who you are in Settings (I am) first.':'Assign to me: this board has no human owner (owners in unblockd.json).',{err:1});
+    if(t.owner===m) return toast(`${id} is already ${m}'s.`); const from=t.owner||null;
+    try{ await api('PATCH','/'+id,{owner:m}); await load(true); back(); toast(`${id} assigned to ${m}`,{undo:()=>api('PATCH','/'+id,{owner:from}).then(()=>load(true)).catch(er=>toast(er.message,{err:1}))}); }
+    catch(er){ toast('Assign failed: '+er.message,{err:1}); } return; }
+  const to=SKEY[k]; if(to==='done'&&t.status==='review'){ await approveTicket(curBoard(),id); back(); return; } // review: done = Approve, like Needs you
+  if(to===t.status) return toast(`${id} is already ${NAME[to]}.`);
+  await moveTo(id,to); back();
+}
 const visibleCards=()=>[...document.querySelectorAll('#nextUp .nx, #board .card, #board .lrow')].filter(c=>c.offsetParent!==null);
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){
@@ -2312,6 +2344,10 @@ document.addEventListener('keydown',e=>{
   if(state.view==='map'&&'+=-0'.includes(e.key)&&$('mapStage').offsetParent&&$('kb').hidden&&$('npanel').hidden){ e.preventDefault(); e.key==='0'?mapFit(1):mapZoom(e.key==='-'?1/1.25:1.25,1); return; } // zoom the Map (the panel may be open)
   if(!$('drawer').hidden&&openId&&!editing&&$('kb').hidden&&(e.key==='j'||e.key==='k')){ e.preventDefault(); peekStep(e.key==='j'?1:-1); return; }
   if(e.key==='b'&&$('kb').hidden&&$('npanel').hidden&&!editing){ e.preventDefault(); blockerKey(); return; } // UI-8 (Shift+B = boards)
+  if($('kb').hidden&&$('npanel').hidden&&(/^[1-4exo]$/.test(e.key))){ const id=vTarget(); // UI-7: verbs on the open ticket, else the focused card
+    if(id){ e.preventDefault(); verbKey(id,e.key); return; }
+    if(state.view==='board'&&'exo'.includes(e.key)&&$('drawer').hidden){ toast(`${{e:'Edit',x:'Done',o:'Assign to me'}[e.key]}: focus a card (j / k) or open a ticket first.`); return; }
+  }
   if(!$('drawer').hidden||!$('kb').hidden) return;
   if(e.key==='/'){ e.preventDefault(); if(state.view==='docs'){$('dQ').focus();return;} if(state.view!=='board') setView('board'); $('q').focus(); }
   else if(e.key==='g') viewTo(state.view==='board'?'graph':'board');
