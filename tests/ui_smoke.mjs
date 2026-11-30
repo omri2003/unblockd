@@ -8,6 +8,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 
 const PW = createRequire(import.meta.url)('playwright'); // require, not import: ESM ignores NODE_PATH
 const ENGINE = process.env.PW_BROWSER || 'chromium';
@@ -904,7 +905,7 @@ try {
 		// Needs you (header badge + side panel, this board only): a review + an agent question here; the question on the other board shows only there
 		const rid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'review me', '--json', '{"owner":"Claude","done_when":["it works"]}')).id;
 		cli('claim', '--agent', 'backend-1', '--id', rid); // result is only written by complete(); the example board has no review gate, so move it to review by hand
-		cli('complete', rid, '--agent', 'backend-1', '--summary', 'Did the **thing**', '--file', 'a.py', '--ref', 'https://example.com/pull/1', '--handoff', 'nothing');
+		cli('complete', rid, '--agent', 'backend-1', '--summary', 'Did the **thing**', '--file', 'a.py', '--ref', 'https://github.com/example/demo/pull/1', '--handoff', 'nothing');
 		cli('update', rid, '--json', '{"status":"review"}');
 		const qid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'question me', '--json', '{"owner":"Claude","priority":"P1"}')).id;
 		cli('create', '--prefix', 'NY', '--title', 'after the question', '--json', `{"owner":"Claude","blocked_by":["${qid}"]}`);
@@ -971,7 +972,8 @@ try {
 		ok(answered.notes.some((n) => n.kind === 'answer' && n.q === 'Which one?' && n.text === 'line one\nline two\nline three\nline four') && !answered.waiting_on, `[${tag}] the multi-line answer should be on the ticket: ${answered.body}`);
 		// the review: open the ticket from the panel (the panel gives way to the drawer)
 		await page.click(`#npList .nr:has(.nb.r) .nid`);
-		await visible('#drawer .rbox a[href^="https://example.com"]', 'review result with link');
+		await visible('#drawer .rbox a[href^="https://github.com/example/demo/pull/1"]', 'review result with link');
+		ok((await page.getAttribute('#drawer .rbox a.rfile', 'href')) === 'https://github.com/example/demo/pull/1/files#diff-' + createHash('sha256').update('a.py').digest('hex'), `[${tag}] UI-57: a changed file links to its diff in the PR`);
 		ok((await page.locator('#drawer .rbox h5').allInnerTexts()).join('|') === 'Files changed|References|Handoff', `[${tag}] result box labels`);
 		ok(await page.locator('#drawer .rbox > .rsum:first-child strong').innerText() === 'thing', `[${tag}] UI-79: the result box leads with the summary, as markdown`);
 		ok(!(await page.locator('#drawer ol.nn').count()) || !(await page.innerText('#drawer ol.nn')).includes('Did the'), `[${tag}] UI-79: the complete note equal to the summary is not repeated in Notes`);
@@ -985,7 +987,7 @@ try {
 		// expanded review: result + done_when + notes; a half-typed reject reason survives a data change (a note arrives from outside)
 		const rrow = `#npList .nr[data-key="${boardId}/${rid}"]`;
 		await page.click(`${rrow} .nttl`);
-		await visible(`${rrow} .rbox a[href^="https://example.com"]`, 'review result inside the expanded row');
+		await visible(`${rrow} .rbox a.rfile[href*="/pull/1/files#diff-"]`, 'review result inside the expanded row, its file linked to the diff (UI-57)');
 		ok((await page.locator(`${rrow} .dw li`).first().innerText()) === 'it works', `[${tag}] done_when in the expanded row`);
 		ok(/^Request changes/.test(await page.locator(`${rrow} .rqd > summary`).innerText()) && !(await page.locator(`${rrow} [data-approve]`).evaluate((e) => e.classList.contains('ghost'))), `[${tag}] review row: Approve is primary, sending back is a quiet "Request changes…"`);
 		await page.click(`${rrow} .rqd > summary`);

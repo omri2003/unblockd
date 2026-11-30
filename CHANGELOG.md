@@ -27,6 +27,7 @@
 - Board: add a blocker from the ticket drawer in one pick (`+ Add a blocker…` under Blocked by, `+ Add a ticket this blocks…` under Blocks; `b` opens it), with Undo; a loop is refused with the server's message (UI-8).
 - A worker that heartbeats with `until` shows a clock and "busy until 18:30" on its card in place of the live dot, and "overdue" once that time passed with no word; the drawer's claim line says the same (UI-87).
 - Keyboard verbs on the focused card or the open ticket: `e` edit, `1`-`4` status, `x` done (Approve in Review), `o` assign to me (`m` stays the Map); in the `?` sheet and the tooltips (UI-7).
+- Each file under a result's Files changed links to its lines: its diff in the GitHub PR (or commit) the ticket's refs name, or the file on the branch; no such ref keeps plain text.
 
 ### Changed
 - Map: hovering a component (or tabbing to it) shows its lines: what it uses as solid dark lines, what uses it as grey dashed lines, two-way links with a head at each end; the components they reach get a matching border, the rest dims, and a legend in the corner says which is which (UI-109).
