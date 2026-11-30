@@ -8,6 +8,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 
 const PW = createRequire(import.meta.url)('playwright'); // require, not import: ESM ignores NODE_PATH
 const ENGINE = process.env.PW_BROWSER || 'chromium';
@@ -41,7 +42,8 @@ try {
 		// UI-65: sec also lists the board's AGENT_POLICY.md (a chip marked "can go") and a long path (the chip shows it in full); api lists a section of the
 		// board doc (a row marked "can go": the file part is compared); no open ticket has the tag "idle", so its band starts collapsed
 		const ep = join(root, 'example/tickets/unblockd.json'), ec = JSON.parse(await readFile(ep, 'utf8'));
-		await writeFile(ep, JSON.stringify({ ...ec, context_budget: 2000, docs_by_tag: { api: ['docs/big.md', 'docs/sec.md', 'AGENT_POLICY.md#agent-policy-example', 'docs/a-rather-long-folder-name/with-another-nested-folder/and-a-long-file-name-to-wrap.md'], sec: ['docs/sec.md', 'docs/pick.png', 'docs/mech.md#combat', 'AGENT_POLICY.md', 'docs/a-rather-long-folder-name/with-another-nested-folder/and-a-long-file-name-to-wrap.md'], idle: ['docs/sec.md'] } }, null, 2));
+		await mkdir(join(root, 'example/skills/review'), { recursive: true }); await writeFile(join(root, 'example/skills/review/SKILL.md'), '# Review' + String.fromCharCode(10) + 'k'.repeat(3000)); // UI-77: a skill bigger than the budget: shown, never inlined, never too big
+		await writeFile(ep, JSON.stringify({ ...ec, skills: { ...ec.skills, review: { path: 'skills/review/SKILL.md', description: 'Review a change' } }, context_budget: 2000, docs_by_tag: { api: ['docs/big.md', 'docs/sec.md', 'AGENT_POLICY.md#agent-policy-example', 'docs/a-rather-long-folder-name/with-another-nested-folder/and-a-long-file-name-to-wrap.md'], sec: ['docs/sec.md', 'docs/pick.png', 'docs/mech.md#combat', 'AGENT_POLICY.md', 'docs/a-rather-long-folder-name/with-another-nested-folder/and-a-long-file-name-to-wrap.md'], idle: ['docs/sec.md'] } }, null, 2));
 		await mkdir(join(root, 'example/docs/a-rather-long-folder-name/with-another-nested-folder'), { recursive: true });
 		await writeFile(join(root, 'example/docs/a-rather-long-folder-name/with-another-nested-folder/and-a-long-file-name-to-wrap.md'), '# Long path');
 		await writeFile(join(root, 'example/docs/big.md'), ['# Big', '## Part one', 'x'.repeat(3000), '## Part two', 'end', '## Part three', 'more'].join(String.fromCharCode(10))); // headings: the preview offers one section of it (AI-14)
@@ -58,6 +60,7 @@ try {
 		await writeFile(join(root, 'example/docs/flat.md'), 'scripts/release.sh ' + 'q'.repeat(2500));
 		const tp = join(root, 'example/tickets/UI-2.json');
 		await writeFile(tp, JSON.stringify({ ...JSON.parse(await readFile(tp, 'utf8')), tags: ['api', 'sec'] }, null, 2));
+		const a2 = join(root, 'example/tickets/API-2.json'); await writeFile(a2, JSON.stringify({ ...JSON.parse(await readFile(a2, 'utf8')), skills: ['review'] }, null, 2)); // UI-77
 	}
 	const cfgP = join(root, 'zsecond/tickets/unblockd.json'), cfg = JSON.parse(await readFile(cfgP, 'utf8'));
 	await writeFile(cfgP, JSON.stringify({ ...cfg, id: 'zsecond', title: 'Second board', agent_tickets: 'propose', schema: { prefixes: { ZQ: 'questions', ZP: 'proposed work' }, required: ['done_when', 'priority'], tags: ['bug', 'chore'], body_template: '## Why\n' } }));
@@ -449,6 +452,15 @@ try {
 			{ const im = page.locator('#dD [data-n="d:docs/pick.png"]'); ok((await im.getAttribute('class')).includes('img') && (await im.innerText()).includes('image · path sent'), `[${tag}] docs: an image is a path, not broken`); }
 			ok((await page.locator('#dProb .dbud').innerText()).includes('≈500 tokens') && (await page.getAttribute('#dProb .dbud', 'title')).includes('2,000 characters'), `[${tag}] docs: the budget reads as estimated tokens, exact characters in the tooltip`);
 			ok(await page.evaluate(() => [...document.querySelectorAll('#dD .dband[data-band="ticket"] .bn')].every((b) => b.textContent === 'Picked per ticket')), `[${tag}] docs: the ticket band reads Picked per ticket`);
+			{ // UI-77: skills are a pointer band of their own (last), outside the budget: a size, never "too big", never counted in the ticket's row
+				const sr = page.locator('#dD .dband[data-band="skill"] [data-n="d:skills/review/SKILL.md"]');
+				ok((await page.locator('#dD .dband[data-band="skill"] .bn').innerText()) === 'Skills' && (await sr.getAttribute('class')).includes(' sk'), `[${tag}] docs: the Skills band lists the ticket's skill`);
+				ok(!(await sr.innerText()).includes('too big') && !(await sr.locator('.szw.big').count()) && (w <= 700 || (await sr.innerText()).includes('not inlined')), `[${tag}] docs: a skill bigger than the budget is not "too big": ${await sr.innerText()}`);
+				ok((await page.locator('#dD .dband:last-child').getAttribute('data-band')) === 'skill', `[${tag}] docs: the Skills band comes last`);
+				await page.click('[data-dsel="t:API-2"]'); await page.waitForSelector('#dT .dctx .dskh');
+				ok((await page.locator('#dT .dctx .dskh').innerText()).startsWith('Skills') && (await page.locator('#dT .dsk .dcard').innerText()).includes('skills/review/SKILL.md') && !(await page.locator('#dT .cbar i').evaluateAll((xs) => xs.some((x) => (x.title || '').includes('SKILL')))), `[${tag}] docs: API-2's preview lists its skill under Skills, outside the budget bar`);
+				await noOverflow('docs preview with skills');
+			}
 			await page.click('[data-dsel="t:UI-2"]');
 			await page.waitForSelector('#dT .dctx h3');
 			const ctx = await page.locator('#dT .dctx').innerText();
@@ -904,7 +916,7 @@ try {
 		// Needs you (header badge + side panel, this board only): a review + an agent question here; the question on the other board shows only there
 		const rid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'review me', '--json', '{"owner":"Claude","done_when":["it works"]}')).id;
 		cli('claim', '--agent', 'backend-1', '--id', rid); // result is only written by complete(); the example board has no review gate, so move it to review by hand
-		cli('complete', rid, '--agent', 'backend-1', '--summary', 'Did the **thing**', '--file', 'a.py', '--ref', 'https://example.com/pull/1', '--handoff', 'nothing');
+		cli('complete', rid, '--agent', 'backend-1', '--summary', 'Did the **thing**', '--file', 'a.py', '--ref', 'https://github.com/example/demo/pull/1', '--handoff', 'nothing');
 		cli('update', rid, '--json', '{"status":"review"}');
 		const qid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'question me', '--json', '{"owner":"Claude","priority":"P1"}')).id;
 		cli('create', '--prefix', 'NY', '--title', 'after the question', '--json', `{"owner":"Claude","blocked_by":["${qid}"]}`);
@@ -971,8 +983,11 @@ try {
 		ok(answered.notes.some((n) => n.kind === 'answer' && n.q === 'Which one?' && n.text === 'line one\nline two\nline three\nline four') && !answered.waiting_on, `[${tag}] the multi-line answer should be on the ticket: ${answered.body}`);
 		// the review: open the ticket from the panel (the panel gives way to the drawer)
 		await page.click(`#npList .nr:has(.nb.r) .nid`);
-		await visible('#drawer .rbox a[href^="https://example.com"]', 'review result with link');
-		ok((await page.locator('#drawer .rbox h5').allInnerTexts()).join('|') === 'Files changed|References|Handoff', `[${tag}] result box labels`);
+		await visible('#drawer .rbox a[href^="https://github.com/example/demo/pull/1"]', 'review result with link');
+		ok((await page.getAttribute('#drawer .rbox a.rfile', 'href')) === 'https://github.com/example/demo/pull/1/files#diff-' + createHash('sha256').update('a.py').digest('hex'), `[${tag}] UI-57: a changed file links to its diff in the PR`);
+		ok((await page.locator('#drawer .rbox h5').allInnerTexts()).join('|') === 'Files changed|Handoff', `[${tag}] result box labels (the PR is the pill, so References, holding only it, is gone)`);
+		{ const pl = await page.evaluate(() => { const a = document.querySelector('#drawer .rbox a.prl'); return a && { href: a.getAttribute('href'), text: a.innerText.trim(), icon: !!a.querySelector('svg'), after: a.previousElementSibling?.className, html: a.parentElement.innerHTML.slice(0, 300) }; });
+		ok(pl && pl.href === 'https://github.com/example/demo/pull/1' && /^PR #1\b/.test(pl.text) && pl.icon && /\brsum\b/.test(pl.after || ''), `[${tag}] UI-111: the result's PR is a PR #1 pill with the GitHub icon, right under the summary: ${JSON.stringify(pl)}`); }
 		ok(await page.locator('#drawer .rbox > .rsum:first-child strong').innerText() === 'thing', `[${tag}] UI-79: the result box leads with the summary, as markdown`);
 		ok(!(await page.locator('#drawer ol.nn').count()) || !(await page.innerText('#drawer ol.nn')).includes('Did the'), `[${tag}] UI-79: the complete note equal to the summary is not repeated in Notes`);
 		ok((await page.locator('#drawer .rbox a').first().evaluate((e) => getComputedStyle(e).color)) !== 'rgb(0, 0, 238)', `[${tag}] result link should use the app link colour`);
@@ -985,7 +1000,7 @@ try {
 		// expanded review: result + done_when + notes; a half-typed reject reason survives a data change (a note arrives from outside)
 		const rrow = `#npList .nr[data-key="${boardId}/${rid}"]`;
 		await page.click(`${rrow} .nttl`);
-		await visible(`${rrow} .rbox a[href^="https://example.com"]`, 'review result inside the expanded row');
+		await visible(`${rrow} .rbox a.rfile[href*="/pull/1/files#diff-"]`, 'review result inside the expanded row, its file linked to the diff (UI-57)');
 		ok((await page.locator(`${rrow} .dw li`).first().innerText()) === 'it works', `[${tag}] done_when in the expanded row`);
 		ok(/^Request changes/.test(await page.locator(`${rrow} .rqd > summary`).innerText()) && !(await page.locator(`${rrow} [data-approve]`).evaluate((e) => e.classList.contains('ghost'))), `[${tag}] review row: Approve is primary, sending back is a quiet "Request changes…"`);
 		await page.click(`${rrow} .rqd > summary`);
@@ -1210,6 +1225,23 @@ try {
 		await page.waitForFunction(() => document.getElementById('needsBadge').hidden);
 		ok((await page.evaluate((i) => fetch('/api/b/zsecond/tickets/' + i).then((r) => r.json()), pid)).proposed_by === '', `[${tag}] Accept should clear proposed_by`);
 		await page.keyboard.press('Escape');
+		{ // UI-27: the drawer's Accept, and a title-only quick add on a schema board (created, with a toast that names what is missing in form words + Open)
+			const did = JSON.parse(cliB('create', '--prefix', 'ZP', '--title', 'drawer idea', '--agent', 'backend-1', '--json', '{"priority":"P3","done_when":["ok"],"body":"## Why: because"}')).id;
+			await page.goto(base + '?board=zsecond#' + did); await page.reload(); await visible('#drawer [data-accept]', 'Accept in a proposal drawer');
+			await noOverflow('proposal drawer');
+			await page.click('#drawer [data-accept]');
+			await page.waitForFunction(() => !document.querySelector('#drawer [data-accept]') && /Accepted:/.test(document.getElementById('toasts').innerText));
+			ok((await page.evaluate((i) => fetch('/api/b/zsecond/tickets/' + i).then((r) => r.json()), did)).proposed_by === '', `[${tag}] the drawer's Accept should clear proposed_by`);
+			await page.keyboard.press('Escape');
+			if (w <= 600) await page.click('#tabs [data-tab=todo]');
+			await page.fill('.qa-t', 'quick idea'); await page.keyboard.press('Enter');
+			const qt = page.locator('#toasts .toast:has(button[data-open])').last(); await qt.waitFor();
+			const qtx = await qt.innerText();
+			ok(/^Created ZQ-\d+\. The board's schema wants Done when, Priority filled in\./.test(qtx) && !qtx.includes('done_when'), `[${tag}] quick add on a schema board: the toast names the missing fields by their form labels: ${qtx}`);
+			await noOverflow('schema warnings toast');
+			await qt.locator('button[data-open]').click(); await page.waitForFunction(() => /quick idea/.test(document.querySelector('#drawer h2')?.textContent || ''));
+			await page.keyboard.press('Escape');
+		}
 		await page.goto(base + '?board=zsecond'); await page.waitForSelector('.card', { state: 'attached' });
 		await page.keyboard.press('n');
 		await visible('select#f-prefix', 'prefix select on a schema board');

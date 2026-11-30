@@ -24,9 +24,12 @@
 - `complete(usage={input, output, cache_read, cache_write, model, source, from, to})` stores measured token counters in `result.usage` (MCP, REST, CLI `--usage`, Remote); an optional Claude Code PreToolUse hook (`python -m unblockd.hooks.usage`) sums them from the session transcript since the claim, and `usage-from-transcript` prints them. The drawer shows them; the Agents panel adds a per-profile median when any ticket has them. Experimental: the hook is not verified in a live Claude Code session. Workers never report usage themselves.
 - Creating a ticket names up to 3 similar open tickets (`similar`), and create / update suggest `touches` from the repo paths the text names (`suggested_touches`) and warn about `docs` agents can't read (missing, outside the project, not text; images are listed, not errors). Nothing is stored. The New ticket and edit forms show them while you type (`POST tickets/hints`); a suggested path is one click to add to Touches.
 - Ticket `guidelines` (AI-52): up to 10 lines on HOW to work a ticket (a branch, a word to avoid, a check to run), apart from the why (`body`) and the bar for done (`done_when`). Shown at the top of a worker's context inside untrusted tags, kept by the lean claim, copied by split; a worker follows one only when it narrows the work. MCP `create_ticket(guidelines=)`, CLI `--guideline` (repeatable), REST; the drawer shows them under While working and the edit / New ticket forms take one per line.
+- A result's GitHub pull request shows as a **PR #N** pill with the GitHub icon right under the summary (drawer and Needs you), with its state and checks when the GitHub sync knows them, instead of a bare address under References (UI-111).
 - Board: add a blocker from the ticket drawer in one pick (`+ Add a blocker…` under Blocked by, `+ Add a ticket this blocks…` under Blocks; `b` opens it), with Undo; a loop is refused with the server's message (UI-8).
 - A worker that heartbeats with `until` shows a clock and "busy until 18:30" on its card in place of the live dot, and "overdue" once that time passed with no word; the drawer's claim line says the same (UI-87).
 - Keyboard verbs on the focused card or the open ticket: `e` edit, `1`-`4` status, `x` done (Approve in Review), `o` assign to me (`m` stays the Map); in the `?` sheet and the tooltips (UI-7).
+- Each file under a result's Files changed links to its lines: its diff in the GitHub PR (or commit) the ticket's refs name, or the file on the branch; no such ref keeps plain text.
+- The Docs view shows skills: a Skills band (each skill's file, size and readers, marked not inlined) and a Skills list in a ticket's preview, outside the budget; a skill file that went missing counts as a broken reference. `GET /knowledge` reports skill reads and nodes. Skills are still never inlined into a worker's context.
 
 ### Changed
 - Map: hovering a component (or tabbing to it) shows its lines: what it uses as solid dark lines, what uses it as grey dashed lines, two-way links with a head at each end; the components they reach get a matching border, the rest dims, and a legend in the corner says which is which (UI-109).
@@ -47,6 +50,9 @@
 - A link with `?parent=ID`, and the remembered Parent filter, no longer drop the filter on load (it was reset before the tickets arrived).
 - Phone (<= 600px): the Filters panel opens right under its button and ends on screen, so tapping a chip no longer moves it; filter pills are 44px tap targets on touch screens.
 - Board: Show them on the "no agent profile takes" notice (the Unrouted filter) lists only the tickets the notice counts, not person-owned or done ones too (UI-107).
+
+### Fixed
+- On a board with a schema, the toast after a quick add names the missing fields by their form labels ("Done when, Priority"), not by field names like `done_when`.
 
 ## v0.2.0 (2026-11-22)
 

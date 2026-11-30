@@ -706,6 +706,33 @@ class CapabilitiesTest(unittest.TestCase):
 		self.assertEqual(len(caps["skills"]), 8)
 		self.assertEqual(caps["more"], {"skills": ["s8", "s9"]})
 
+	def test_graph_shows_skills_as_pointers(self):  # UI-77: visible in the Docs view, never inlined, outside the budget
+		self.s.create({"title": "t", "pillar": "COMBAT", "skills": ["s2"]}, tid="CMB-1")
+		self.s.create({"title": "loose"}, tid="CMB-2")
+		g = kn.graph(self.s)
+		sk = sorted((r["ticket"], r["skill"], r["from"], r["doc"]) for r in g["reads"] if r["via"] == "skill")
+		self.assertEqual(sk, [("CMB-1", "s0", "board", "skills/s0.md"), ("CMB-1", "s1", "profile", "skills/s1.md"), ("CMB-1", "s2", "ticket", "skills/s2.md"),
+		                      ("CMB-2", "s0", "board", "skills/s0.md")])
+		nodes = {d["path"]: d for d in g["docs"] if d["kind"] == "skill"}
+		self.assertEqual(nodes["skills/s0.md"], {"path": "skills/s0.md", "kind": "skill", "skill": "s0", "size": len("SECRET BODY 0"), "readers": 2})
+		rules = [(r["source"], r["from"], r["docs"], r["tickets"]) for r in g["rules"] if r["via"] == "skill"]
+		self.assertEqual(rules, [("board", None, ["skills/s0.md"], ["CMB-1", "CMB-2"]), ("profile", "backend", ["skills/s1.md", "skills/s0.md"], ["CMB-1"])])
+		self.assertEqual(sorted(g["no_docs"]), ["CMB-1", "CMB-2"])  # a skill is not a doc: a ticket with skills only still has no docs
+		self.assertEqual(g["hubs"], [])  # s0 has 2 readers, but a skill is never a hub
+		self.assertEqual(g["broken"], [])
+		self.assertNotIn("SECRET BODY", json.dumps(g))
+		(self.repo / "skills" / "s2.md").unlink()  # a SKILL.md that went missing after the config was read: broken
+		g = kn.graph(self.s)
+		self.assertEqual([(b["path"], b["via"], b["tickets"]) for b in g["broken"]], [("skills/s2.md", "skill", ["CMB-1"])])
+
+	def test_context_never_inlines_a_skill(self):  # UI-77: descriptors only; the SKILL.md text is not a doc and costs no budget
+		self.s.create({"title": "t", "pillar": "COMBAT", "skills": ["s2"]}, tid="CMB-1")
+		ctx = kn.context(self.s, "CMB-1")
+		self.assertNotIn("SECRET BODY", json.dumps(ctx))
+		self.assertFalse([d for d in ctx["docs"] if d["path"].startswith("skills/")])
+		self.assertEqual(ctx.get("inlined_chars", 0), 0)
+		self.assertEqual([c["name"] for c in ctx["capabilities"]["skills"]], ["s0", "s1", "s2"])
+
 
 if __name__ == "__main__":
 	unittest.main()
