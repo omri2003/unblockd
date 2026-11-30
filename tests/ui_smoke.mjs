@@ -815,6 +815,35 @@ try {
 		await page.click('#toasts .toast button'); // Undo, so the next run sees the same board
 		await visible('#toasts .toast:has-text("back in")', 'undo confirmation toast');
 		await page.keyboard.press('Escape');
+		// UI-8: the drawer's "+ blocker" pickers: `b` focuses Blocked by, one pick PATCHes (with the rev as If-Match), Undo takes it off; a loop shows the server's words
+		const bkOf = (id) => JSON.stringify(JSON.parse(cli('get', id)).blocked_by), ui1 = bkOf('UI-1'), ui2 = bkOf('UI-2');
+		await page.keyboard.press('Control+k'); await page.fill('#cmdQ', 'UI-2'); await page.keyboard.press('Enter');
+		await page.waitForFunction(() => document.querySelector('#drawer .dhead .tid')?.textContent === 'UI-2');
+		await page.keyboard.press('b');
+		ok(await page.evaluate(() => document.activeElement === document.querySelector('#dBlk .pq')), `[${tag}] b should focus the drawer's Blocked by picker`);
+		ok((await page.inputValue('#dBlk .pq')) === '', `[${tag}] b must not be typed into the picker`);
+		const ifm = []; const onIfm = (r) => { if (r.method() === 'PATCH') ifm.push(r.headers()['if-match']); }; page.on('request', onIfm);
+		await page.keyboard.type('API-1'); await visible('#dBlk .pl [data-pk="API-1"]', 'blocker picker row'); await page.keyboard.press('Enter');
+		await visible('#toasts .toast:has-text("API-1 now blocks UI-2")', 'blocker added toast');
+		ok(JSON.parse(bkOf('UI-2')).includes('API-1'), `[${tag}] one pick should add API-1 to UI-2's blocked_by: ${bkOf('UI-2')}`);
+		ok(ifm.length === 1 && /^\d+$/.test(ifm[0] || ''), `[${tag}] the blocker PATCH should send If-Match: <rev>, sent ${JSON.stringify(ifm)}`);
+		await page.waitForFunction(() => document.querySelector('#drawer .links [data-open="API-1"]'));
+		await noOverflow('drawer blocker picker');
+		await page.click('#toasts .toast:has-text("API-1 now blocks UI-2") button');
+		await page.waitForFunction(() => !document.querySelector('#drawer .links [data-open="API-1"]'));
+		ok(bkOf('UI-2') === ui2, `[${tag}] Undo should put UI-2's blockers back: ${bkOf('UI-2')}`);
+		page.off('request', onIfm);
+		await page.click('#dBlks .pq'); await page.keyboard.type('UI-1'); await visible('#dBlks .pl [data-pk="UI-1"]', 'blocks picker row'); await page.keyboard.press('Enter');
+		await visible('#toasts .toast.err:has-text("loop")', 'loop refused with the server message');
+		ok(bkOf('UI-1') === ui1, `[${tag}] a refused loop must change nothing: ${bkOf('UI-1')}`);
+		{ const i = errs.findIndex((x) => /status of 400/.test(x)); if (i >= 0) errs.splice(i, 1); } // the refused PATCH's 400 is the point here, not a page error
+		await page.keyboard.press('Escape'); // the list is shut after a pick: Esc closes the drawer
+		await page.locator('#drawer').waitFor({ state: 'hidden' });
+		await page.locator('#board [data-open] >> visible=true').first().focus(); // b on a focused card opens its drawer at the picker
+		await page.keyboard.press('b');
+		await page.waitForFunction(() => !document.getElementById('drawer').hidden && document.activeElement === document.querySelector('#dBlk .pq'));
+		await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); // list, then drawer
+		await page.locator('#drawer').waitFor({ state: 'hidden' });
 
 		// Needs you (header badge + side panel, this board only): a review + an agent question here; the question on the other board shows only there
 		const rid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'review me', '--json', '{"owner":"Claude","done_when":["it works"]}')).id;
