@@ -68,6 +68,8 @@ try {
 	{ const cp = join(root, 'example/tickets/.unblockd/claims.json'), cl = JSON.parse(await readFile(cp, 'utf8')); // age ONE heartbeat (8 of 15 min, just over half) so the quiet state shows
 		for (const c of Object.values(cl)) if (c.agent === 'backend-2') c.heartbeat_at = new Date(Date.now() - 8 * 60000).toISOString().replace(/\.\d+Z$/, '+00:00');
 		await writeFile(cp, JSON.stringify(cl)); }
+	const editClaims = async (fn) => { const cp = join(root, 'example/tickets/.unblockd/claims.json'), cl = JSON.parse(await readFile(cp, 'utf8')); for (const c of Object.values(cl)) fn(c); await writeFile(cp, JSON.stringify(cl)); }; // runtime state, read on the next poll
+	const isoAgo = (min) => new Date(Date.now() - min * 60000).toISOString().replace(/\.\d+Z$/, '+00:00');
 	cli('split', 'DOC-1', '--title', 'part one', '--title', 'part two');
 	cli('create', '--prefix', 'HND', '--title', 'closed by hand with no summary of what changed', '--json', '{"owner":"Claude","pillar":"UI"}');
 	cli('update', 'HND-1', '--json', '{"status":"done"}'); // CORE-68: done by hand, no summary: the digest counts it, its Done card / List row is marked
@@ -120,6 +122,12 @@ try {
 				await page.waitForFunction((x) => document.querySelector(`#viewSeg [data-view="${x}"]`)?.getAttribute('aria-pressed') === 'true', v);
 				await settle();
 				await noOverflow(v);
+			}
+			{ // UI-87 in dark: busy and overdue lines render, no overflow
+				await editClaims((c) => { c.until = c.agent === 'backend-1' ? new Date(Date.now() + 60 * 60000).toISOString().replace(/\.\d+Z$/, '+00:00') : isoAgo(3); }); await refresh();
+				await page.waitForFunction(() => document.querySelector('#board .liv.busy') && document.querySelector('#board .liv.over'));
+				await noOverflow('busy / overdue cards');
+				await editClaims((c) => { delete c.until; }); await refresh();
 			}
 			await page.evaluate(() => document.querySelector('#board .card[data-open]').click());
 			await visible('#drawer #dTitle', 'drawer');
@@ -175,6 +183,30 @@ try {
 			ok(hits.architecture >= 1 && hits.needs > hits.git, `[${tag}] a component change should refetch architecture + needs, not git: ${JSON.stringify(hits)}`);
 			page.off('request', onReq);
 			cli('update', mine.id, '--json', JSON.stringify({ components: mine.components || [] }), '--agent', 'backend-1'); await refresh();
+		}
+		{ // UI-87: heartbeat(until=) = a clock and "busy until HH:MM" in place of the live dot; past that time with no heartbeat since = "overdue" (amber), tooltip names worker, time, last heard; the drawer says the same
+			const sm = (await page.evaluate(() => fetch('/api/tickets').then((r) => r.json()))).filter((t) => t.claim);
+			const b1 = sm.find((t) => t.claim.agent === 'backend-1').id, b2 = sm.find((t) => t.claim.agent === 'backend-2').id;
+			cli('heartbeat', b1, '--agent', 'backend-1', '--until', new Date(Date.now() + 90 * 60000).toISOString());
+			await editClaims((c) => { if (c.agent === 'backend-2') c.until = isoAgo(3); }); // backend-2 last beat 8 min ago, promised 3 min ago: overdue
+			await refresh();
+			const tab0 = w <= 600 ? await page.locator('#tabs .tab.on').getAttribute('data-tab') : null; if (tab0) await page.click('#tabs [data-tab="doing"]'); // phones show one column
+			const busy = `#board .card[data-open="${b1}"] .liv`, over = `#board .card[data-open="${b2}"] .liv`;
+			await page.waitForFunction(([a, b]) => document.querySelector(a)?.classList.contains('busy') && document.querySelector(b)?.classList.contains('over'), [busy, over]);
+			ok(/^busy until \d/.test(await page.locator(`${busy} time`).innerText()) && await page.locator(`${busy} .st .gl`).isVisible() && !(await page.locator(`${busy} .pulse`).isVisible()), `[${tag}] UI-87: busy = clock + "busy until HH:MM", no dot`);
+			ok(/^backend-1 said it's running a long step until .+ · last heard /.test(await page.locator(busy).getAttribute('title')), `[${tag}] UI-87: busy tooltip names worker, time, last heard`);
+			ok(/^overdue · \d+ (s|min)$/.test(await page.locator(`${over} time`).innerText()) && !(await page.locator(over).evaluate((e) => e.classList.contains('quiet'))), `[${tag}] UI-87: past until with no word = "overdue", not quiet`);
+			ok(/^backend-2 said it would be done by .+ and hasn't been heard from since \(last heard \d+ min ago\)/.test(await page.locator(over).getAttribute('title')), `[${tag}] UI-87: overdue tooltip`);
+			await page.evaluate((i) => document.querySelector(`#board .card[data-open="${i}"]`).click(), b1); await visible('#drawer .wk .bz', 'drawer busy line');
+			ok(/^running a long step until \d/.test(await page.locator('#drawer .wk .bz').innerText()), `[${tag}] UI-87: the drawer's claim line says busy too`);
+			await page.evaluate((i) => document.querySelector(`#board .card[data-open="${i}"]`).click(), b2); await page.waitForFunction(() => document.querySelector('#drawer .wk .bz.over'));
+			ok(/^overdue: said it would be done by \d/.test(await page.locator('#drawer .wk .bz').innerText()), `[${tag}] UI-87: the drawer's claim line says overdue`);
+			await noOverflow('busy / overdue cards');
+			await page.keyboard.press('Escape');
+			await editClaims((c) => { delete c.until; }); await refresh(); // back to live / quiet for the rest of the run
+			await page.waitForFunction((a) => !document.querySelector(a)?.classList.contains('busy'), busy);
+			ok(/^live · /.test(await page.locator(`${busy} time`).innerText()), `[${tag}] UI-87: no until = live again`);
+			if (tab0) await page.click(`#tabs [data-tab="${tab0}"]`);
 		}
 		ok(await page.evaluate(() => /unblockd/.test(document.title) && !!document.querySelector('link[rel=icon]')), `[${tag}] title / favicon missing`);
 		await noOverflow('board');

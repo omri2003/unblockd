@@ -226,7 +226,9 @@ complete(id, agent, summary)   or   release(id, agent, reason)
 
 A claimed card carries a **liveness line** (agent, `live · 40 s` with a filled dot, or
 `quiet · 11 min` with a hollow dot once the last heartbeat is older than half the lease, plus a
-thin bar of heartbeat age over `lease_minutes`) and the claim note; the Agents button says
+thin bar of heartbeat age over `lease_minutes`) and the claim note. A worker that heartbeats with
+`until` (a long build) shows a clock and `busy until 18:30` instead, then `overdue · 4 min` (amber)
+if that time passes with no heartbeat; the drawer's claim line says the same; the Agents button says
 `Agents · 2 live`. The graph has a dashed ring, and each ticket's **Agent activity** in its
 drawer. Claims and the activity log live in `tickets/.unblockd/`, which
 ignores itself in git.
