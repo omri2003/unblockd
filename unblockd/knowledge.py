@@ -14,6 +14,7 @@ from __future__ import annotations
 import bisect
 import copy
 import fnmatch
+import hashlib
 import os
 import re
 import stat
@@ -21,7 +22,7 @@ import string
 import time
 from pathlib import Path
 
-from .store import TicketError, _overlap
+from .store import Conflict, TicketError, _overlap
 
 TEXT_EXT = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".csv", ".py", ".gd",
             ".js", ".ts", ".html", ".css", ".sh", ".ps1", ".xml", ".tscn", ".tres", ".gdshader", ""}
@@ -424,6 +425,114 @@ def read_doc(store, path: str) -> dict:
 		part, outline = section(text, anchor, rel)
 		return {"path": f"{rel}#{anchor}", "content": part, "outline": outline, "links": links_of(part, p, base), **({"warning": bad} if bad else {})}
 	return {"path": rel, "content": text, "links": links_of(text, p, base), **({"warning": bad} if bad else {})}
+
+
+DOC_EXT = {".md", ".txt"}  # what write_doc writes (API-20): docs, never code or config
+
+
+def doc_sha(data: bytes) -> str:
+	"""A doc's version for If-Match: sha256 of its bytes (what GET docs/<path> returns and PUT compares under the lock)."""
+	return hashlib.sha256(data).hexdigest()
+
+
+def _doc_path(store, path: str) -> tuple[Path, str]:
+	"""(resolved file, project-relative path) a doc may be written at, or a TicketError saying why not: inside the project (after
+	symlinks), no `..`, not under the tickets folder or .git, .md / .txt only, no #section."""
+	base = root(store)
+	if base is None:
+		raise TicketError(NO_REPO.replace("can't be read", "can't be written"))
+	rel = str(path or "").strip().replace("\\", "/").lstrip("/")
+	if "#" in rel:
+		raise TicketError(f"{rel}: write the whole file (no #section); GET docs/<path> gives its text and sha")
+	if ".." in rel.split("/"):
+		raise TicketError(f"{rel!r}: no .. in a doc path: name it from the project root, e.g. docs/guide.md")
+	p = _inside(base, rel)  # resolved: a symlink pointing out of the project is refused here
+	parts = [x.lower() for x in p.relative_to(base).parts] if p != base else []
+	if ".git" in parts:
+		raise TicketError(f"{rel}: files under .git can't be written")
+	tdir = Path(store.backend.dir).resolve()
+	if p == tdir or tdir in p.parents:
+		raise TicketError(f"{rel}: the tickets folder is the board's own data; change tickets with the ticket tools, attach files with attach_file")
+	if p.suffix.lower() not in DOC_EXT:
+		raise TicketError(f"{rel}: only {' and '.join(sorted(DOC_EXT))} docs can be written here")
+	return p, p.relative_to(base).as_posix()
+
+
+def get_doc(store, path: str) -> dict:
+	"""A doc to edit: {path, content, sha, size} (GET docs/<path>). Same rules as write_doc, so what you can open you can save."""
+	p, rel = _doc_path(store, path)
+	if not p.is_file():
+		raise TicketError(f"no file {rel} in the project (PUT docs/{rel} without If-Match creates it)")
+	data = p.read_bytes()
+	if len(data) > MAX_FILE:
+		raise TicketError(f"{rel} is {len(data)} bytes; docs up to {MAX_FILE} can be edited here")
+	try:
+		text = data.decode("utf-8")
+	except UnicodeDecodeError as e:
+		raise TicketError(f"{rel} is not valid UTF-8 (first bad byte at offset {e.start}): re-save it as UTF-8 before editing it here")
+	return {"path": rel, "content": text, "sha": doc_sha(data), "size": len(data)}
+
+
+def _same_endings(text: str, old: bytes) -> str:
+	"""An editor (a browser textarea) sends LF: a file that used CRLF throughout keeps CRLF, and a final newline it had stays."""
+	if old and b"\r\n" in old and old.count(b"\n") == old.count(b"\r\n") and "\r" not in text:
+		text = text.replace("\n", "\r\n")
+	eol = "\r\n" if old.endswith(b"\r\n") else "\n"
+	if old.endswith(b"\n") and text and not text.endswith("\n"):
+		text += eol
+	return text
+
+
+def write_doc(store, path: str, text: str, expected: str | None = None, by: str = "human") -> dict:
+	"""Write a repo doc (API-20; REST PUT docs/<path> with If-Match: <sha>). An existing file needs `expected` = the sha you read
+	(GET docs/<path>): a different one = Conflict carrying the current text and sha (REST 409). No `expected` = create: the file must
+	not exist and its folder must. Under the board lock, so of two writes from the same sha one wins. Line endings and a final newline
+	are kept (_same_endings); an unchanged doc is not written. Logs one `doc` event. Edits stay uncommitted (review them in git).
+	Returns {path, sha, size, created, unchanged?}."""
+	p, rel = _doc_path(store, path)
+	if not isinstance(text, str):
+		raise TicketError("text must be the doc's whole content as a string")
+	expected = (expected or "").strip().strip('"') or None
+	by = str(by or "human").strip()[:40] or "human"
+	if store.profile_of(by):  # repo docs become trusted context (board / profile docs, skills): a worker must not rewrite them
+		raise TicketError(f"repo docs are the owner's to change here, and {by!r} is a worker: put the change in a note (add_note) or ask_human; an architecture contract goes through arch_set_edge")
+
+	def run():
+		if p.exists() and not p.is_file():
+			raise TicketError(f"{rel} is a folder, not a doc")
+		old = p.read_bytes() if p.exists() else None
+		if old is None:
+			if expected:
+				raise Conflict(f"{rel} no longer exists (deleted since you read it): send it again without If-Match to create it",
+				               extra={"path": rel, "content": None, "sha": None})
+			if not p.parent.is_dir():
+				raise TicketError(f"folder {p.parent.relative_to(root(store)).as_posix() or '.'} does not exist: docs are created in an existing folder")
+		else:
+			cur = doc_sha(old)
+			if not expected:
+				raise TicketError(f"{rel} exists: send If-Match: <sha> from GET docs/{rel}, so a change made since is never overwritten")
+			if expected != cur:
+				raise Conflict(f"{rel} changed since you read it (sha {expected[:12]}, now {cur[:12]}): merge your edit into the current text and save again",
+				               extra={"path": rel, "content": old.decode("utf-8", errors="replace"), "sha": cur})
+		data = _same_endings(text, old or b"").encode("utf-8")
+		if len(data) > MAX_FILE:
+			raise TicketError(f"{rel} would be {len(data)} bytes; docs up to {MAX_FILE} can be written here")
+		if data == old:
+			return {"path": rel, "sha": doc_sha(data), "size": len(data), "created": False, "unchanged": True}
+		tmp = p.with_name(f".{p.name}.unblockd-tmp")
+		try:
+			tmp.write_bytes(data)
+			if old is not None:
+				os.chmod(tmp, stat.S_IMODE(p.stat().st_mode))  # an edit keeps the file's mode
+			os.replace(tmp, p)
+		except OSError as e:
+			tmp.unlink(missing_ok=True)
+			raise TicketError(f"cannot write {rel}: {e}")
+		_COMPS.clear()  # an architecture note written this way shows on the Map at once
+		_HAS.clear()
+		store._log("doc", None, by, f"{'create' if old is None else 'edit'} {rel}")
+		return {"path": rel, "sha": doc_sha(data), "size": len(data), "created": old is None}
+	return store._locked(run)
 
 
 READ_MAX = 50  # paths per read_docs call

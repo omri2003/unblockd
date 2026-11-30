@@ -232,13 +232,26 @@ def board_info(board: str | None = None) -> dict:
 	"""A board's settings: title, owners, pillars, agent profiles (name, tags, pillars, model,
 	instructions), stale_days, the ticket rules: `schema` (prefixes with meanings, required fields, tags, body template) and `agent_tickets`,
 	`components` [{key, title}] when it has an architecture (the keys `components` on tickets take), the `skills` / `mcp` registries (names `skills` / `mcp` on tickets take),
-	`limits`: per field {items, chars} plus the note / question / summary / handoff caps, so you can check before writing, and `version` (unblockd's)."""
+	`limits`: per field {items, chars} plus the note / question / summary / handoff caps, so you can check before writing, `version` (unblockd's)
+	and `settings_sha` (pass it to update_board(expected=) so a change made since is never overwritten)."""
 	store = BOARDS.get(board)
-	info = {**store.config, "limits": store.rules()["limits"], "version": __version__}
+	info = {**store.config, "limits": store.rules()["limits"], "version": __version__, "settings_sha": store.settings_sha(store.backend.read_config()[0])}
 	comps = kn.components(store)["components"]
 	if comps:
 		info["components"] = [{"key": c["key"], "title": c["title"]} for c in comps]
 	return info
+
+
+@tool
+def update_board(changes: dict, by: str | None = None, board: str | None = None, agent: str | None = None, expected: str | None = None) -> dict:
+	"""Change the board's settings (what board_info shows; on a folder board its tickets/unblockd.json), e.g. {"wip_limit": 3},
+	{"milestones": [...]}, {"docs_by_tag": {...}}. Each key you send replaces that setting WHOLE (send the full `agents` list, not one
+	profile); null drops a key (back to its default). Checked like a hand edit: every problem comes back in one error and nothing is
+	written; other settings are kept. Refused for a worker (a name like backend-1): settings are the owner's, so ask_human instead.
+	by = who changes it (agent= is accepted too). expected = the settings_sha board_info gave (or the sha of an earlier reply): if the
+	settings changed since, nothing is written and the error says so; send it to never overwrite someone else's change.
+	Returns {changed, settings, sha, warnings?}."""
+	return BOARDS.get(board).update_board(changes, _who(agent, by), expected=expected)
 
 
 @tool

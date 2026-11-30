@@ -52,6 +52,7 @@ BUDGETS = {
 	"/api/b/big/overlaps": (50, "33 / -"),  # CORE-91: one runtime doc, no ticket read
 	"/api/b/big/architecture": (924, "577 / 616"),
 	"/api/b/big/doc?path=docs/guide.md": (60, "40 / 39"),
+	"/api/b/big/docs/docs/guide.md": (56, "37 / -"),  # API-20: a doc to edit (text + sha); measured on Windows only
 	"/api/b/big/tickets": (812, "541 / 537"),
 	"/api/b/big/tickets?status=todo": (812, "541 / 537"),
 	"/api/b/big/tickets?fields=touches,done_when&limit=20": (812, "541 / 537"),  # AI-47, CORE-52, AI-45 rows (CORE-92): measured on main + worker-turns

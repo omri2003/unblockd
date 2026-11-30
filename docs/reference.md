@@ -310,6 +310,15 @@ alone). The work loop uses it for every context doc without content and every sk
 
 **Editing the map** (no files to touch; the server writes the notes, so it is committed and reviewed in git like tickets): **+ Component** in the toolbar (or `a`) asks for a title (the key, the note's file name, follows it as a slug and is fixed once saved), a summary and the paths (one glob per line). A component's panel has **Edit** (title, summary, paths), **⋯ Delete component…** (asks first and says how many connections go; refused while an open ticket lists it in `components`, with the tickets named) and, on each connection line, a pencil (edit the contract: Enter saves, Esc cancels) and a x (remove, with Undo). **+ Connection** picks the component it links to and takes the contract (what crosses the edge; empty asks once). Lines under *In* edit the other component's note. Agents do the same with `arch_*` tools (below).
 
+**Editing docs** (API-20; the backend for in-app editing): `GET docs/<path>` returns the doc's text and `sha` (sha256 of its
+bytes); `PUT docs/<path> {"text", "by"?}` with `If-Match: <sha>` writes it under the board lock, so of two saves from the same sha one
+wins and the other gets 409 with the current `content` and `sha` to merge into. No If-Match = create: the file must not exist and its
+folder must. Only `.md` and `.txt` inside the project (after symlinks; no `..`), never under the tickets folder or `.git`, never by a worker (a name like `backend-1`), at most
+300000 bytes, valid UTF-8. A file that used CRLF keeps CRLF and a final newline it had stays (a browser sends LF); unchanged text is not
+written. Each write logs one `doc` activity event; the edit stays uncommitted in the repo. An architecture note written this way shows on
+the Map at once. A database board has no repo: refused with "no repo linked". `cli.Remote.get_doc` / `write_doc` call them. Any `.md` /
+`.txt` in the project can be written, not only docs a ticket or rule reads.
+
 ## Architecture: one note per component
 
 The architecture is on by default: put one markdown note per component of your app in `docs/arch/` (frontend, api, database, s3...), or add them from the Map (**+ Component**) or with the `arch_*` tools. Set `"architecture"` in `unblockd.json` to another repo folder, or to `null` to switch it off. The links in a note's **Connections** section are the edges, and the rest of that line is the **contract**: what crosses the edge and which invariants hold.
@@ -433,6 +442,17 @@ Optional. Without it you get two owners (`Me`, `Claude`) and no pillars.
 | `worker_tools`, `agents[].tools` | MCP tools a worker's server exposes with `--tools worker` (default: every tool the work loop names: claim_next, claim_ticket, heartbeat, add_note, complete, release, ask_human, read_doc, get_ticket, create_ticket, create_tickets, split_ticket, update_ticket, arch_set_edge, arch_remove_edge, agents_now) and what a profile adds; see Lean worker context. |
 | `agent_tickets` | `"open"` (default): agents create ready tickets. `"propose"`: a ticket an agent creates is a proposal until a human accepts it; turn it on for boards where several people or agents create work you want to vet. |
 | `claim_gate` | `null` (default): `claim_next` hands out any ready ticket. `"tag:<tag>"` (e.g. `"tag:go"`): `claim_next`, `work_plan` and a worker's `next_ready` hand out only ready tickets with that tag, so agents start only what a person marked go. See Claim gate below. |
+
+**Change settings without editing the file** (API-16): MCP `update_board(changes, by)`, CLI `update-board '{"wip_limit": 3}' [--by NAME]`
+(or `--file PATH|-`), REST `PATCH config {"changes", "by"?}`, `Remote.update_board`. Each key you send replaces that setting whole (send
+the full `agents` list, not one profile); `null` drops a key, back to its default. The result is checked exactly like a hand edit, against
+the settings as they are when the board lock is taken: every problem comes back in ONE error (`2 problems, nothing changed: (1) ...; (2) ...`)
+and nothing is written. A key that needs another one from the same change (a skill registered and named by an agent) passes. Other keys and
+their order are kept, the file is re-indented (2 spaces, LF), and one `config` activity event names the keys and holds each one's value
+before and after (`changes`). Send `expected` (CLI `--expected`, REST body key or `If-Match`) = the `settings_sha` that `board_info` / GET meta
+gave: if someone changed the settings since, nothing is written and the error (409) carries the current `sha` and `settings`. A worker (a name
+that resolves to a profile, like `backend-1`) is refused: board settings are the owner's (tell the human with `ask_human`); so is saving the
+worker tool sets. Returns `{changed, settings, sha, warnings?}`.
 
 ### Ticket schema and the proposal gate
 
@@ -688,6 +708,7 @@ python -m unblockd.cli --dir <repo>/tickets note BUG-10 "a signed, dated finding
 python -m unblockd.cli --dir <repo>/tickets roadmap                          # milestones in order with progress
 python -m unblockd.cli --dir <repo>/tickets overlaps [--reset] [--limit N]   # claims refused for overlapping touches, top pairs by count
 python -m unblockd.cli --dir <repo>/tickets digest --since monday            # what happened since (ISO, 24h, 7d, monday), grouped like the board's digest
+python -m unblockd.cli --dir <repo>/tickets update-board '{"wip_limit": 3, "schema": null}' --by omri   # change board settings; every problem in one error
 python -m unblockd.cli --dir <repo>/tickets update BUG-10 --milestone v0.2   # - clears it
 python -m unblockd.cli --dir <repo>/tickets migrate-milestones REL-1=v0.1 REL-2=v0.2   # version epics -> milestones
 python -m unblockd.cli health                                               # remote: GET /healthz; local: the folder; exit 1 when down
@@ -736,6 +757,7 @@ POST   claim                          {"agent", "profile"?, "note"?, "principal"
 POST   tickets/<id>/claim|heartbeat|release|complete   {"agent", "note" | "reason" | "summary", "principal"?, "session"?}   (session: or header X-Unblockd-Session; CORE-88)
 GET    tickets/<id>/context?inline=0  docs + attached files to read before working it (?content=0: each doc's `sent`, without its text; a sent doc with 2 or more headings also gets `outline` + `outline_chars`; when a doc is too big or the budget ran out, `fits_budget` = the smallest `context_budget` in characters at which every doc would be sent)
 GET    overlaps[?limit=]              claims refused for overlapping touches, top pairs by count: {pairs: [{ticket, holder, agent, files, count, first, last}], pairs_total, refusals, since}; DELETE overlaps = the same, then empties it
+PATCH  config                         {"changes": {key: value | null}, "by"?, "expected"?}  change board settings (update_board): every problem in one 400, nothing written; a worker is refused; stale expected = 409 {sha, settings} -> {changed, settings, sha, warnings?}
 GET    knowledge                      who reads what (tickets, docs, edges with the tag / profile that sent them, rules, budget, problems)
 GET    architecture                   component notes, edges with contracts, open tickets per component, problems
 POST   architecture/components        {key, title, summary?, paths?: [globs], by?}  new note (folder created) -> the architecture payload (201)
@@ -745,6 +767,8 @@ PUT    architecture/edges             {from, to, text?, by?}  create or replace 
 DELETE architecture/edges?from=&to=&by=   remove it   (by defaults to human; each write logs one `arch` activity event)
 GET    files                          project file paths for the form's Docs / Touches suggestions (skips dot-folders, node_modules, tickets/; max 3000, `truncated`: the form then says it shows only the first files)
 GET    doc?path=                      a text file from the project repo, with its links
+GET    docs/<path>                    a doc to edit: {path, content, sha} (sha256 of its bytes)
+PUT    docs/<path>                    {"text", "by"?} + If-Match: <sha>  write it (see Editing docs); none = create -> {path, sha, size, created} (201 when created); 409 + {content, sha} when it changed since
 GET    docs?path=a&path=b[&budget=]   several in ONE reply, within the board's context_budget: {docs, budget, used, note?}; each entry is a doc, {path, error} or {path, skipped: "budget", chars}
 POST   tickets/<id>/files             {"name", "content"}     GET / DELETE tickets/<id>/files/<name>
 GET    tickets/<id>

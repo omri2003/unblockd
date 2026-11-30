@@ -162,10 +162,14 @@ class Remote:
 				return json.loads(r.read())
 		except urllib.error.HTTPError as e:
 			try:
-				msg = json.loads(e.read()).get("error")
+				body = json.loads(e.read())
+				msg = body.get("error")
 			except (ValueError, AttributeError):
-				msg = None
-			raise {404: st.NotFound, 409: st.Conflict}.get(e.code, st.TicketError)(msg or f"{self.base}: HTTP {e.code}")
+				body, msg = None, None
+			err = {404: st.NotFound, 409: st.Conflict}.get(e.code, st.TicketError)(msg or f"{self.base}: HTTP {e.code}")
+			if isinstance(err, st.Conflict):
+				err.extra = {k: v for k, v in (body if isinstance(body, dict) else {}).items() if k != "error"}  # write_doc: the current text + sha
+			raise err
 		except urllib.error.URLError as e:
 			raise self.down(e.reason)
 		except (TimeoutError, ConnectionError) as e:  # the server went away mid-reply, or hangs
@@ -175,6 +179,7 @@ class Remote:
 	def next_ready(self, **f): return self._call("GET", "/next", **f)
 	def roadmap(self): return self._call("GET", "/roadmap")
 	def overlaps(self, reset=False, limit=20): return self._call("DELETE" if reset else "GET", "/overlaps", limit=limit)
+	def update_board(self, changes, by="human", expected=None): return self._call("PATCH", "/config", {"changes": changes, "by": by, **({"expected": expected} if expected else {})})
 	def work_plan(self, per_agent=3): return self._call("GET", "/plan", per_agent=per_agent)
 	def agents_now(self): return self._call("GET", "/agents")
 	def digest(self, since=None): return self._call("GET", "/digest", since=since)
@@ -214,6 +219,9 @@ class Remote:
 	def context(self, tid): return self._call("GET", f"/tickets/{tid}/context")
 	def knowledge(self): return self._call("GET", "/knowledge")
 	def read_doc(self, path): return self._call("GET", "/doc", path=path)
+	def get_doc(self, path): return self._call("GET", "/docs/" + urllib.parse.quote(path))
+	def write_doc(self, path, text, expected=None, by="human"):
+		return self._call("PUT", "/docs/" + urllib.parse.quote(path), {"text": text, "by": by}, headers={"If-Match": expected} if expected else None)
 	def read_docs(self, paths): return self._call("GET", "/docs?" + urllib.parse.urlencode([("path", p) for p in paths]))
 	def attach(self, tid, name, content): return self._call("POST", f"/tickets/{tid}/files", {"name": name, "content": content})
 
@@ -357,6 +365,11 @@ def main(argv: list[str] | None = None) -> int:
 	up.add_argument("--agent", help="the worker making the change: it can't change, split or delete a ticket another agent holds")
 	up.add_argument("--by", help="who a human change is by (recorded when it moves the ticket to done)")
 	up.add_argument("--rev", type=int, help="the rev you last read: refused (code conflict) if the ticket was written since")
+	ub = sub.add_parser("update-board", help='change the board settings (unblockd.json): a JSON object {key: value | null}; each key replaced whole, null = back to the default')
+	ub.add_argument("changes", nargs="?", help="the JSON object (or use --file)")
+	ub.add_argument("--file", help="path to the JSON object, or - for stdin")
+	ub.add_argument("--by", default="human", help="who changes it (a worker name like backend-1 is refused)")
+	ub.add_argument("--expected", help="the settings sha you read (board meta settings_sha / an earlier reply's sha): refused (code conflict) if they changed since")
 	rp = sub.add_parser("report", help="a person adds the summary a done ticket was closed without (moved to done by hand, not with complete)")
 	rp.add_argument("id")
 	rp.add_argument("summary")
@@ -620,6 +633,10 @@ def main(argv: list[str] | None = None) -> int:
 			out = s.update(a.id, {**json.loads(a.json), **{k: v for k, v in (("components", a.component), ("guidelines", a.guideline), ("skills", a.skill), ("mcp", a.mcp)) if v},
 			                     **({"milestone": None if a.milestone == "-" else a.milestone} if a.milestone else {})}, agent=a.agent, by=a.by,
 			               **({"expected_rev": a.rev} if a.rev is not None else {}))
+		elif a.cmd == "update-board":
+			if (a.changes is None) == (a.file is None):
+				raise st.TicketError("update-board takes the JSON object as an argument or --file PATH|-, one of the two")
+			out = s.update_board(json.loads(a.changes if a.file is None else sys.stdin.read() if a.file == "-" else Path(a.file).read_text(encoding="utf-8")), by=a.by, expected=a.expected)
 		elif a.cmd == "report":
 			out = s.report(a.id, a.by, a.summary, files=a.file, refs=a.ref)
 		else:
