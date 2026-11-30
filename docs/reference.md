@@ -310,6 +310,15 @@ alone). The work loop uses it for every context doc without content and every sk
 
 **Editing the map** (no files to touch; the server writes the notes, so it is committed and reviewed in git like tickets): **+ Component** in the toolbar (or `a`) asks for a title (the key, the note's file name, follows it as a slug and is fixed once saved), a summary and the paths (one glob per line). A component's panel has **Edit** (title, summary, paths), **⋯ Delete component…** (asks first and says how many connections go; refused while an open ticket lists it in `components`, with the tickets named) and, on each connection line, a pencil (edit the contract: Enter saves, Esc cancels) and a x (remove, with Undo). **+ Connection** picks the component it links to and takes the contract (what crosses the edge; empty asks once). Lines under *In* edit the other component's note. Agents do the same with `arch_*` tools (below).
 
+**Editing docs** (API-20; the backend for in-app editing): `GET docs/<path>` returns the doc's text and `sha` (sha256 of its
+bytes); `PUT docs/<path> {"text", "by"?}` with `If-Match: <sha>` writes it under the board lock, so of two saves from the same sha one
+wins and the other gets 409 with the current `content` and `sha` to merge into. No If-Match = create: the file must not exist and its
+folder must. Only `.md` and `.txt` inside the project (after symlinks; no `..`), never under the tickets folder or `.git`, at most
+300000 bytes, valid UTF-8. A file that used CRLF keeps CRLF and a final newline it had stays (a browser sends LF); unchanged text is not
+written. Each write logs one `doc` activity event; the edit stays uncommitted in the repo. An architecture note written this way shows on
+the Map at once. A database board has no repo: refused with "no repo linked". `cli.Remote.get_doc` / `write_doc` call them. Any `.md` /
+`.txt` in the project can be written, not only docs a ticket or rule reads.
+
 ## Architecture: one note per component
 
 The architecture is on by default: put one markdown note per component of your app in `docs/arch/` (frontend, api, database, s3...), or add them from the Map (**+ Component**) or with the `arch_*` tools. Set `"architecture"` in `unblockd.json` to another repo folder, or to `null` to switch it off. The links in a note's **Connections** section are the edges, and the rest of that line is the **contract**: what crosses the edge and which invariants hold.
@@ -755,6 +764,8 @@ PUT    architecture/edges             {from, to, text?, by?}  create or replace 
 DELETE architecture/edges?from=&to=&by=   remove it   (by defaults to human; each write logs one `arch` activity event)
 GET    files                          project file paths for the form's Docs / Touches suggestions (skips dot-folders, node_modules, tickets/; max 3000, `truncated`: the form then says it shows only the first files)
 GET    doc?path=                      a text file from the project repo, with its links
+GET    docs/<path>                    a doc to edit: {path, content, sha} (sha256 of its bytes)
+PUT    docs/<path>                    {"text", "by"?} + If-Match: <sha>  write it (see Editing docs); none = create -> {path, sha, size, created} (201 when created); 409 + {content, sha} when it changed since
 GET    docs?path=a&path=b[&budget=]   several in ONE reply, within the board's context_budget: {docs, budget, used, note?}; each entry is a doc, {path, error} or {path, skipped: "budget", chars}
 POST   tickets/<id>/files             {"name", "content"}     GET / DELETE tickets/<id>/files/<name>
 GET    tickets/<id>

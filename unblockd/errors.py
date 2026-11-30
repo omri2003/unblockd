@@ -10,4 +10,9 @@ class NotFound(TicketError):
 
 
 class Conflict(TicketError):
-	"""update(expected_rev=) lost a race: the ticket was written after the caller read it (REST 409)."""
+	"""update(expected_rev=) lost a race: the ticket was written after the caller read it (REST 409). extra = more of the reply
+	(write_doc: the current text and sha), merged into the 409 body."""
+
+	def __init__(self, msg: str = "", extra: dict | None = None):
+		super().__init__(msg)
+		self.extra = extra or {}

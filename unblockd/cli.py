@@ -162,10 +162,14 @@ class Remote:
 				return json.loads(r.read())
 		except urllib.error.HTTPError as e:
 			try:
-				msg = json.loads(e.read()).get("error")
+				body = json.loads(e.read())
+				msg = body.get("error")
 			except (ValueError, AttributeError):
-				msg = None
-			raise {404: st.NotFound, 409: st.Conflict}.get(e.code, st.TicketError)(msg or f"{self.base}: HTTP {e.code}")
+				body, msg = None, None
+			err = {404: st.NotFound, 409: st.Conflict}.get(e.code, st.TicketError)(msg or f"{self.base}: HTTP {e.code}")
+			if isinstance(err, st.Conflict):
+				err.extra = {k: v for k, v in (body if isinstance(body, dict) else {}).items() if k != "error"}  # write_doc: the current text + sha
+			raise err
 		except urllib.error.URLError as e:
 			raise self.down(e.reason)
 		except (TimeoutError, ConnectionError) as e:  # the server went away mid-reply, or hangs
@@ -215,6 +219,9 @@ class Remote:
 	def context(self, tid): return self._call("GET", f"/tickets/{tid}/context")
 	def knowledge(self): return self._call("GET", "/knowledge")
 	def read_doc(self, path): return self._call("GET", "/doc", path=path)
+	def get_doc(self, path): return self._call("GET", "/docs/" + urllib.parse.quote(path))
+	def write_doc(self, path, text, expected=None, by="human"):
+		return self._call("PUT", "/docs/" + urllib.parse.quote(path), {"text": text, "by": by}, headers={"If-Match": expected} if expected else None)
 	def read_docs(self, paths): return self._call("GET", "/docs?" + urllib.parse.urlencode([("path", p) for p in paths]))
 	def attach(self, tid, name, content): return self._call("POST", f"/tickets/{tid}/files", {"name": name, "content": content})
 

@@ -60,6 +60,9 @@ DELETE architecture/components/<key>?by= 400 while an open ticket lists it in `c
 PUT    architecture/edges                {"from", "to", "text"?, "by"?}  create or replace the Connections line `- [<to title>](<to>.md) — text`
 DELETE architecture/edges?from=&to=&by=  remove that line     (by defaults to human; each write logs one `arch` activity event)
 GET    docs?path=&path=[&budget=]        several docs in ONE reply within context_budget {docs, budget, used, note?}
+GET    docs/<path>                       a repo doc to edit: {path, content, sha} (.md / .txt inside the project, not tickets/ or .git)
+PUT    docs/<path>                       {"text", "by"?} + If-Match: <sha> (required for an existing doc; none = create, folder must exist) -> {path, sha, size, created}
+                                         201 when created; 409 + {content, sha} = it changed since; line endings kept; logs a `doc` event
 GET    doc?path=                         one text file from the project repo (+ its links)
 GET    tickets/<id>/files/<name>         an attached file  {"name", "content"}
 POST   tickets/<id>/files                {"name", "content"}  attach a text file
@@ -79,7 +82,7 @@ import os
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, unquote, urlencode, urlparse
 
 from . import __version__
 from . import boards as bd
@@ -349,6 +352,15 @@ class Handler(BaseHTTPRequestHandler):
 				return self._send(*self._arch(store, method, rest, q))
 			if method == "GET" and rest == ["docs"]:  # several docs in one reply (AI-45): docs?path=a&path=b[&budget=]
 				return self._send(200, kn.read_docs(store, parse_qs(url.query).get("path", []), budget=int(q["budget"]) if q.get("budget", "").isdigit() else None))
+			if rest[:1] == ["docs"] and len(rest) > 1:  # edit a repo doc (API-20): GET = {path, content, sha}; PUT {text, by?} + If-Match: <sha>
+				path = "/".join(unquote(x) for x in rest[1:])
+				if method == "GET":
+					return self._send(200, kn.get_doc(store, path))
+				if method == "PUT":
+					b = self._body()
+					out = kn.write_doc(store, path, b.get("text"), expected=self.headers.get("If-Match"), by=str(b.get("by") or "human"))
+					return self._send(201 if out["created"] else 200, out)
+				return self._send(405, {"error": "method not allowed"})
 			if method == "GET" and rest == ["doc"]:
 				return self._send(200, kn.read_doc(store, q.get("path", "")))
 			if rest[:1] == ["tickets"] and len(rest) == 3 and rest[2] == "context" and method == "GET":
@@ -445,7 +457,7 @@ class Handler(BaseHTTPRequestHandler):
 		except st.NotFound as e:
 			return self._send(404, {"error": str(e)})
 		except st.Conflict as e:
-			return self._send(409, {"error": str(e)})
+			return self._send(409, {"error": str(e), **e.extra})  # write_doc: the current text + sha, to merge into
 		except st.TicketError as e:
 			return self._send(400, {"error": str(e)})
 

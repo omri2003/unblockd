@@ -31,6 +31,7 @@
 - Each file under a result's Files changed links to its lines: its diff in the GitHub PR (or commit) the ticket's refs name, or the file on the branch; no such ref keeps plain text.
 - The Docs view shows skills: a Skills band (each skill's file, size and readers, marked not inlined) and a Skills list in a ticket's preview, outside the budget; a skill file that went missing counts as a broken reference. `GET /knowledge` reports skill reads and nodes. Skills are still never inlined into a worker's context.
 - `update_board` changes the board settings (`unblockd.json`) without editing the file: every problem in one error and nothing written, other keys kept, one `config` event; refused for a worker. MCP, REST `PATCH config`, CLI `update-board`.
+- `GET` / `PUT docs/<path>` read and write a repo doc (`.md` / `.txt` inside the project, never the tickets folder or `.git`) with a content-hash `If-Match`: a stale one gets 409 with the current text; line endings kept, one `doc` event per write.
 
 ### Changed
 - Map: hovering a component (or tabbing to it) shows its lines: what it uses as solid dark lines, what uses it as grey dashed lines, two-way links with a head at each end; the components they reach get a matching border, the rest dims, and a legend in the corner says which is which (UI-109).
