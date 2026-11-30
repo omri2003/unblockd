@@ -1449,9 +1449,12 @@ def graph(store) -> dict:
 	- `broken` = [{path, error, via, tickets}]: refs that are missing / outside the project / not text / too big. An image (IMAGE_EXT) is not
 	  broken: it is a doc node with `image: true` and its size, sent to agents as a path.
 	- `hubs` = the HUBS most-read docs (>= 2 tickets), board-wide docs excluded (everyone reads those by design).
-	- `suggest` = {ticket: [{path, size, score, why, too_big?, outline?}]} for `no_docs` tickets: docs that name what the ticket touches (suggest())."""
+	- `suggest` = {ticket: [{path, size, score, why, too_big?, outline?}]} for `no_docs` tickets: docs that name what the ticket touches (suggest()).
+	- skills (UI-77): read `via: skill` (`from` = board | profile | ticket, `skill` = name), node `kind: skill` + `skill` + size (stat only:
+	  never read, never inlined, outside the budget), rules `{via: skill, source: board|profile, from: profile name|null, docs, tickets}`;
+	  a SKILL.md that went missing is in `broken` (via skill). Never a hub, never counted against no_docs, links not followed."""
 	base, cache, finfo = root(store), {}, {}
-	rank = {"board": 0, "tag": 1, "profile": 2, "component": 3, "ticket": 4, "file": 5}
+	rank = {"board": 0, "tag": 1, "profile": 2, "component": 3, "ticket": 4, "file": 5, "skill": 6}
 	arch = components(store)  # a ticket's component notes are part of its context() (from the Map), so they are reads too
 	by_key = {c["key"]: c["path"] for c in arch["components"]}
 	tickets, docs, reads, links, readers = [], {}, [], [], {}
@@ -1518,13 +1521,51 @@ def graph(store) -> dict:
 				finfo[rel] = (f["bytes"], [])
 				add(t, rel, None, None, "file")
 				docs[rel]["size"] = f["bytes"]
+	# UI-77: skills are pointers the agent harness loads, never inlined and never in the budget: a node per SKILL.md (size from a stat, the
+	# text is never read, nor its folder) and a read per ticket and skill (from = board | profile | ticket, first source wins like capabilities())
+	cfg, reg = store.config, store.config.get("skills") or {}
+	profs = {a["name"]: a for a in cfg["agents"]}
+
+	def skill(name):
+		rel = reg[name]["path"]
+		d = docs.setdefault(rel, {"path": rel, "kind": "skill"})
+		d.setdefault("skill", name)
+		if "size" not in d and "error" not in d:
+			try:
+				d["size"] = _inside(base, rel).stat().st_size
+			except TicketError as e:
+				d["error"] = str(e)
+			except OSError:
+				d["error"] = "missing: the skill's path in unblockd.json names no file"
+		readers.setdefault(rel, set())
+		return rel
+
+	skill_rules = {}
+	if base is not None and reg:
+		for t in everyone:
+			if t["status"] == "done":
+				continue
+			seen = set()
+			for src, names in (("board", cfg["use_skills"]), ("profile", profs.get(t.get("agent"), {}).get("skills", [])), ("ticket", t.get("skills", []))):
+				for n in names:
+					if n in reg and n not in seen:
+						seen.add(n)
+						rel = skill(n)
+						readers[rel].add(t["id"])
+						reads.append({"ticket": t["id"], "doc": rel, "via": "skill", "from": src, "skill": n})
+		opn_ = [t for t in everyone if t["status"] != "done"]  # rules from the config, like the doc rules: everything a source names, and the tickets it reaches
+		for src, frm, names, who in ([("board", None, cfg["use_skills"], opn_)]
+		                             + [("profile", a["name"], a.get("skills", []), [t for t in opn_ if t.get("agent") == a["name"]]) for a in cfg["agents"]]):
+			paths = [skill(n) for n in dict.fromkeys(names) if n in reg]
+			if paths:
+				skill_rules[(src, frm)] = {"via": "skill", "source": src, "from": frm, "docs": paths, "tickets": [t["id"] for t in who]}
 	if tickets:  # the protocol is every ticket's doc; kind stays "board" so it is never a hub or a gap in no_docs
 		docs[PROTOCOL] = {"path": PROTOCOL, "kind": "board", "builtin": True, "size": PROTOCOL_FILE.stat().st_size}
 		readers[PROTOCOL] = {t["id"] for t in tickets}
 		reads += [{"ticket": t["id"], "doc": PROTOCOL, "via": "board", "from": None} for t in tickets]
 	# the rules in unblockd.json that send docs, with everything each one sends (a doc no open ticket reads yet still shows, readers 0)
 	# and the open tickets it reaches: a rule's list is the config, not the reads, where a doc two rules send is recorded once per ticket
-	cfg, opn = store.config, [t for t in everyone if t["status"] != "done"]
+	opn = [t for t in everyone if t["status"] != "done"]
 	rules = []
 	for via, frm, entries, who in ([("board", None, cfg.get("docs", []), opn)]
 	                               + [("tag", g, e, [t for t in opn if g in t.get("tags", [])]) for g, e in (cfg.get("docs_by_tag") or {}).items()]
@@ -1538,10 +1579,11 @@ def graph(store) -> dict:
 		if via == "board" and tickets:
 			paths.append(PROTOCOL)
 		rules.append({"via": via, "from": frm, "docs": paths, "tickets": [t["id"] for t in who]})
+	rules += skill_rules.values()  # after the doc rules: what each source makes the harness load (ticket-picked skills are reads only)
 	for rel in list(docs):
 		d = docs[rel]
 		d["readers"] = len(readers[rel])
-		if "error" in d or d.get("builtin") or d.get("image"):
+		if "error" in d or d.get("builtin") or d.get("image") or rel not in finfo:  # a skill's file is never read, so it has no links
 			continue
 		for to in finfo[rel][1] or []:
 			if to not in docs:
@@ -1550,9 +1592,9 @@ def graph(store) -> dict:
 					continue
 				docs[to] = {"path": to, "kind": "linked", "linked_only": True, "readers": 0, "size": q.stat().st_size}
 			links.append({"from": rel, "to": to})
-	good = {r["ticket"] for r in reads if r["via"] != "board" and "error" not in docs[r["doc"]]}
+	good = {r["ticket"] for r in reads if r["via"] not in ("board", "skill") and "error" not in docs[r["doc"]]}
 	broken = [{"path": r, "error": d["error"], "via": d["kind"], "tickets": sorted(readers[r])} for r, d in docs.items() if d.get("error")]
-	hubs = sorted((d for d in docs.values() if d["kind"] != "board" and d["readers"] >= 2), key=lambda d: (-d["readers"], d["path"]))[:HUBS]
+	hubs = sorted((d for d in docs.values() if d["kind"] not in ("board", "skill") and d["readers"] >= 2), key=lambda d: (-d["readers"], d["path"]))[:HUBS]
 	budget, no_docs = int(cfg.get("context_budget") or BUDGET), [t["id"] for t in tickets if t["id"] not in good]
 	return {"tickets": tickets, "docs": sorted(docs.values(), key=lambda d: d["path"]), "reads": reads, "links": links, "rules": rules,
 	        "budget": budget, "no_docs": no_docs, "broken": broken, "suggest": suggest(store, no_docs, opn, rules, budget),

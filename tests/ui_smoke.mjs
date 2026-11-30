@@ -42,7 +42,8 @@ try {
 		// UI-65: sec also lists the board's AGENT_POLICY.md (a chip marked "can go") and a long path (the chip shows it in full); api lists a section of the
 		// board doc (a row marked "can go": the file part is compared); no open ticket has the tag "idle", so its band starts collapsed
 		const ep = join(root, 'example/tickets/unblockd.json'), ec = JSON.parse(await readFile(ep, 'utf8'));
-		await writeFile(ep, JSON.stringify({ ...ec, context_budget: 2000, docs_by_tag: { api: ['docs/big.md', 'docs/sec.md', 'AGENT_POLICY.md#agent-policy-example', 'docs/a-rather-long-folder-name/with-another-nested-folder/and-a-long-file-name-to-wrap.md'], sec: ['docs/sec.md', 'docs/pick.png', 'docs/mech.md#combat', 'AGENT_POLICY.md', 'docs/a-rather-long-folder-name/with-another-nested-folder/and-a-long-file-name-to-wrap.md'], idle: ['docs/sec.md'] } }, null, 2));
+		await mkdir(join(root, 'example/skills/review'), { recursive: true }); await writeFile(join(root, 'example/skills/review/SKILL.md'), '# Review' + String.fromCharCode(10) + 'k'.repeat(3000)); // UI-77: a skill bigger than the budget: shown, never inlined, never too big
+		await writeFile(ep, JSON.stringify({ ...ec, skills: { ...ec.skills, review: { path: 'skills/review/SKILL.md', description: 'Review a change' } }, context_budget: 2000, docs_by_tag: { api: ['docs/big.md', 'docs/sec.md', 'AGENT_POLICY.md#agent-policy-example', 'docs/a-rather-long-folder-name/with-another-nested-folder/and-a-long-file-name-to-wrap.md'], sec: ['docs/sec.md', 'docs/pick.png', 'docs/mech.md#combat', 'AGENT_POLICY.md', 'docs/a-rather-long-folder-name/with-another-nested-folder/and-a-long-file-name-to-wrap.md'], idle: ['docs/sec.md'] } }, null, 2));
 		await mkdir(join(root, 'example/docs/a-rather-long-folder-name/with-another-nested-folder'), { recursive: true });
 		await writeFile(join(root, 'example/docs/a-rather-long-folder-name/with-another-nested-folder/and-a-long-file-name-to-wrap.md'), '# Long path');
 		await writeFile(join(root, 'example/docs/big.md'), ['# Big', '## Part one', 'x'.repeat(3000), '## Part two', 'end', '## Part three', 'more'].join(String.fromCharCode(10))); // headings: the preview offers one section of it (AI-14)
@@ -59,6 +60,7 @@ try {
 		await writeFile(join(root, 'example/docs/flat.md'), 'scripts/release.sh ' + 'q'.repeat(2500));
 		const tp = join(root, 'example/tickets/UI-2.json');
 		await writeFile(tp, JSON.stringify({ ...JSON.parse(await readFile(tp, 'utf8')), tags: ['api', 'sec'] }, null, 2));
+		const a2 = join(root, 'example/tickets/API-2.json'); await writeFile(a2, JSON.stringify({ ...JSON.parse(await readFile(a2, 'utf8')), skills: ['review'] }, null, 2)); // UI-77
 	}
 	const cfgP = join(root, 'zsecond/tickets/unblockd.json'), cfg = JSON.parse(await readFile(cfgP, 'utf8'));
 	await writeFile(cfgP, JSON.stringify({ ...cfg, id: 'zsecond', title: 'Second board', agent_tickets: 'propose', schema: { prefixes: { ZQ: 'questions', ZP: 'proposed work' }, required: ['done_when', 'priority'], tags: ['bug', 'chore'], body_template: '## Why\n' } }));
@@ -450,6 +452,15 @@ try {
 			{ const im = page.locator('#dD [data-n="d:docs/pick.png"]'); ok((await im.getAttribute('class')).includes('img') && (await im.innerText()).includes('image · path sent'), `[${tag}] docs: an image is a path, not broken`); }
 			ok((await page.locator('#dProb .dbud').innerText()).includes('≈500 tokens') && (await page.getAttribute('#dProb .dbud', 'title')).includes('2,000 characters'), `[${tag}] docs: the budget reads as estimated tokens, exact characters in the tooltip`);
 			ok(await page.evaluate(() => [...document.querySelectorAll('#dD .dband[data-band="ticket"] .bn')].every((b) => b.textContent === 'Picked per ticket')), `[${tag}] docs: the ticket band reads Picked per ticket`);
+			{ // UI-77: skills are a pointer band of their own (last), outside the budget: a size, never "too big", never counted in the ticket's row
+				const sr = page.locator('#dD .dband[data-band="skill"] [data-n="d:skills/review/SKILL.md"]');
+				ok((await page.locator('#dD .dband[data-band="skill"] .bn').innerText()) === 'Skills' && (await sr.getAttribute('class')).includes(' sk'), `[${tag}] docs: the Skills band lists the ticket's skill`);
+				ok(!(await sr.innerText()).includes('too big') && !(await sr.locator('.szw.big').count()) && (w <= 700 || (await sr.innerText()).includes('not inlined')), `[${tag}] docs: a skill bigger than the budget is not "too big": ${await sr.innerText()}`);
+				ok((await page.locator('#dD .dband:last-child').getAttribute('data-band')) === 'skill', `[${tag}] docs: the Skills band comes last`);
+				await page.click('[data-dsel="t:API-2"]'); await page.waitForSelector('#dT .dctx .dskh');
+				ok((await page.locator('#dT .dctx .dskh').innerText()).startsWith('Skills') && (await page.locator('#dT .dsk .dcard').innerText()).includes('skills/review/SKILL.md') && !(await page.locator('#dT .cbar i').evaluateAll((xs) => xs.some((x) => (x.title || '').includes('SKILL')))), `[${tag}] docs: API-2's preview lists its skill under Skills, outside the budget bar`);
+				await noOverflow('docs preview with skills');
+			}
 			await page.click('[data-dsel="t:UI-2"]');
 			await page.waitForSelector('#dT .dctx h3');
 			const ctx = await page.locator('#dT .dctx').innerText();
