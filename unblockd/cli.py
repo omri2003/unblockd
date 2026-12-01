@@ -204,8 +204,9 @@ class Remote:
 	def claim_next(self, agent, profile=None, note="", principal=None, branch=None, wait_s=0, session=None):  # the server answers with the reason when empty
 		return self.claim(agent, profile=profile, note=note, principal=principal, branch=branch, wait_s=wait_s, session=session)
 	def heartbeat(self, tid, agent, note="", principal=None, until=None, session=None): return self._call("POST", f"/tickets/{tid}/heartbeat", {"agent": agent, "note": note, "principal": principal, "until": until, **_ses(session)})
-	def release(self, tid, agent, reason="", principal=None, missing="", why="", request_id=None, session=None):
-		return self._call("POST", f"/tickets/{tid}/release", {"agent": agent, "reason": reason, "principal": principal, "missing": missing, "why": why, "request_id": request_id, **_ses(session)})
+	def release(self, tid, agent, reason="", principal=None, missing="", why="", request_id=None, session=None, outcome=None):
+		return self._call("POST", f"/tickets/{tid}/release", {"agent": agent, "reason": reason, "principal": principal, "missing": missing, "why": why, "request_id": request_id, **_ses(session),
+		                                                      **({"outcome": outcome} if outcome else {})})
 	def ask(self, tid, agent, question, request_id=None): return self._call("POST", f"/tickets/{tid}/ask", {"agent": agent, "question": question, "request_id": request_id})
 	def answer(self, tid, by, text): return self._call("POST", f"/tickets/{tid}/answer", {"by": by, "text": text})
 	def reject(self, tid, by, reason): return self._call("POST", f"/tickets/{tid}/reject", {"by": by, "reason": reason})
@@ -213,11 +214,11 @@ class Remote:
 	def add_note(self, tid, by, text, kind="note", pin=False, reply_to=None, supersedes=None, request_id=None):
 		return self._call("POST", f"/tickets/{tid}/notes", {"by": by, "text": text, "kind": kind, "pin": pin, "reply_to": reply_to, "supersedes": supersedes, "request_id": request_id})
 	def complete(self, tid, agent, summary, files=None, refs=None, handoff=None, principal=None, request_id=None, followup=None, session=None, closes=None, touched=None, usage=None,
-	             tests=None, images=None, not_verified=None):
+	             tests=None, images=None, not_verified=None, worked_minutes=None):
 		return self._call("POST", f"/tickets/{tid}/complete", {"agent": agent, "summary": summary, "files": files, "refs": refs, "handoff": handoff, "principal": principal, "request_id": request_id,
 		                                                       **({"followup": followup} if followup is not None else {}), **_ses(session), **({"closes": closes} if closes else {}), **({"touched": touched} if touched is not None else {}),
 		                                                       **({"usage": usage} if usage is not None else {}),
-		                                                       **{k: v for k, v in (("tests", tests), ("images", images), ("not_verified", not_verified)) if v is not None}})
+		                                                       **{k: v for k, v in (("tests", tests), ("images", images), ("not_verified", not_verified), ("worked_minutes", worked_minutes)) if v is not None}})
 	def context(self, tid): return self._call("GET", f"/tickets/{tid}/context")
 	def knowledge(self): return self._call("GET", "/knowledge")
 	def read_doc(self, path): return self._call("GET", "/doc", path=path)
@@ -402,6 +403,7 @@ def main(argv: list[str] | None = None) -> int:
 		if name == "release":
 			x.add_argument("--missing", default="", help="a tool you need and do not have")
 			x.add_argument("--why", default="", help="with --missing: one line on what you needed it for")
+			x.add_argument("--outcome", choices=("stuck", "failed_check", "handoff"), help="stuck = could not do it, failed_check = a test or gate failed, handoff = given on on purpose")
 		x.add_argument("--principal", default=pr, help="same as claim (default: env UNBLOCKD_PRINCIPAL)" + ("; only used by --next" if name == "ask" else ""))
 		if name != "heartbeat":
 			x.add_argument("--request-id", help="a fresh id for this write: a retry with the same id changes nothing and answers already: true")
@@ -414,6 +416,7 @@ def main(argv: list[str] | None = None) -> int:
 	cp.add_argument("--touched", action="append", help="a path you really edited (repeatable): ones outside the ticket's touches, or in another doing ticket's, are warned about")
 	cp.add_argument("--closes", action="append", help="another open ticket this work also finished: it goes to done under this one (repeatable; all or nothing)")
 	cp.add_argument("--usage", help="JSON {input, output, cache_read?, cache_write?, model?, source, from?, to?}: token counters MEASURED by a hook, orchestrator or person (usage-from-transcript prints one); never estimate")
+	cp.add_argument("--worked-minutes", type=int, help="how long the work took, when the claim also covered waiting (default: from your first heartbeat)")
 	cp.add_argument("--test", action="append", help="evidence: a command and its last line, e.g. 'python -m unittest -> OK' (repeatable)")
 	cp.add_argument("--image", action="append", help="evidence: a screenshot path (repeatable)")
 	cp.add_argument("--not-verified", action="append", help="what you did not check (repeatable; \"\" = nothing left unverified)")
@@ -580,12 +583,12 @@ def main(argv: list[str] | None = None) -> int:
 			if box:
 				out = {**out, "inbox": box}
 		elif a.cmd == "release":
-			out = s.release(a.id, a.agent, a.reason, a.principal, missing=a.missing, why=a.why, request_id=a.request_id, session=ses)
+			out = s.release(a.id, a.agent, a.reason, a.principal, missing=a.missing, why=a.why, request_id=a.request_id, session=ses, outcome=a.outcome)
 		elif a.cmd == "ask":
 			out = s.ask(a.id, a.agent, a.question, request_id=a.request_id)
 		elif a.cmd == "complete":
 			out = s.complete(a.id, a.agent, a.summary, files=a.file, refs=a.ref, handoff=a.handoff, principal=a.principal, request_id=a.request_id, session=ses,
-			                 tests=a.test, images=a.image, not_verified=a.not_verified,
+			                 tests=a.test, images=a.image, not_verified=a.not_verified, worked_minutes=a.worked_minutes,
 			                 **({"closes": a.closes} if a.closes else {}), **({"touched": a.touched} if a.touched else {}), **({"followup": json.loads(a.followup)} if a.followup else {}),
 			                 **({"usage": _json_arg("--usage", a.usage)} if a.usage else {}))
 		elif a.cmd == "agents-md":

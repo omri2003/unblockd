@@ -214,6 +214,10 @@ complete(id, agent, summary)   or   release(id, agent, reason)
   --transcript SESSION.jsonl [--since ISO] [--until ISO]` prints the same JSON for any Claude Code-shaped transcript; otherwise pass
   `--usage` with your own measured counters and your own `source`. Not verified against a live Claude Code session: whether
   `updatedInput` is applied when the hook sets no `permissionDecision` (the hook leaves permissions to your normal flow).
+- **Release outcome and work time** (AI-40): `release(..., outcome=stuck|failed_check|handoff)` (MCP arg, CLI `--outcome`, REST body
+  key, `Remote.release`) is logged on the `release` event; a `handoff` is not a failed attempt (`previous_attempts`, the 3-failures
+  stuck rule leave it out; the others carry `release_outcome`). `complete(..., worked_minutes=N)` (CLI `--worked-minutes`) logs how
+  long the work took when the claim also covered waiting; without it the Agents panel counts from the first heartbeat.
 - **Evidence** (CORE-23): `complete(..., tests=["python -m unittest -> OK (412 tests)"], images=["shots/after.png"], not_verified=["a real
   Docker host"])` (MCP args, CLI `--test` / `--image` / `--not-verified` (repeatable; `--not-verified ""` = nothing left unverified),
   REST body keys, `Remote.complete`) stores them in `result`; a dependent ticket's `upstream` carries `not_verified`. On a board with
@@ -600,7 +604,7 @@ status, ring = pillar, size = how much is waiting on it.
 Keyboard: `Ctrl/Cmd+K` command palette (jump to a ticket by id or title, new ticket, switch view or board, Needs you, and the open ticket's status and priority), `/` search, `l` columns or list, `g` Board/Graph, `d` Docs, `n` new, `i` Needs you, `Shift+B` board switcher, `p` priority, `j`/`k` move, `Enter` open,
 `t` theme, `?` shortcuts, `Esc` close. The ⚙ button sets theme (System / Light / Dark), density
 (Comfortable / Compact) and the "While you were away" digest, per browser. The digest itself is grouped by the server (`GET digest`), so every device and teammate sees the same rows for the same window; its bar picks the window: **Last visit** (when this browser last dismissed it; the default), **24 h** or **Since Mon** (Monday 00:00 your time). A browser opening the board for the first time starts counting then and shows nothing yet. On a board with 2+ human owners it also has **I am** (one of them, or Not set): the web UI then sends that name as `by` on answer, reject, accept, notes and split, so the signed body note and the activity log say who clicked instead of `human`, and the Filters panel gets **Mine** (tickets you own, or that an agent claimed or finished for you; link param `me=1`). It is a label you pick, not a login.
-**Agents** (header button, labelled `Agents · N live` while claims are held) shows, per agent profile over 7 or 30 days, tickets finished, median time to finish, stuck rate (expired + released claims, flagged at 30% or more), splits and who is working now.
+**Agents** (header button, labelled `Agents · N live` while claims are held) shows, per agent profile over 7 or 30 days, tickets finished, median work time (from the worker's first heartbeat, else its claim, to complete; or the `worked_minutes` it passed to `complete`), stuck rate (expired claims + releases with outcome `stuck` or none, flagged at 30% or more), failed checks and handoffs (`failed_check`: a test or gate failed; `handoff`: given on on purpose), splits and who is working now. Claims on a ticket that has children (a lead holding its epic while other agents work the children) count in no profile; a line under the table says how many were left out (AI-40).
 
 ### Lean worker context (fewer tokens per claim)
 

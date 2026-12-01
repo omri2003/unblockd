@@ -384,7 +384,7 @@ kbd{font-family:var(--mono);font-size:.82rem;background:var(--sunk);border:1px s
 #apanel .sbody{width:min(660px,calc(100vw - 32px));gap:8px} .astat{width:100%;border-collapse:collapse;font-size:.88rem;font-variant-numeric:tabular-nums}
 .astat th{font-size:.74rem;color:var(--muted);font-weight:700;text-align:right;padding:0 6px 5px;vertical-align:bottom} .astat td{text-align:right;padding:6px;border-top:1px solid var(--line);vertical-align:top}
 .astat th:first-child,.astat td:first-child{text-align:left;padding-left:0} .astat td:first-child b{display:block} .astat .nm{display:block;font-size:.76rem;color:var(--muted);font-weight:400;overflow-wrap:anywhere}
-.astat td.warn{color:var(--amber);background:var(--amber-soft);font-weight:700} .astat .sub2{display:block;font-size:.72rem;color:var(--muted);font-weight:400}
+.astat td.warn{color:var(--amber);background:var(--amber-soft);font-weight:700} .astat .sub2{display:block;font-size:.72rem;color:var(--muted);font-weight:400} .astat .sub3{display:block}
 .nsug{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:6px 0 0;font-size:.8rem;color:var(--muted)} .nsg{font:inherit;font-size:.8rem;border:1px dashed var(--line);border-radius:999px;padding:2px 9px;background:var(--surface);color:var(--ink);cursor:pointer} .nsg:hover{border-color:var(--jade);border-style:solid}
 .aptabs{margin:0 0 4px} .tlbox{border:1px solid var(--line);border-radius:8px;padding:8px 10px;display:grid;gap:6px} .tlbox h4{margin:0;display:flex;justify-content:space-between;align-items:baseline;font-size:.9rem} .tlbox h4 span{font-size:.76rem;color:var(--muted);font-weight:400}
 .tls{display:flex;flex-wrap:wrap;gap:5px} .tl{font:inherit;font-family:var(--mono);font-size:.76rem;border:1px solid var(--line);border-radius:6px;padding:2px 8px;background:var(--paper);color:var(--muted);cursor:pointer}
@@ -1718,16 +1718,22 @@ let AP={days:store.get('agentDays',7),ev:null,err:'',tab:pickOf(store.get('agent
 const profOf=a=>(CFG.agents||[]).map(p=>p.name).filter(p=>a===p||a.startsWith(p+'-')).sort((x,y)=>y.length-x.length)[0]||'Not in a profile';
 const median=a=>{const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length?s.length%2?s[m]:(s[m-1]+s[m])/2:null;}; // check: median([3,1,2])===2, median([1,2,3,10])===2.5, median([])===null
 const dur=ms=>ms==null?'–':ms<6e4?'<1 min':ms<36e5?`${Math.round(ms/6e4)} min`:ms<1728e5?`${(ms/36e5).toFixed(1)} h`:`${(ms/864e5).toFixed(1)} d`; // check: dur(42*6e4)==='42 min', dur(3.1*36e5)==='3.1 h'
-function agentStats(ev){ // ev oldest first. check: claim t0, complete t0+30min, same ticket+agent -> d=[30 min]; release or expired -> stuck++ only if that claim was seen in range (else rate could pass 100%), no duration
-  const P={},open=new Map(),g=a=>P[profOf(a)]??={names:new Set(),fin:0,claims:0,stuck:0,split:0,now:0,d:[]};
-  for(const e of ev){ if(!e.agent) continue; const r=g(e.agent),k=e.ticket+'\0'+e.agent; r.names.add(e.agent);
-    if(e.event==='claim'){r.claims++;open.set(k,Date.parse(e.ts));}
-    else if(e.event==='complete'){r.fin++;if(open.has(k))r.d.push(Date.parse(e.ts)-open.get(k));open.delete(k);}
-    else if(e.event==='release'||e.event==='expired'){if(open.has(k))r.stuck++;open.delete(k);}
+function agentStats(ev){ // ev oldest first (AI-40). check: claim t0, first heartbeat t0+25min, complete t0+55min -> d=[30 min]; complete worked_minutes:20 -> d=[20 min];
+  // release outcome failed_check -> failed, handoff -> hand, stuck / none / expired -> stuck (only if that claim was seen in range, else the rate could pass 100%);
+  // a claim on a ticket with children (a lead holding its epic while sub-agents work) counts in no profile: lead++ only
+  const P={},open=new Map(),par=new Set(T.filter(t=>t.children?.length).map(t=>t.id)),g=a=>P[profOf(a)]??={names:new Set(),fin:0,claims:0,stuck:0,failed:0,hand:0,split:0,now:0,d:[]};
+  let lead=0;
+  for(const e of ev){ if(!e.agent) continue; const k=e.ticket+'\0'+e.agent;
+    if(par.has(e.ticket)&&e.event!=='split'){ if(e.event==='claim') lead++; continue; }
+    const r=g(e.agent); r.names.add(e.agent);
+    if(e.event==='claim'){r.claims++;open.set(k,{c:Date.parse(e.ts),hb:null});}
+    else if(e.event==='heartbeat'){const o=open.get(k); if(o&&o.hb==null) o.hb=Date.parse(e.ts);}
+    else if(e.event==='complete'){r.fin++;const o=open.get(k); if(Number.isInteger(e.worked_minutes)) r.d.push(e.worked_minutes*6e4); else if(o) r.d.push(Date.parse(e.ts)-(o.hb??o.c)); open.delete(k);}
+    else if(e.event==='release'||e.event==='expired'){if(open.has(k)) e.outcome==='failed_check'?r.failed++:e.outcome==='handoff'?r.hand++:r.stuck++; open.delete(k);}
     else if(e.event==='dropped') open.delete(k);
     else if(e.event==='split') r.split++; }
-  for(const t of T) if(t.claim){const r=g(t.claim.agent);r.names.add(t.claim.agent);r.now++;}
-  return Object.entries(P).sort(([a],[b])=>a.localeCompare(b));
+  for(const t of T) if(t.claim){ if(par.has(t.id)){lead++;continue;} const r=g(t.claim.agent);r.names.add(t.claim.agent);r.now++;}
+  return {rows:Object.entries(P).sort(([a],[b])=>a.localeCompare(b)),lead};
 }
 async function loadAgents(){
   const my=++apTok; AP.ev=null; AP.err=''; renderAgents();
@@ -1736,15 +1742,15 @@ async function loadAgents(){
   renderAgents();
 }
 function renderAgents(){
-  const rows=AP.ev?agentStats(AP.ev):[], seg=`<div class="seg" id="apRange" data-l="Range" role="group" aria-label="Range">${chipsHtml([[7,'7 days'],[30,'30 days']],AP.days,'aprange')}</div>`;
+  const st=AP.ev?agentStats(AP.ev):{rows:[],lead:0},rows=st.rows, seg=`<div class="seg" id="apRange" data-l="Range" role="group" aria-label="Range">${chipsHtml([[7,'7 days'],[30,'30 days']],AP.days,'aprange')}</div>`;
   const since=Date.now()-AP.days*864e5, UG={}; // AI-65: per profile, tickets finished in range with measured usage
   for(const t of T){const u=t.result?.usage,at=Date.parse(t.result?.at||''); if(!u||u.input==null||!(at>=since)) continue;
     const g=UG[profOf(t.result.by||'')]??={i:[],o:[]}; g.i.push((u.input||0)+(u.cache_read||0)+(u.cache_write||0)); g.o.push(u.output||0);}
   const hasU=rows.some(([p])=>UG[p]);
   const body=AP.err?`<p class="hint">Could not load activity: ${esc(AP.err)}</p>`:!AP.ev?ldHtml('Reading agent activity'):!rows.length?`<p class="hint">No agent activity in the last ${AP.days} days. Claims, completions and splits by agents show up here once they happen.</p>`
-    :`<table class="astat"><thead><tr><th>Profile</th><th>Finished</th><th title="Claim to complete, same ticket and agent">Median to finish</th><th title="(expired + released) / claims. 30% or more: tickets too big or instructions weak">Stuck rate</th><th>Splits</th><th>Working now</th>${hasU?'<th title="Median per finished ticket with measured token usage (from a hook or the orchestrator, never the agent). Input counts fresh input plus cache reads and writes">Median tokens</th>':''}</tr></thead><tbody>${rows.map(([p,r])=>{
+    :`<table class="astat"><thead><tr><th>Profile</th><th>Finished</th><th title="First heartbeat (else the claim) to complete, same ticket and agent; or the minutes the worker reported">Median work time</th><th title="(expired + released as stuck) / claims. A failed check or a handoff is not stuck. 30% or more: tickets too big or instructions weak">Stuck rate</th><th title="Released because a test or gate failed, or handed on on purpose">Failed checks, handoffs</th><th>Splits</th><th>Working now</th>${hasU?'<th title="Median per finished ticket with measured token usage (from a hook or the orchestrator, never the agent). Input counts fresh input plus cache reads and writes">Median tokens</th>':''}</tr></thead><tbody>${rows.map(([p,r])=>{
       const rate=r.claims?r.stuck/r.claims:null, bad=rate!=null&&rate>=.3;
-      return `<tr><td><b>${esc(p)}</b><span class="nm" title="${esc([...r.names].sort().join(', '))}">${r.names.size} ${r.names.size===1?'worker':'workers'}</span></td><td>${r.fin}</td><td>${dur(median(r.d))}</td><td${bad?' class="warn" title="30% or more of claims ended stuck: split the tickets or tighten the instructions"':''}>${rate==null?'–':(bad?'⚠ ':'')+Math.round(rate*100)+'%'}<span class="sub2">${r.stuck} of ${r.claims}</span></td><td>${r.split}</td><td>${r.now}</td>${hasU?`<td>${UG[p]?`${tk(median(UG[p].i))} in · ${tk(median(UG[p].o))} out<span class="sub2">${UG[p].i.length} measured</span>`:'–'}</td>`:''}</tr>`;}).join('')}</tbody></table>`;
+      return `<tr><td><b>${esc(p)}</b><span class="nm" title="${esc([...r.names].sort().join(', '))}">${r.names.size} ${r.names.size===1?'worker':'workers'}</span></td><td>${r.fin}</td><td>${dur(median(r.d))}</td><td${bad?' class="warn" title="30% or more of claims ended stuck: split the tickets or tighten the instructions"':''}>${rate==null?'–':(bad?'⚠ ':'')+Math.round(rate*100)+'%'}<span class="sub2">${r.stuck} of ${r.claims}</span></td><td>${r.failed||r.hand?[r.failed&&`${r.failed} failed ${r.failed===1?'check':'checks'}`,r.hand&&`${r.hand} handed off`].filter(Boolean).map(x=>`<span class="sub3">${x}</span>`).join(''):'–'}</td><td>${r.split}</td><td>${r.now}</td>${hasU?`<td>${UG[p]?`${tk(median(UG[p].i))} in · ${tk(median(UG[p].o))} out<span class="sub2">${UG[p].i.length} measured</span>`:'–'}</td>`:''}</tr>`;}).join('')}</tbody></table>${st.lead?`<p class="hint">${st.lead} ${st.lead===1?'claim':'claims'} on parent tickets (a lead holding its epic while other agents work the children) not counted.</p>`:''}`;
   const tabs=`<div class="seg aptabs" id="apTab" role="group" aria-label="Agents panel">${chipsHtml([['stats','Activity'],['tools','Profiles and tools']],AP.tab,'aptab')}</div>`;
   $('abody').innerHTML=tabs+(AP.tab==='tools'?toolsHtml():seg+body);slideAll($('abody'));
 }

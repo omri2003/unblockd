@@ -295,6 +295,8 @@ def _field_problem(k: str, v) -> str:
 
 
 OUTCOMES = {"expired": "expired", "release": "released", "rejected": "rejected"}  # activity events that end an attempt badly
+RELEASE_OUTCOMES = ("stuck", "failed_check", "handoff")  # release(outcome=), AI-40: handoff = given on on purpose (not a failed attempt)
+WORKED_MAX = 10_080  # complete(worked_minutes=) at most a week
 
 
 def _short_list(v) -> bool:
@@ -795,7 +797,7 @@ class Store:
 		if before is not None:
 			txt = lambda v: None if v is None else (lambda s: s if len(s) <= CONFIG_DIFF_MAX else s[:CONFIG_DIFF_MAX] + "...")(json.dumps(v, ensure_ascii=False, sort_keys=True))
 			diff = {k: {"before": txt(before.get(k)), "after": txt(raw.get(k))} for k in sorted(set(before) | set(raw)) if before.get(k) != raw.get(k)}
-		self._log("config", None, by, note, changes=diff)
+		self._log("config", None, by, note, changes=diff or None)
 
 	@staticmethod
 	def settings_sha(raw: dict | None) -> str:
@@ -2035,12 +2037,11 @@ class Store:
 	def _save_claims(self, claims: dict) -> None:
 		self.backend.save_claims(claims)
 
-	def _log(self, event: str, tid: str | None, agent: str | None, note: str = "", principal: str | None = None, changes: dict | None = None) -> None:
+	def _log(self, event: str, tid: str | None, agent: str | None, note: str = "", principal: str | None = None, **extra) -> None:
 		line = {"ts": _now(), "event": event, "ticket": tid, "agent": agent, "note": note[:500]}
 		if principal:
 			line["principal"] = principal
-		if changes:
-			line["changes"] = changes  # config events: {key: {before, after}} (database boards have no git history to read it from)
+		line.update({k: v for k, v in extra.items() if v is not None})  # release outcome, complete worked_minutes (AI-40); config changes {key: {before, after}}
 		self.backend.append_event(line, self._locked, ACTIVITY_MAX)
 		if not getattr(self, "_held", False):
 			self._prune_history()
@@ -2582,9 +2583,11 @@ class Store:
 		return self.get(tid)
 
 	def attempts(self, tid: str, limit: int | None = None) -> list[dict]:
-		"""Failed claims on a ticket, newest first, from the activity log: [{agent, outcome: expired|released|rejected, at, note}]."""
-		out = [{"agent": e["agent"], "outcome": OUTCOMES[e["event"]], "at": e["ts"], "note": e["note"]}
-		       for e in self.activity(tid, limit=1_000_000) if e["event"] in OUTCOMES]
+		"""Failed claims on a ticket, newest first, from the activity log: [{agent, outcome: expired|released|rejected, at, note,
+		release_outcome?: stuck|failed_check}]. A release with outcome handoff was given on on purpose, not failed: left out (AI-40)."""
+		out = [{"agent": e["agent"], "outcome": OUTCOMES[e["event"]], "at": e["ts"], "note": e["note"],
+		        **({"release_outcome": e["outcome"]} if e["event"] == "release" and e.get("outcome") else {})}
+		       for e in self.activity(tid, limit=1_000_000) if e["event"] in OUTCOMES and e.get("outcome") != "handoff"]
 		return out[:limit]
 
 	def failing(self, n: int = 3) -> dict[str, list[dict]]:
@@ -2600,7 +2603,7 @@ class Store:
 				continue
 			if e["event"] == "answered" or (e["event"] == "note" and not self.profile_of(e["agent"] or "") and (tid, e["agent"]) not in claimers):
 				closed.add(tid)
-			elif e["event"] in OUTCOMES:
+			elif e["event"] in OUTCOMES and e.get("outcome") != "handoff":
 				out.setdefault(tid, []).append({"agent": e["agent"], "outcome": OUTCOMES[e["event"]], "at": e["ts"], "note": e["note"]})
 		return {t: a for t, a in out.items() if len(a) >= n}
 
@@ -2819,11 +2822,16 @@ class Store:
 		return {**t, **info, **({"warnings": t.get("warnings", []) + warn} if warn else {})}
 
 	def release(self, tid: str, agent: str, reason: str = "", principal: str | None = None, missing: str = "", why: str = "",
-	            request_id: str | None = None, session: str | None = None) -> dict:
+	            request_id: str | None = None, session: str | None = None, outcome: str | None = None) -> dict:
 		"""Give a claimed ticket back: claim ends, ticket returns to todo. missing = a tool the worker needs and does not have (why = one
 		line on what it needed it for): recorded in `needs` with the worker's profile, as a pinned warning note, shown in Needs you; workers
-		of that profile skip the ticket until a human clears `needs`."""
+		of that profile skip the ticket until a human clears `needs`.
+		outcome (AI-40) = stuck (could not do it) | failed_check (a test / gate failed) | handoff (given on on purpose, e.g. to a person):
+		logged on the release event; the Agents panel counts only stuck (and no outcome) as stuck, and a handoff is not a failed attempt."""
 		missing, why = (missing or "").strip(), (why or "").strip()
+		if outcome is not None and outcome not in RELEASE_OUTCOMES:
+			raise TicketError(f"outcome must be one of {', '.join(RELEASE_OUTCOMES)}: stuck = could not do it, failed_check = a test or gate failed, "
+			                  "handoff = given on on purpose (to a person or another ticket)")
 		if missing and not why:
 			raise TicketError("release(missing=...) needs `why`: one line on what you needed the tool for")
 		if len(missing) > 100 or len(why) > 300:
@@ -2848,7 +2856,7 @@ class Store:
 				               [{"tool": missing, "why": why, "profile": prof, "by": agent, "at": _now()}]
 				_append_note(raw, agent, f"Needs tool `{missing}`: {why}", strict=False, kind="warning", pinned=True)
 			self._write(raw)
-			self._log("release", tid, agent, reason + (f" (missing tool {missing})" if missing else ""), c.get("principal"))
+			self._log("release", tid, agent, reason + (f" (missing tool {missing})" if missing else ""), c.get("principal"), outcome=outcome)
 			self._record_request(agent, request_id, "release", tid)
 		late: list[dict] = []
 		clash: list[str] = []
@@ -3021,7 +3029,7 @@ class Store:
 	             refs: list[str] | None = None, handoff: str | None = None, principal: str | None = None, request_id: str | None = None,
 	             followup: dict | None = None, session: str | None = None, closes: list[str] | None = None,
 	             touched: list[str] | None = None, usage: dict | None = None, tests: list[str] | None = None, images: list[str] | None = None,
-	             not_verified: list[str] | None = None) -> dict:
+	             not_verified: list[str] | None = None, worked_minutes: int | None = None) -> dict:
 		"""Finish a claimed ticket: status done (or review when the board's `review` is on), summary appended to the body (dated, signed).
 		Also stored as `result` {summary, files, refs, handoff, by, at}: files = paths changed, refs = PR / commit / URL, handoff = what a
 		downstream ticket must know. `result.principal` = the human the claim was made for (copied from the claim). Tickets that wait on this one get it in their context() as `upstream`.
@@ -3036,12 +3044,15 @@ class Store:
 		usage = {input, output, cache_read?, cache_write?, model?, source, from?, to?} (AI-65): token counters MEASURED outside the model
 		(a Claude Code hook summing the transcript, an orchestrator, a person), stored as result.usage; a worker never guesses it.
 		tests = ["<command> -> <its last line>"], images = [screenshot paths], not_verified = [what was not checked] (CORE-23): stored in
-		`result` when given; required on a board with require_evidence (tests or images, and not_verified, [] allowed)."""
+		`result` when given; required on a board with require_evidence (tests or images, and not_verified, [] allowed).
+		worked_minutes (AI-40) = how long the work itself took, when the claim also covered waiting: logged on the complete event."""
 		_check_result_input("complete", summary, files, refs, handoff)
 		closes = _closes_input(tid, closes)
 		if touched is not None:
 			_check_result_input("complete", summary, touched, None, None)
 			touched = list(dict.fromkeys(x.strip() for x in touched if x.strip()))
+		if worked_minutes is not None and not (type(worked_minutes) is int and 0 <= worked_minutes <= WORKED_MAX):
+			raise TicketError(f"worked_minutes must be a whole number of minutes, 0 to {WORKED_MAX}: how long the work took (leave it out to count from your first heartbeat)")
 		not_verified = None if not_verified is None else [x for x in not_verified if x != "" and not (isinstance(x, str) and not x.strip())] if isinstance(not_verified, list) else not_verified
 		for name, v in (("tests", tests), ("images", images), ("not_verified", not_verified)):
 			if v is not None and not _short_list(v):
@@ -3090,7 +3101,7 @@ class Store:
 				if fu and self._exists(fu["id"]):
 					self.backend.delete(fu["id"])
 				raise
-			self._log("complete", tid, agent, summary, c.get("principal"))
+			self._log("complete", tid, agent, summary, c.get("principal"), worked_minutes=worked_minutes)
 			if shut:
 				self._shut(tid, shut, status, summary.strip(), result, agent)
 			if fu:
