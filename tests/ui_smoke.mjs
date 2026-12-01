@@ -224,7 +224,11 @@ try {
 			if (rt.owner === 'Me') { await page.evaluate((i) => fetch('/api/tickets/' + i, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ owner: 'Claude' }) }), id); rt.owner = 'Claude'; await refresh(); }
 			await page.focus(card); await page.keyboard.press('o'); await page.waitForFunction((i) => fetch('/api/tickets/' + i).then((r) => r.json()).then((t) => t.owner === 'Me'), id);
 			await page.click('#toasts button:has-text("Undo")'); await page.waitForFunction(([i, o]) => fetch('/api/tickets/' + i).then((r) => r.json()).then((t) => t.owner === o), [id, rt.owner]);
-			await page.focus(card); await page.keyboard.press('e'); await visible('#editForm #f-title', 'edit form from e');
+			for (let i = 0; i < 3; i++) { // Undo's refresh may redraw the card between focus and key: the key then goes nowhere, so focus again
+				await page.focus(card); await page.keyboard.press('e');
+				if (await page.locator('#editForm #f-title').first().waitFor({ timeout: 1500 }).then(() => true, () => false)) break;
+			}
+			await visible('#editForm #f-title', 'edit form from e');
 			ok(await page.locator('#f-title').inputValue() === rt.title, `[${tag}] UI-7: e opens the edit form of the focused card`);
 			await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); // form -> ticket -> closed
 			await page.evaluate((s) => document.querySelector(s).click(), card); await visible('#drawer #dTitle', 'drawer');
