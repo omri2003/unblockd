@@ -57,6 +57,7 @@ DEFAULT_CONFIG = {
 	"use_skills": [],  # registry names every ticket on the board gets
 	"use_mcp": [],
 	"strict_sessions": False,  # True: a heartbeat / complete / release from ANOTHER session of the claim's worker name is refused, not just warned (CORE-88)
+	"require_evidence": False,  # CORE-23: true (or {"exempt_tags": [...]}, default ["no-evidence"]) = complete() needs tests or images + not_verified
 	"review": False,  # True: complete() lands the ticket in status "review" (still open, blocks dependents) until a human sets done
 	"context_budget": 60_000,  # characters of docs inlined into a ticket's context; the rest is listed
 	# What a new ticket must look like. None = anything goes. Agents are refused (every problem listed), humans get `warnings`.
@@ -167,15 +168,16 @@ FIELDS = {
 	"mcp": ([], lambda v: isinstance(v, list) and len(v) <= 20 and all(isinstance(x, str) and 0 < len(x) <= 100 for x in v)),
 	# what complete() produced, for reviewers and downstream tickets (context().upstream): {summary, files, refs, handoff, by, at}
 	"result": (None, lambda v: v is None or (isinstance(v, dict) and set(v) <= RESULT_KEYS and isinstance(v.get("summary"), str)
-	                                          and all(_short_list(v.get(k, [])) for k in ("files", "refs")) and isinstance(v.get("handoff", ""), str) and len(v.get("handoff", "")) <= 2000
+	                                          and all(_short_list(v.get(k, [])) for k in ("files", "refs", "tests", "images", "not_verified")) and isinstance(v.get("handoff", ""), str) and len(v.get("handoff", "")) <= 2000
 	                                          and isinstance(v.get("usage", {}), dict))),
 }
 
 
-RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage"}  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
+RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified"}  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
 CLOSES_MAX = 20  # tickets one complete(closes=) may close (AI-57)
 USAGE_KEYS = {"input", "output", "cache_read", "cache_write", "model", "source", "from", "to"}  # complete(usage=) (AI-65)
 USAGE_COUNTERS = ("input", "output", "cache_read", "cache_write")
+EVIDENCE_EXEMPT = "no-evidence"  # the tag that exempts a ticket when require_evidence is true (CORE-23)
 FOLLOWUP_KEYS = {"title", "done_when", "blocked_by", "body", "priority", "touches"}  # what complete(followup=) takes; the rest is copied (AI-60)
 LIST_IDS_MAX = 200  # list(ids=): a pasted plan or review, not a board dump
 
@@ -347,6 +349,10 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 		raise TicketError(f"{CONFIG_FILE}: strict_sessions must be true or false")
 	if not isinstance(cfg["review"], bool):
 		raise TicketError(f"{CONFIG_FILE}: review must be true or false")
+	ev = cfg["require_evidence"]
+	if not (isinstance(ev, bool) or (isinstance(ev, dict) and set(ev) <= {"exempt_tags"} and isinstance(ev.get("exempt_tags", []), list)
+	                                 and all(isinstance(x, str) and TAG_RE.match(x) for x in ev.get("exempt_tags", [])))):
+		raise TicketError(f"{CONFIG_FILE}: require_evidence must be true, false or {{\"exempt_tags\": [\"docs\"]}} (lowercase tags whose tickets need no evidence)")
 	if cfg["architecture"] is not None and not isinstance(cfg["architecture"], str):
 		raise TicketError(f"{CONFIG_FILE}: architecture must be a repo folder like \"docs/arch\" or null")
 	if cfg["wip_limit"] is not None and not (type(cfg["wip_limit"]) is int and cfg["wip_limit"] > 0):
@@ -692,9 +698,31 @@ class Store:
 		c = self.config
 		return {"schema": c.get("schema"), "agent_tickets": c.get("agent_tickets", "open"), "review": bool(c.get("review")),
 		        "claim_gate": c.get("claim_gate"),
+		        "require_evidence": (None if (ex := self.evidence_exempt()) is None else {"exempt_tags": ex}),
 		        "humans": [o["name"] for o in c["owners"] if o.get("kind") == "human"],
 		        "limits": {"fields": LIMITS, "note_kinds": list(NOTE_KINDS_ADD), "question_chars": QUESTION_MAX,
 		                   "summary_chars": SUMMARY_MAX, "handoff_chars": 2000, "notes_per_ticket": NOTES_MAX}}
+
+	def evidence_exempt(self) -> list[str] | None:
+		"""CORE-23: None = the board does not require evidence on complete(); else the tags whose tickets are exempt."""
+		ev = self.config.get("require_evidence")
+		if not ev:
+			return None
+		return list(ev.get("exempt_tags", [EVIDENCE_EXEMPT])) if isinstance(ev, dict) else [EVIDENCE_EXEMPT]
+
+	def _check_evidence(self, raw: dict, tests, images, not_verified) -> None:
+		"""Caller holds the lock; before anything changes. On a board with require_evidence: a test line or an image, and a
+		not_verified list (may be empty), unless the ticket carries an exempt tag."""
+		ex = self.evidence_exempt()
+		if ex is None or set(raw.get("tags") or []) & set(ex):
+			return
+		miss = ([] if tests or images else ["tests=[\"<command> -> <its last line>\"] or images=[\"<screenshot path>\"]"])
+		if not_verified is None:
+			miss.append("not_verified=[\"<what you did not check>\"] ([] when you checked everything)")
+		if miss:
+			raise TicketError(f"{raw['id']} not completed: this board requires evidence (require_evidence). Pass {' and '.join(miss)}"
+			                  + (f"; a ticket with nothing to test gets the tag {' or '.join(ex)}" if ex else "")
+			                  + ". CLI: --test / --image / --not-verified (\"\" = nothing left unverified).")
 
 	def worker_tools(self, profile: str | None = None) -> list[str]:
 		"""The MCP tools a worker of `profile` gets: the board's base set (`worker_tools`, default WORKER_TOOLS), minus the profile's
@@ -2992,7 +3020,8 @@ class Store:
 	def complete(self, tid: str, agent: str, summary: str, files: list[str] | None = None,
 	             refs: list[str] | None = None, handoff: str | None = None, principal: str | None = None, request_id: str | None = None,
 	             followup: dict | None = None, session: str | None = None, closes: list[str] | None = None,
-	             touched: list[str] | None = None, usage: dict | None = None) -> dict:
+	             touched: list[str] | None = None, usage: dict | None = None, tests: list[str] | None = None, images: list[str] | None = None,
+	             not_verified: list[str] | None = None) -> dict:
 		"""Finish a claimed ticket: status done (or review when the board's `review` is on), summary appended to the body (dated, signed).
 		Also stored as `result` {summary, files, refs, handoff, by, at}: files = paths changed, refs = PR / commit / URL, handoff = what a
 		downstream ticket must know. `result.principal` = the human the claim was made for (copied from the claim). Tickets that wait on this one get it in their context() as `upstream`.
@@ -3005,18 +3034,27 @@ class Store:
 		touched = the paths the work really edited (CORE-47): stored as result.touched; the ones outside the ticket's touches as
 		result.outside, and the reply warns about them and about any other doing ticket whose touches meet one of them.
 		usage = {input, output, cache_read?, cache_write?, model?, source, from?, to?} (AI-65): token counters MEASURED outside the model
-		(a Claude Code hook summing the transcript, an orchestrator, a person), stored as result.usage; a worker never guesses it."""
+		(a Claude Code hook summing the transcript, an orchestrator, a person), stored as result.usage; a worker never guesses it.
+		tests = ["<command> -> <its last line>"], images = [screenshot paths], not_verified = [what was not checked] (CORE-23): stored in
+		`result` when given; required on a board with require_evidence (tests or images, and not_verified, [] allowed)."""
 		_check_result_input("complete", summary, files, refs, handoff)
 		closes = _closes_input(tid, closes)
 		if touched is not None:
 			_check_result_input("complete", summary, touched, None, None)
 			touched = list(dict.fromkeys(x.strip() for x in touched if x.strip()))
+		not_verified = None if not_verified is None else [x for x in not_verified if x != "" and not (isinstance(x, str) and not x.strip())] if isinstance(not_verified, list) else not_verified
+		for name, v in (("tests", tests), ("images", images), ("not_verified", not_verified)):
+			if v is not None and not _short_list(v):
+				raise TicketError(f"{name} must be a list of short strings (max 50, each up to 300 chars), e.g. "
+				                  + {"tests": '["python -m unittest -> OK (412 tests)"]', "images": '["shots/after-board.png"]', "not_verified": '["a real Docker host"]'}[name])
 		used = _check_usage(usage) if usage is not None else None  # refused before anything changes
 		result = {"summary": summary.strip(), "files": [x.strip() for x in files or []], "refs": [x.strip() for x in refs or []],
-		          "handoff": (handoff or "").strip(), "by": agent, "at": _now(), **({"usage": used} if used else {})}
+		          "handoff": (handoff or "").strip(), "by": agent, "at": _now(), **({"usage": used} if used else {}),
+		          **{k: [x.strip() for x in v] for k, v in (("tests", tests), ("images", images), ("not_verified", not_verified)) if v is not None}}
 		def done():
 			if (seen := self._seen_request(agent, request_id, "complete", tid) or self._repeat(tid, agent, "complete")):
 				return seen
+			self._check_evidence(self._fresh(tid), tests, images, not_verified)  # before the claim is touched (retake writes)
 			c = self._holder(tid, agent, principal, retake=True, session=session)
 			clash[:] = [c["clash"]] if c.get("clash") else []
 			if c.get("principal"):

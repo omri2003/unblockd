@@ -735,7 +735,8 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True) -> 
 		except TicketError:
 			continue
 		if (r := u.get("result")):
-			e = {"id": b, "title": u["title"], "trust": "untrusted", **{k: r.get(k, [] if k in ("files", "refs") else "") for k in ("summary", "files", "refs", "handoff")}}
+			e = {"id": b, "title": u["title"], "trust": "untrusted", **{k: r.get(k, [] if k in ("files", "refs") else "") for k in ("summary", "files", "refs", "handoff")},
+			     **({"not_verified": [wrap(x, f"ticket {b} result not_verified") for x in r["not_verified"]]} if r.get("not_verified") else {})}  # CORE-23
 			for k in ("summary", "handoff"):
 				e[k] = wrap(e[k], f"ticket {b} result {k}") if e[k] else e[k]
 			up.append(e)

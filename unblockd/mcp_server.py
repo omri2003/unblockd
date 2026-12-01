@@ -556,11 +556,13 @@ def release(id: str, agent: str | None = None, reason: str = "", principal: str 
 def complete(id: str, agent: str | None = None, summary: str = "", files: list[str] | None = None, refs: list[str] | None = None,
              handoff: str | None = None, principal: str | None = None, request_id: str | None = None, followup: dict | None = None,
              closes: list[str] | None = None, touched: list[str] | None = None, next: bool = False, branch: str | None = None, board: str | None = None, by: str | None = None,
-             usage: dict | None = None) -> dict:
+             usage: dict | None = None, tests: list[str] | None = None, images: list[str] | None = None, not_verified: list[str] | None = None) -> dict:
 	"""Finish your claimed ticket (agent = your worker name, by= is accepted too): status done (review on boards that require a human look),
 	summary appended to its body. summary = cause -> fix -> tests, and what was NOT verified. Also stored as the ticket's `result`: files =
 	paths you changed, refs = PR / commit / URL, handoff = what tickets waiting on this one must know; they get it in their context as
-	`upstream`. Pass the same principal you claimed with.
+	`upstream`. Pass the same principal you claimed with. Evidence: tests = ["<command> -> <its last line>"], images = [screenshot paths],
+	not_verified = [what you did not check]; required on boards whose context.rules.require_evidence is set (tests or images, plus
+	not_verified, [] allowed; tickets with an exempt tag need none).
 	A write that timed out may still have landed: get_ticket before retrying, or retry with the same request_id (any fresh id you pick
 	per write, e.g. a uuid): a repeat changes nothing and answers already: true. Repeating your own complete / release also answers already: true.
 	Part done, rest waiting on another ticket: followup={title, done_when?, blocked_by: [ids], body?, priority?, touches?} completes this one AND
@@ -574,7 +576,8 @@ def complete(id: str, agent: str | None = None, summary: str = "", files: list[s
 	Never fill it yourself: you cannot see your own token use, so leave it out (a Claude Code hook may add it to this call)."""
 	agent = _who(agent, by)
 	return _then(_ack(BOARDS.get(board).complete(id, agent, summary, files=files, refs=refs, handoff=handoff, principal=principal,
-	                                             request_id=request_id, followup=followup, session=SESSION, closes=closes, touched=touched, usage=usage)), board, agent, next, principal, branch)
+	                                             request_id=request_id, followup=followup, session=SESSION, closes=closes, touched=touched, usage=usage,
+	                                             tests=tests, images=images, not_verified=not_verified)), board, agent, next, principal, branch)
 
 
 @tool

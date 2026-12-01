@@ -214,6 +214,12 @@ complete(id, agent, summary)   or   release(id, agent, reason)
   --transcript SESSION.jsonl [--since ISO] [--until ISO]` prints the same JSON for any Claude Code-shaped transcript; otherwise pass
   `--usage` with your own measured counters and your own `source`. Not verified against a live Claude Code session: whether
   `updatedInput` is applied when the hook sets no `permissionDecision` (the hook leaves permissions to your normal flow).
+- **Evidence** (CORE-23): `complete(..., tests=["python -m unittest -> OK (412 tests)"], images=["shots/after.png"], not_verified=["a real
+  Docker host"])` (MCP args, CLI `--test` / `--image` / `--not-verified` (repeatable; `--not-verified ""` = nothing left unverified),
+  REST body keys, `Remote.complete`) stores them in `result`; a dependent ticket's `upstream` carries `not_verified`. On a board with
+  `require_evidence` (config) a complete without a test line or image, or without `not_verified`, is refused before anything changes,
+  and the error says what to pass; tickets with an exempt tag (default `no-evidence`) need none. `context.rules.require_evidence` =
+  `{exempt_tags}` or `null`.
 - **Notes that land as a worker finishes** (AI-50): `complete`, `release` and `ask_human` replies carry the same `inbox` (same caps,
   flag `unread_before_complete` / `_release` / `_ask`) for notes left after the worker's last heartbeat, and `complete` stores their
   numbers as `result.unread` for the reviewer.
@@ -361,7 +367,7 @@ unblockd **declares** what a worker should have; the agent harness (Claude Code,
 
 - **Registry rules** (checked when the config loads): a skill `path` is a text file inside the project and **not** under the tickets folder (`tickets/files/<ID>/` is writable by anyone who can attach a file); an `mcp` entry has only `hint` (one line, <= 300 chars), optional `doc` (a project path) and `required` (bool): no command, URL or env. Every agent can read this config through `board_info`, so **never put credentials in `hint`**.
 - **Levels**: `use_skills` / `use_mcp` = every ticket on the board; `agents[].skills` / `mcp` = tickets routed to that profile; a ticket's own `skills` / `mcp` (Edit form pickers, `--skill` / `--mcp` on the CLI, `create_ticket` / `update_ticket` in MCP) = just that ticket. They add up, deduped by name; a ticket cannot remove a board-level entry. Names removed from the registry later stay on old tickets and are ignored. `split` copies them.
-- **Board rules in the claim**: `context.rules` = the board's `schema`, `agent_tickets`, `review`, `claim_gate`, `humans` (human owner names), `limits` (as in `board_info`) and `components` [{key, title}] when it has an architecture, so a worker needs no `board_info` call before it creates or splits a ticket.
+- **Board rules in the claim**: `context.rules` = the board's `schema`, `agent_tickets`, `review`, `claim_gate`, `require_evidence`, `humans` (human owner names), `limits` (as in `board_info`) and `components` [{key, title}] when it has an architecture, so a worker needs no `board_info` call before it creates or splits a ticket.
 - **In the claim**: `context.capabilities` = `{skills: [{name, description, path, source: board|profile|ticket, trust: "trusted"}], mcp: [{name, hint, doc, required, source}]}`. Descriptors only: a worker reads a skill with `read_doc(path)` when it needs it. At most 8 of each, the rest named under `more`. Absent when nothing applies. `context.profile` = `{name, instructions, model}` of the routed profile. `work_plan` groups list each profile's `skills` / `mcp`.
 - **Enforcement lives in the harness**: the work loop tells a worker that if a `required` MCP server is missing from its tools it must `release` the ticket with the reason `missing capability <name>` before spending the lease.
 
@@ -443,6 +449,7 @@ Optional. Without it you get two owners (`Me`, `Claude`) and no pillars.
 | `strict_sessions` | `true` = a heartbeat / complete / release from another session of the claim's worker name is refused, not just warned (default `false`; see Two workers under one name). |
 | `session_tickets`, `docs_resend` | Claims per worker session before `claim_next` says stop (default 5) and how long an already-sent board / profile doc is skipped (`{"claims": 3, "minutes": 30}`); see Lean worker context. |
 | `worker_tools`, `agents[].tools` | MCP tools a worker's server exposes with `--tools worker` (default: every tool the work loop names: claim_next, claim_ticket, heartbeat, add_note, complete, release, ask_human, read_doc, get_ticket, create_ticket, create_tickets, split_ticket, update_ticket, arch_set_edge, arch_remove_edge, agents_now) and what a profile adds; see Lean worker context. |
+| `require_evidence` | `false` (default) or `true`: `complete()` then needs `tests` (a command and its last line) or `images` (screenshot paths), plus `not_verified` (what was not checked; `[]` allowed). A ticket tagged `no-evidence` is exempt; `{"exempt_tags": ["docs", "chore"]}` names other tags. Test lines and image paths are the agent's own claim: unblockd stores them, it does not run the command or open the file; check them in review. See Agents at work. |
 | `agent_tickets` | `"open"` (default): agents create ready tickets. `"propose"`: a ticket an agent creates is a proposal until a human accepts it; turn it on for boards where several people or agents create work you want to vet. |
 | `claim_gate` | `null` (default): `claim_next` hands out any ready ticket. `"tag:<tag>"` (e.g. `"tag:go"`): `claim_next`, `work_plan` and a worker's `next_ready` hand out only ready tickets with that tag, so agents start only what a person marked go. See Claim gate below. |
 
