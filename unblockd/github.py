@@ -1,8 +1,11 @@
-"""PR evidence from GitHub. Off unless GITHUB_TOKEN (or UNBLOCKD_GITHUB_TOKEN) is set.
+"""PR evidence from GitHub and GitLab (gitlab.py). Off unless GITHUB_TOKEN / UNBLOCKD_GITHUB_TOKEN or
+GITLAB_TOKEN / UNBLOCKD_GITLAB_TOKEN is set.
 
 One daemon thread in the web server (agents run in their own processes, so the store can't do this). Every INTERVAL s,
-for each ticket in `review` whose result.refs hold a github.com PR URL: read the PR + its CI, cache the summary in
-tickets/.unblockd/prs.json (runtime state, never the ticket JSON), and move the ticket to done when the PR is merged.
+for each ticket in `review` whose result.refs hold a PR URL of a forge that has a token (github.com PR, or a merge
+request on UNBLOCKD_GITLAB_URL's host): read it + its CI, cache the summary in tickets/.unblockd/prs.json (runtime
+state, never the ticket JSON), and move the ticket to done when it is merged. ONE syncer for every forge: each
+poll rewrites the whole prs doc, so two syncers would drop each other's entries.
 """
 from __future__ import annotations
 
@@ -28,16 +31,56 @@ def load(rt) -> dict:
 		return {}
 
 
-class Syncer:
-	def __init__(self, boards, token: str, api: str = "https://api.github.com"):
-		self.boards, self.token, self.api = boards, token, api.rstrip("/")
-		self.failing = self.failed = False  # failing = last poll had errors; printed once per streak
+class GitHub:
+	"""github.com pull requests. A forge = `by` (who signs notes), `match(ref)`, `label(n)`, `check(m, prev)`."""
+	by = "github"
+
+	def __init__(self, token: str, api: str = "https://api.github.com"):
+		self.token, self.api = token, api.rstrip("/")
+
+	def match(self, ref: str):
+		return PR_URL.match(ref)
+
+	@staticmethod
+	def label(n) -> str:
+		return f"PR #{n}"
 
 	def _get(self, path: str):
 		req = urllib.request.Request(self.api + path, headers={
 			"Authorization": f"Bearer {self.token}", "Accept": "application/vnd.github+json", "User-Agent": "unblockd"})
 		with urllib.request.urlopen(req, timeout=10) as r:
 			return json.load(r)
+
+	def check(self, m, prev: dict) -> dict:
+		o, r, n = m.groups()
+		pr = self._get(f"/repos/{o}/{r}/pulls/{n}")
+		sha = pr["head"]["sha"]
+		runs = self._get(f"/repos/{o}/{r}/commits/{sha}/check-runs")["check_runs"]
+		sts = self._get(f"/repos/{o}/{r}/commits/{sha}/status")["statuses"]
+		c = {"passed": 0, "failed": 0, "pending": 0}
+		for x in runs:
+			c["pending" if x["status"] != "completed" else "failed" if x["conclusion"] in FAILED else "passed"] += 1
+		for x in sts:
+			c["passed" if x["state"] == "success" else "failed" if x["state"] in FAILED else "pending"] += 1
+		merged = bool(pr.get("merged"))
+		return {"url": m.group(0), "forge": "github", "number": int(n), "title": pr.get("title", ""),
+		        "state": "merged" if merged else pr["state"], "merged": merged, "checks": c, "at": _now(), "noted": prev.get("noted", False)}
+
+
+class Syncer:
+	def __init__(self, boards, token: str | None = None, api: str = "https://api.github.com", forges=()):
+		self.boards = boards
+		self.forges = ([GitHub(token, api)] if token else []) + list(forges)
+		self.failing = self.failed = False  # failing = last poll had errors; printed once per streak
+
+	def _match(self, refs):
+		"""(forge, match) of the first ref some forge reads. A ref on a host with no token matches no forge, so a
+		token never goes to another host."""
+		for r in refs or []:
+			for f in self.forges:
+				if isinstance(r, str) and (m := f.match(r.strip())):
+					return f, m
+		return None, None
 
 	def poll(self) -> None:
 		self.failed = False
@@ -52,50 +95,38 @@ class Syncer:
 		store = self.boards.get(bid)
 		old, new = store.backend.get_doc("prs"), {}
 		for t in store.list(status="review"):  # filtered before list() copies: only review tickets are copied (CORE-65)
-			m = next((m for r in (t.get("result") or {}).get("refs") or [] if (m := PR_URL.match(r))), None)
+			f, m = self._match((t.get("result") or {}).get("refs"))
 			if not m:
 				continue
 			try:
-				e = self._check(m, old.get(t["id"]) or {})
+				e = f.check(m, old.get(t["id"]) or {})
 			except Exception as ex:
 				if not self.failing:  # once per failure streak; the old cache entry stays
-					print(f"github: {t['id']}: {ex}", flush=True)
+					print(f"{f.by}: {t['id']}: {ex}", flush=True)
 				self.failed = True  # ponytail: no retry queue, the next tick tries again
 				if t["id"] in old:
 					new[t["id"]] = old[t["id"]]
 				continue
 			if e["merged"]:
-				store.update(t["id"], {"status": "done"}, by="github")  # the done event names who moved it (CORE-68)
-				store.add_note(t["id"], "github", f"PR #{e['number']} merged — moved to done")
+				store.update(t["id"], {"status": "done"}, by=f.by)  # the done event names who moved it (CORE-68)
+				store.add_note(t["id"], f.by, f"{f.label(e['number'])} merged — moved to done")
 				continue  # done now: no cache entry
 			if e["state"] == "closed" and not e["noted"]:
-				store.add_note(t["id"], "github", f"PR #{e['number']} was closed without merging; still in review")
+				store.add_note(t["id"], f.by, f"{f.label(e['number'])} was closed without merging; still in review")
 				e["noted"] = True
 			new[t["id"]] = e
 		if new != old:
 			store.backend.put_doc("prs", new)
 
-	def _check(self, m, prev: dict) -> dict:
-		o, r, n = m.groups()
-		pr = self._get(f"/repos/{o}/{r}/pulls/{n}")
-		sha = pr["head"]["sha"]
-		runs = self._get(f"/repos/{o}/{r}/commits/{sha}/check-runs")["check_runs"]
-		sts = self._get(f"/repos/{o}/{r}/commits/{sha}/status")["statuses"]
-		c = {"passed": 0, "failed": 0, "pending": 0}
-		for x in runs:
-			c["pending" if x["status"] != "completed" else "failed" if x["conclusion"] in FAILED else "passed"] += 1
-		for x in sts:
-			c["passed" if x["state"] == "success" else "failed" if x["state"] in FAILED else "pending"] += 1
-		merged = bool(pr.get("merged"))
-		return {"url": m.group(0), "number": int(n), "title": pr.get("title", ""), "state": "merged" if merged else pr["state"],
-		        "merged": merged, "checks": c, "at": _now(), "noted": prev.get("noted", False)}
-
 
 def start(boards) -> Syncer | None:
-	token = sy.env("GITHUB_TOKEN") or sy.env("UNBLOCKD_GITHUB_TOKEN")
-	if not token:
+	from . import gitlab
+	gl = sy.env("GITLAB_TOKEN") or sy.env("UNBLOCKD_GITLAB_TOKEN")
+	s = Syncer(boards, sy.env("GITHUB_TOKEN") or sy.env("UNBLOCKD_GITHUB_TOKEN"),
+	           os.environ.get("UNBLOCKD_GITHUB_API", "https://api.github.com"),
+	           [gitlab.GitLab(gl, os.environ.get("UNBLOCKD_GITLAB_URL", "https://gitlab.com"))] if gl else [])
+	if not s.forges:
 		return None
-	s = Syncer(boards, token, os.environ.get("UNBLOCKD_GITHUB_API", "https://api.github.com"))
 
 	def loop():
 		s.poll()

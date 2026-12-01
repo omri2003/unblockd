@@ -913,6 +913,20 @@ try {
 		await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); // list, then drawer
 		await page.locator('#drawer').waitFor({ state: 'hidden' });
 
+		{ // CORE-159: a GitLab merge request (any host, subgroups) is an MR !N pill with the GitLab icon; files link to its diff by sha1(path)
+			const gid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'merged on gitlab', '--json', '{"owner":"Claude"}')).id;
+			cli('claim', '--agent', 'backend-1', '--id', gid);
+			cli('complete', gid, '--agent', 'backend-1', '--summary', 'Shipped', '--file', 'src/app.py', '--ref', 'https://git.example.com/grp/sub/app/-/merge_requests/7');
+			await refresh();
+			await page.waitForFunction((i) => document.querySelector(`#board .card[data-open="${i}"]`), gid);
+			await page.evaluate((i) => document.querySelector(`#board .card[data-open="${i}"]`).click(), gid);
+			await visible('#drawer .rbox a.prl', 'GitLab MR pill');
+			const g = await page.evaluate(() => { const a = document.querySelector('#drawer .rbox a.prl'), f = document.querySelector('#drawer .rbox a.rfile'); return { href: a.getAttribute('href'), text: a.innerText.trim(), title: a.title, file: f && f.getAttribute('href') }; });
+			ok(g.href === 'https://git.example.com/grp/sub/app/-/merge_requests/7' && /^MR !7\b/.test(g.text) && /merge request/.test(g.title), `[${tag}] CORE-159: GitLab MR pill: ${JSON.stringify(g)}`);
+			ok(g.file === 'https://git.example.com/grp/sub/app/-/merge_requests/7/diffs#' + createHash('sha1').update('src/app.py').digest('hex'), `[${tag}] CORE-159: a changed file links to its diff in the MR: ${g.file}`);
+			await page.keyboard.press('Escape');
+			await page.locator('#drawer').waitFor({ state: 'hidden' });
+		}
 		// Needs you (header badge + side panel, this board only): a review + an agent question here; the question on the other board shows only there
 		const rid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'review me', '--json', '{"owner":"Claude","done_when":["it works"]}')).id;
 		cli('claim', '--agent', 'backend-1', '--id', rid); // result is only written by complete(); the example board has no review gate, so move it to review by hand

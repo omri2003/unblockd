@@ -25,12 +25,13 @@ default; the board you last opened is remembered.
 | `UNBLOCKD_GIT` | `0` turns branch evidence off (see Branch evidence). On by default when `git` is installed and the project is a git repository. |
 | `UNBLOCKD_SLOW_STORAGE` | `1` always shows the slow storage notice, `0` never (see Docker Desktop below). Unset = measured. |
 | `UNBLOCKD_GIT_TOKEN` | Optional token for a private https `origin` on any host. `GITHUB_TOKEN` is used too, but only when origin is on github.com. Sent only to that host, through git's environment (never on a command line). |
-| `GITHUB_TOKEN` (or `UNBLOCKD_GITHUB_TOKEN`), `UNBLOCKD_GITHUB_API` | Optional GitHub token: every 60 s the server reads the PRs in `result.refs` of tickets in `review` (see GitHub PR sync). Unset: off. API base defaults to `https://api.github.com`. |
+| `GITHUB_TOKEN` (or `UNBLOCKD_GITHUB_TOKEN`), `UNBLOCKD_GITHUB_API` | Optional GitHub token: every 60 s the server reads the PRs in `result.refs` of tickets in `review` (see PR sync). Unset: off. API base defaults to `https://api.github.com`. |
+| `GITLAB_TOKEN` (or `UNBLOCKD_GITLAB_TOKEN`), `UNBLOCKD_GITLAB_URL` | Optional GitLab token: the same for merge requests (see PR sync). `UNBLOCKD_GITLAB_URL` = your GitLab's base URL, default `https://gitlab.com`; the token is only sent there. Unset: off. |
 | `UNBLOCKD_LEGACY` | Extra old-backlog files for numbering (see `legacy_files`). |
 | `UNBLOCKD_AUTO_UPGRADE` | `0` = don't upgrade an older database on start: it is refused until you run `python -m unblockd.cli db upgrade` (see Database upgrades). Default: upgrade automatically. |
 | `UNBLOCKD_SECRET_KEY` (or `UNBLOCKD_SECRET_KEY_FILE`) | At least 32 random characters; encrypts the connector passwords kept in the system database. Unset, with a SQLite system database: generated when the first password is stored, saved as `secret.key` next to it (the server says so once), then reused. **Back it up separately from the system database** (one backup holding both defeats the encryption), or set `UNBLOCKD_SECRET_KEY_FILE` from a secrets manager; losing it means re-entering every connector password. A Postgres system database never generates one: set the same key on every server before storing a password. |
 
-Every secret-shaped variable also has a `_FILE` form holding the value in a file (Docker / Kubernetes secrets): `UNBLOCKD_TOKEN`, `UNBLOCKD_WEBHOOK`, `GITHUB_TOKEN`, `UNBLOCKD_GITHUB_TOKEN`, `UNBLOCKD_GIT_TOKEN`, `ANTHROPIC_API_KEY`, `TICKETS_DIR`, `UNBLOCKD_BOARDS` (they may hold database passwords), `UNBLOCKD_SYSTEM_DB`, `UNBLOCKD_SECRET_KEY`. Setting both `NAME` and `NAME_FILE` is refused.
+Every secret-shaped variable also has a `_FILE` form holding the value in a file (Docker / Kubernetes secrets): `UNBLOCKD_TOKEN`, `UNBLOCKD_WEBHOOK`, `GITHUB_TOKEN`, `UNBLOCKD_GITHUB_TOKEN`, `GITLAB_TOKEN`, `UNBLOCKD_GITLAB_TOKEN`, `UNBLOCKD_GIT_TOKEN`, `ANTHROPIC_API_KEY`, `TICKETS_DIR`, `UNBLOCKD_BOARDS` (they may hold database passwords), `UNBLOCKD_SYSTEM_DB`, `UNBLOCKD_SECRET_KEY`. Setting both `NAME` and `NAME_FILE` is refused.
 
 ## Notifications
 
@@ -38,9 +39,11 @@ Set `UNBLOCKD_WEBHOOK` and the server posts a batched message every ~30 s when a
 Slack / Discord: `UNBLOCKD_WEBHOOK=https://hooks.slack.com/services/...` or `https://discord.com/api/webhooks/...` (json is the default; one payload carries both `text` and `content`).
 ntfy: `UNBLOCKD_WEBHOOK=https://ntfy.sh/my-topic UNBLOCKD_WEBHOOK_FORMAT=text`. Only events after startup are sent.
 
-## GitHub PR sync
+## PR sync (GitHub and GitLab)
 
 With `GITHUB_TOKEN` set, a ticket in `review` whose `result.refs` has `https://github.com/<owner>/<repo>/pull/<n>` shows the PR's state and CI (`PR #12 · open · ✓3 ✗0 …1`, red when a check failed) in the Needs you review row and the drawer. A merged PR moves the ticket to done (merge = approval; note signed `github`). A PR closed without merging adds one note and the ticket stays in review. The token needs read access to the repo's pull requests, checks and statuses. State is cached in `tickets/.unblockd/prs.json`, not in the ticket.
+
+GitLab works the same with `GITLAB_TOKEN` set: a merge request `https://gitlab.com/<group>[/<subgroup>]/<project>/-/merge_requests/<n>` shows as `MR !12 · open · ✓3` (CI = the jobs of its latest pipeline; a failed job that is allowed to fail counts as passed, manual jobs are not counted), and a merged MR moves the ticket to done with a note signed `gitlab`. A self-managed GitLab: set `UNBLOCKD_GITLAB_URL=https://git.example.com`; merge requests on any other host are never read, so the token only goes there. The token needs `read_api`. Both tokens can be set at once. Without a token the result still shows the PR / MR as a link pill, and its changed files link to their diff in it.
 
 ## Branch evidence: work that lives on branches
 
