@@ -541,14 +541,17 @@ def reject(id: str, by: str | None = None, reason: str = "", board: str | None =
 
 @tool
 def release(id: str, agent: str | None = None, reason: str = "", principal: str | None = None, missing: str = "", why: str = "",
-            request_id: str | None = None, next: bool = False, branch: str | None = None, board: str | None = None, by: str | None = None) -> dict:
-	"""Give your claimed ticket back (it returns to todo). agent = your worker name (by= is accepted too). Say why. Missing a tool you need
+            request_id: str | None = None, next: bool = False, branch: str | None = None, board: str | None = None, by: str | None = None,
+            outcome: str | None = None) -> dict:
+	"""Give your claimed ticket back (it returns to todo). agent = your worker name (by= is accepted too). Say why, and pass outcome:
+	stuck (you could not do it), failed_check (a test or gate failed) or handoff (given on on purpose, to a person or another ticket). Missing a tool you need
 	(a browser, a database, an unblockd tool)? missing = its name, why = one line on what you needed it for: the human is told, and workers
 	like you skip it until it is fixed. Waiting on a human's decision? ask_human, not release (a reason naming a person or a decision gets
 	that `hint`). request_id: see complete. next=true = also claim your next ticket in the same call (branch: see
 	claim_next): the reply is {done: <this reply>, next: <what claim_next answers>}."""
 	agent = _who(agent, by)
-	return _then(_ack(BOARDS.get(board).release(id, agent, reason, principal, missing=missing, why=why, request_id=request_id, session=SESSION)),
+	return _then(_ack(BOARDS.get(board).release(id, agent, reason, principal, missing=missing, why=why, request_id=request_id, session=SESSION,
+	                                            outcome=outcome)),
 	             board, agent, next, principal, branch)
 
 
@@ -556,11 +559,15 @@ def release(id: str, agent: str | None = None, reason: str = "", principal: str 
 def complete(id: str, agent: str | None = None, summary: str = "", files: list[str] | None = None, refs: list[str] | None = None,
              handoff: str | None = None, principal: str | None = None, request_id: str | None = None, followup: dict | None = None,
              closes: list[str] | None = None, touched: list[str] | None = None, next: bool = False, branch: str | None = None, board: str | None = None, by: str | None = None,
-             usage: dict | None = None) -> dict:
+             usage: dict | None = None, tests: list[str] | None = None, images: list[str] | None = None, not_verified: list[str] | None = None,
+             worked_minutes: int | None = None) -> dict:
 	"""Finish your claimed ticket (agent = your worker name, by= is accepted too): status done (review on boards that require a human look),
 	summary appended to its body. summary = cause -> fix -> tests, and what was NOT verified. Also stored as the ticket's `result`: files =
 	paths you changed, refs = PR / commit / URL, handoff = what tickets waiting on this one must know; they get it in their context as
-	`upstream`. Pass the same principal you claimed with.
+	`upstream`. Pass the same principal you claimed with. Evidence: tests = ["<command> -> <its last line>"], images = [screenshot paths],
+	not_verified = [what you did not check]; required on boards whose context.rules.require_evidence is set (tests or images, plus
+	not_verified, [] allowed; tickets with an exempt tag need none). worked_minutes = how long the work took, when your claim also
+	covered waiting (default: counted from your first heartbeat).
 	A write that timed out may still have landed: get_ticket before retrying, or retry with the same request_id (any fresh id you pick
 	per write, e.g. a uuid): a repeat changes nothing and answers already: true. Repeating your own complete / release also answers already: true.
 	Part done, rest waiting on another ticket: followup={title, done_when?, blocked_by: [ids], body?, priority?, touches?} completes this one AND
@@ -574,7 +581,8 @@ def complete(id: str, agent: str | None = None, summary: str = "", files: list[s
 	Never fill it yourself: you cannot see your own token use, so leave it out (a Claude Code hook may add it to this call)."""
 	agent = _who(agent, by)
 	return _then(_ack(BOARDS.get(board).complete(id, agent, summary, files=files, refs=refs, handoff=handoff, principal=principal,
-	                                             request_id=request_id, followup=followup, session=SESSION, closes=closes, touched=touched, usage=usage)), board, agent, next, principal, branch)
+	                                             request_id=request_id, followup=followup, session=SESSION, closes=closes, touched=touched, usage=usage,
+	                                             tests=tests, images=images, not_verified=not_verified, worked_minutes=worked_minutes)), board, agent, next, principal, branch)
 
 
 @tool
