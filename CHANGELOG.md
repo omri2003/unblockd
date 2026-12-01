@@ -61,6 +61,7 @@
 - Phone (<= 600px): the Filters panel opens right under its button and ends on screen, so tapping a chip no longer moves it; filter pills are 44px tap targets on touch screens.
 - On a board with a schema, the toast after a quick add names the missing fields by their form labels ("Done when, Priority"), not by field names like `done_when`.
 - Board: Show them on the "no agent profile takes" notice (the Unrouted filter) lists only the tickets the notice counts, not person-owned or done ones too (UI-107).
+- The New ticket form no longer pre-fills a prefix the board never uses: it starts with the board's remembered or most used prefix, and on a board with no tickets yet the field is empty with a placeholder and marked required (UI-94).
 
 ## v0.2.0 (2026-11-22)
 

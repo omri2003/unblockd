@@ -1825,12 +1825,13 @@ function renderNext(){ // compact ranked strip of the best ready tickets
   nextPaint();
 }
 const qaKey=()=>'qaPrefix.'+(BOARD||'default');
-function qaPrefix(){ // remembered per board, else the prefix most tickets here use; on a schema board only an allowed prefix (else the first)
+function boardPrefix(){ // remembered per board, else the prefix most tickets here use; on a schema board only an allowed prefix (else the first); '' = this board has none yet
   const ok=Object.keys(CFG.schema?.prefixes||{}), m=store.get(qaKey(),null); if(ok.length) return ok.includes(m)?m:ok[0];
   if(m) return m;
   const c={};for(const t of T){const x=t.id.match(/^(.+)-\d+[a-z]?$/);if(x)c[x[1]]=(c[x[1]]||0)+1;}
-  return Object.entries(c).sort((a,b)=>b[1]-a[1])[0]?.[0]||'TASK';
+  return Object.entries(c).sort((a,b)=>b[1]-a[1])[0]?.[0]||'';
 }
+const qaPrefix=()=>boardPrefix()||'TASK'; // quick add and chat proposals need one; the New ticket form shows boardPrefix() (UI-94: never a made-up prefix the board does not use)
 const prefixDl=id=>`<datalist id="${id}">${[...new Set([...PILLARS,...T.map(x=>x.id.replace(/-\d+[a-z]?$/,''))])].map(x=>`<option value="${esc(x)}">`).join('')}</datalist>`; // prefixes for a plain prefix input: pillar keys + those used on the board
 const qaForm=()=>`<form class="qa" autocomplete="off">${CFG.schema?.prefixes?`<select class="qa-p" aria-label="ID prefix" title="ID prefix, remembered">${Object.entries(CFG.schema.prefixes).map(([k,m])=>`<option value="${esc(k)}" title="${esc(m)}"${k===qaPrefix()?' selected':''}>${esc(k)}</option>`).join('')}</select>`:`<input class="qa-p" list="dl-qa" value="${esc(qaPrefix())}" aria-label="ID prefix" maxlength="12" title="ID prefix, remembered">${prefixDl('dl-qa')}`}<input class="qa-t" placeholder="Add a ticket" aria-label="New ticket title" maxlength="200" title="Enter creates. Shift+Enter creates and keeps typing."></form>`;
 let qaBusy=false;
@@ -2059,12 +2060,12 @@ async function loadActs(id){
   ACTS.set(id,html); const cur=$('acts'); if(cur&&cur.dataset.for===id) cur.innerHTML=html;
 }
 function editForm(t){
-  const isNew=!t, p0=qaPrefix(); t=t||{status:'todo',owner:[...HUMAN][0]||CFG.owners[0].name,priority:'P2',blocked_by:[],body:'',title:'',section:'',waiting_on:'',pillar:PILLARS.includes(p0)?p0:null}; // CORE-82: a prefix that is a pillar key picks that pillar
+  const isNew=!t, p0=boardPrefix(); t=t||{status:'todo',owner:[...HUMAN][0]||CFG.owners[0].name,priority:'P2',blocked_by:[],body:'',title:'',section:'',waiting_on:'',pillar:PILLARS.includes(p0)?p0:null}; // CORE-82: a prefix that is a pillar key picks that pillar
   editing=true;
   const SC=isNew?CFG.schema:null, RQ=new Set(SC?.required||[]), R=f=>RQ.has(f)?' rq-l':'', S=f=>RQ.has(f)?'<b class="rq" title="Required by this board\'s schema"> *</b>':'';
   const opt=(vals,cur)=>vals.map(([v,l])=>`<option value="${esc(v)}" ${String(cur??'')===v?'selected':''}>${esc(l)}</option>`).join('');
   const keys0=['prefix','title','status','owner','priority','pillar','ms','step','section','done','guide','touches','docs','tags','blocked','comp','skills','mcp','waiting','body'];
-  const F={prefix:`${isNew?(SC?.prefixes?`<label for="f-prefix">ID prefix <span class="hint">this board's prefixes</span><select id="f-prefix">${Object.entries(SC.prefixes).map(([k,m])=>`<option value="${esc(k)}"${k===qaPrefix()?' selected':''}>${esc(k)} — ${esc(m)}</option>`).join('')}</select></label>`:`<label for="f-prefix">ID prefix <span class="hint">next free number is picked</span><input id="f-prefix" list="dl-prefix" value="${esc(qaPrefix())}" pattern="[A-Z0-9]+" required>${prefixDl('dl-prefix')}</label>`):''}`,
+  const F={prefix:`${isNew?(SC?.prefixes?`<label for="f-prefix">ID prefix <span class="hint">this board's prefixes</span><select id="f-prefix">${Object.entries(SC.prefixes).map(([k,m])=>`<option value="${esc(k)}"${k===qaPrefix()?' selected':''}>${esc(k)} — ${esc(m)}</option>`).join('')}</select></label>`:`<label for="f-prefix" class="rq-l"><span class="lt">ID prefix<b class="rq" title="Required: the new ticket's id starts with it"> *</b></span><span class="hint">next free number is picked</span><input id="f-prefix" list="dl-prefix" value="${esc(boardPrefix())}" placeholder="e.g. BUG, UI, API" pattern="[A-Z0-9]+" required>${prefixDl('dl-prefix')}</label>`):''}`,
     title:`<label class="full" for="f-title">Title<input id="f-title" required maxlength="200" value="${esc(t.title)}"></label>${isNew?'<div class="full fsim" id="fSim" role="status" hidden></div>':''}`,
     status:`<label for="f-status">Status<select id="f-status">${opt(COLS,t.status)}</select></label>`,
     owner:`<label class="${R('owner').trim()}" for="f-owner"><span class="lt">Owner${S('owner')}</span><select id="f-owner">${opt(CFG.owners.map(o=>[o.name,o.name]),t.owner)}</select></label>`,

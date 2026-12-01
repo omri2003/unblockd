@@ -1256,7 +1256,9 @@ try {
 			const front = await page.evaluate(() => [...document.querySelectorAll('#editForm > :is(label,div)')].map((l) => l.querySelector('[id^="f-"]')?.id).filter(Boolean));
 			ok(front.join() === 'f-title,f-prefix,f-owner,f-priority,f-blocked,f-body', `[${tag}] new ticket: up front ${front}`);
 			ok(!(await page.locator('#fMore').evaluate((d) => d.open)) && (await page.locator('#fMore #f-done').count()) === 1, `[${tag}] Done when waits under a closed More`);
-			ok(await page.inputValue('#f-prefix') !== 'BUG', `[${tag}] prefix defaults to the board's own, not BUG`);
+			{ const used = await page.evaluate(() => fetch('/api/tickets').then((r) => r.json()).then((ts) => { const c = {}; for (const t of (Array.isArray(ts) ? ts : ts.tickets)) { const m = t.id.match(/^(.+)-\d+[a-z]?$/); if (m) c[m[1]] = (c[m[1]] || 0) + 1; } return Object.entries(c).sort((a, b) => b[1] - a[1])[0][0]; }));
+				const v = await page.inputValue('#f-prefix'), mem = await page.evaluate(() => localStorage.getItem('qaPrefix.example') ?? localStorage.getItem('qaPrefix.default'));
+				ok(v !== 'BUG' && v === (mem ? JSON.parse(mem) : used), `[${tag}] UI-94: prefix defaults to the board's remembered / most used one (${mem || used}), not a made-up one: ${v}`); }
 			await noOverflow('new ticket form');
 			await page.keyboard.press('Escape');
 		}
@@ -1597,6 +1599,17 @@ try {
 	// 7. editing the architecture from the Map, on a board with no architecture folder (the empty state): add components, connect, edit, remove + Undo, delete
 	await mkdir(join(root, 'zempty/tickets'), { recursive: true });
 	await writeFile(join(root, 'zempty/tickets/unblockd.json'), JSON.stringify({ id: 'zempty', title: 'Empty board' }));
+	{ // UI-94: a board with no tickets and nothing remembered: the New ticket form's prefix is empty with a placeholder, marked required, and saving asks for it
+		const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page;
+		await page.goto(base + '?board=zempty'); await page.waitForSelector('#board .empty');
+		await page.keyboard.press('n'); await page.waitForSelector('#f-prefix');
+		const p = await page.evaluate(() => { const i = document.getElementById('f-prefix'); return { v: i.value, ph: i.placeholder, req: i.required, mark: !!i.closest('label').querySelector('.rq'), amber: i.closest('label').classList.contains('rqe') }; });
+		ok(p.v === '' && /BUG/.test(p.ph) && p.req && p.mark && p.amber, `UI-94: empty board: prefix empty with a placeholder, marked required: ${JSON.stringify(p)}`);
+		await page.fill('#f-title', 'first one'); await page.keyboard.press('Control+Enter');
+		ok(await page.evaluate(() => !document.getElementById('f-prefix').checkValidity() && !!document.getElementById('editForm')), 'UI-94: saving without a prefix is stopped by the form');
+		ok((await page.evaluate(() => fetch('/api/b/zempty/tickets').then((r) => r.json()).then((ts) => (Array.isArray(ts) ? ts : ts.tickets).length))) === 0, 'UI-94: nothing was created without a prefix');
+		await ctx.close();
+	}
 	const cliE = (...a) => execFileSync('python3', ['-m', 'unblockd.cli', '--dir', join(root, 'zempty/tickets'), ...a], { cwd: repo, stdio: 'pipe' }).toString();
 	const docsE = join(root, 'zempty/docs/arch'), note = (k) => readFile(join(docsE, k + '.md'), 'utf8').catch(() => null);
 	cliE('create', '--prefix', 'T', '--title', 'uses web');
