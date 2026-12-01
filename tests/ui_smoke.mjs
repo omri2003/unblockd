@@ -1075,20 +1075,23 @@ try {
 			ok(!(await page.locator(`#board [data-open="${uid}"] .unr`).count()), `[${tag}] UI-79: the card mark goes once the summary is there`);
 			await page.keyboard.press('Escape');
 		}
-		{ // a done card is one compact row: id + title + age, no seal / owner chip, still opens the drawer, still has its Move-to menu
+		{ // UI-90: every done card = id + age (or the no summary mark) on line 1, the title alone on line 2 (2-line clamp); no seal / owner chip, still opens the drawer, still has its Move-to menu
 			const d = page.locator('.col.done .card.dc').first(), td = page.locator('.col.todo .card').first();
 			ok(await d.getAttribute('data-open') && await d.getAttribute('title'), `[${tag}] done card keeps data-open and the full title`);
 			ok((await d.locator('.seal, .own').count()) === 0, `[${tag}] done card should show no priority seal or owner chip`);
 			ok((await d.locator('xpath=..').locator('[data-moveto]').count()) > 0, `[${tag}] done card keeps its Move-to menu`);
 			const hd = await d.boundingBox(), ht = await td.boundingBox();
-			if (hd && ht) ok(hd.height < ht.height / 2, `[${tag}] done card (${hd.height}px) should be under half a To do card (${ht.height}px)`);
+			if (hd && ht) ok(hd.height < ht.height * 0.75, `[${tag}] done card (${hd.height}px) should stay well under a To do card (${ht.height}px)`);
+			const lay = await page.evaluate(() => [...document.querySelectorAll('.col.done .card.dc')].map((c) => { const l = c.querySelector('.dl1'), t = c.querySelector('.ttl'), s = getComputedStyle(t);
+				return { id: c.dataset.open, l1: !!l && l.firstElementChild?.classList.contains('tid') && !!l.querySelector('.age,.unr'), below: !!l && t.getBoundingClientRect().top >= l.getBoundingClientRect().bottom - 1, clamp: s.webkitLineClamp === '2' }; }));
+			ok(lay.length && lay.every((x) => x.l1 && x.below && x.clamp), `[${tag}] UI-90: every done card has id + age / mark on line 1 and the title (2-line clamp) below: ${JSON.stringify(lay)}`);
 			// UI-83: one outline (the wrapper draws no box of its own: it used to share the Docs view's .dn node style); Move to never covers the title; it stays up on keyboard focus only
 			const wb = await d.locator('xpath=..').evaluate((e) => { const s = getComputedStyle(e); return s.borderTopWidth + ' ' + s.backgroundColor; });
 			ok(wb === '0px rgba(0, 0, 0, 0)', `[${tag}] UI-83: the done card's wrapper draws a second box (${wb})`);
 			if (w > 600) {
 				await d.hover();
 				const [tr, mr] = await Promise.all([d.locator('.ttl').boundingBox(), d.locator('xpath=..').locator('.mv summary').boundingBox()]);
-				ok(tr && mr && tr.x + tr.width <= mr.x, `[${tag}] UI-83: Move to covers the done card's title on hover (title ends ${tr && tr.x + tr.width}, Move to starts ${mr && mr.x})`);
+				ok(tr && mr && (tr.x + tr.width <= mr.x || tr.y >= mr.y + mr.height - 1), `[${tag}] UI-83 / UI-90: Move to covers the done card's title on hover (title ${JSON.stringify(tr)}, Move to ${JSON.stringify(mr)})`);
 				await d.click(); await page.waitForSelector('#drawer:not([hidden])'); await page.click('#drawer [data-close]'); await page.mouse.move(2, 2);
 				ok(await d.evaluate((e) => document.activeElement === e && !e.matches(':focus-visible') && getComputedStyle(e.parentNode.querySelector('.mv summary')).opacity === '0'), `[${tag}] UI-83: after a click, the done card keeps a focus ring or its Move to`);
 			}
