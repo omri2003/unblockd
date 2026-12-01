@@ -934,7 +934,7 @@ try {
 		// Needs you (header badge + side panel, this board only): a review + an agent question here; the question on the other board shows only there
 		const rid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'review me', '--json', '{"owner":"Claude","done_when":["it works"]}')).id;
 		cli('claim', '--agent', 'backend-1', '--id', rid); // result is only written by complete(); the example board has no review gate, so move it to review by hand
-		cli('complete', rid, '--agent', 'backend-1', '--summary', 'Did the **thing**', '--file', 'a.py', '--ref', 'https://github.com/example/demo/pull/1', '--handoff', 'nothing');
+		cli('complete', rid, '--agent', 'backend-1', '--summary', 'Did the **thing**. NOT verified: on Safari', '--file', 'a.py', '--ref', 'https://github.com/example/demo/pull/1', '--handoff', 'nothing');
 		cli('update', rid, '--json', '{"status":"review"}');
 		const qid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'question me', '--json', '{"owner":"Claude","priority":"P1"}')).id;
 		cli('create', '--prefix', 'NY', '--title', 'after the question', '--json', `{"owner":"Claude","blocked_by":["${qid}"]}`);
@@ -976,6 +976,13 @@ try {
 		ok((await page.locator(".card:has-text(\"parked by hand\") .why.park").first().innerText()) === 'Parked: Omri: later', `[${tag}] hand-parked card should say Parked`);
 		ok((await page.locator(`.card:has-text("question me") .why`).first().innerText()) === 'Question from backend-1', `[${tag}] agent question card should say Question from <agent>, not the first word`);
 		await noOverflow('needs panel');
+		{ // UI-88: the collapsed review row says what was done (summary's first line, NOT verified, files, PR) before its Approve button
+			const rs = page.locator(`#npList .nr:not(.open):has(.nb.r) .nd-rs`);
+			ok((await rs.count()) === 1, `[${tag}] UI-88: collapsed review row should show its result`);
+			const t = await rs.innerText();
+			ok(/backend-1:\s*Did the thing\./.test(t) && /NOT verified:\s*on Safari/.test(t) && t.includes('1 file') && (await rs.locator('a[href="https://github.com/example/demo/pull/1"]').innerText()).startsWith('PR #1'), `[${tag}] UI-88: summary line, NOT verified, files count and PR link: ${t}`);
+			ok((await page.locator('#npList .nr:not(:has(.nb.r)) .nd-rs').count()) === 0, `[${tag}] UI-88: rows without a result get no result block`);
+		}
 		{ // a long collapsed question shows up to 3 lines
 			const q = page.locator('#npList .nr:not(.open) .nd-q').first();
 			const [h1, h] = await q.evaluate((e) => { const lh = parseFloat(getComputedStyle(e).lineHeight); e.textContent = 'word '.repeat(400); return [lh, e.getBoundingClientRect().height]; });
@@ -1005,7 +1012,7 @@ try {
 		ok((await page.getAttribute('#drawer .rbox a.rfile', 'href')) === 'https://github.com/example/demo/pull/1/files#diff-' + createHash('sha256').update('a.py').digest('hex'), `[${tag}] UI-57: a changed file links to its diff in the PR`);
 		ok((await page.locator('#drawer .rbox h5').allInnerTexts()).join('|') === 'Files changed|Handoff', `[${tag}] result box labels (the PR is the pill, so References, holding only it, is gone)`);
 		{ const pl = await page.evaluate(() => { const a = document.querySelector('#drawer .rbox a.prl'); return a && { href: a.getAttribute('href'), text: a.innerText.trim(), icon: !!a.querySelector('svg'), after: a.previousElementSibling?.className, html: a.parentElement.innerHTML.slice(0, 300) }; });
-		ok(pl && pl.href === 'https://github.com/example/demo/pull/1' && /^PR #1\b/.test(pl.text) && pl.icon && /\brsum\b/.test(pl.after || ''), `[${tag}] UI-111: the result's PR is a PR #1 pill with the GitHub icon, right under the summary: ${JSON.stringify(pl)}`); }
+		ok(pl && pl.href === 'https://github.com/example/demo/pull/1' && /^PR #1\b/.test(pl.text) && pl.icon && /\b(rsum|rnv)\b/.test(pl.after || ''), `[${tag}] UI-111: the result's PR is a PR #1 pill with the GitHub icon, right under the summary (and its NOT verified line): ${JSON.stringify(pl)}`); }
 		ok(await page.locator('#drawer .rbox > .rsum:first-child strong').innerText() === 'thing', `[${tag}] UI-79: the result box leads with the summary, as markdown`);
 		ok(!(await page.locator('#drawer ol.nn').count()) || !(await page.innerText('#drawer ol.nn')).includes('Did the'), `[${tag}] UI-79: the complete note equal to the summary is not repeated in Notes`);
 		ok((await page.locator('#drawer .rbox a').first().evaluate((e) => getComputedStyle(e).color)) !== 'rgb(0, 0, 238)', `[${tag}] result link should use the app link colour`);

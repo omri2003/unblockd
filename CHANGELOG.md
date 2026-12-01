@@ -46,6 +46,7 @@
 - New ticket form: Title, prefix, Owner, Priority, Blocked by and Details up front, the rest under **More fields** (a schema board's required fields stay up front); the prefix is the one you used last on the board instead of `BUG`; `Ctrl/Cmd+Enter` saves the form from any field. An empty required field no longer turns into a dashed empty-state box (UI-10).
 - Search shows its match count, and an exact ticket ID + Enter opens it (UI-11).
 - "While you were away" is grouped on the server (`GET digest?since=`, CLI `digest --since`), so every device and teammate sees the same digest for the same window. Its bar picks the window: Last visit, 24 h or Since Mon (Last visit = when this browser last dismissed it).
+- Needs you: a collapsed review row shows what was done before its Approve button: the first line of the summary, the NOT verified part in an amber callout, and the files count with the PR link (UI-88).
 
 ### Fixed
 - Map: a component card with many ticket counts no longer spills out of its box; its tooltip names the whole title and every count (UI-108).

@@ -142,6 +142,7 @@ a.btn{display:inline-block;text-decoration:none}
 .nr:not(.open) .nd-q.w{display:block;overflow:visible}
 .nd-ln{font-size:.82rem;color:var(--muted);margin:2px 0 0;overflow-wrap:anywhere}
 .late{border-left:3px solid var(--cinnabar);padding:2px 0 2px 10px;margin:8px 0} .late h4,.late h3{margin-top:0} .late .nn p{white-space:pre-wrap}
+.nd-rs .nd-q{color:var(--ink)} .nd-rs .nd-q b{font-weight:700} .nd-rs .rnv{margin:4px 0 0;padding:2px 8px;border-left:3px solid var(--amber);background:var(--amber-soft);border-radius:4px;font-size:.86rem;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere} .nd-rs .rnv b{color:var(--amber)} .nd-rm{margin:3px 0 0;font-size:.8rem;color:var(--muted)} .nd-rm .prb{margin:0} .nd-rm a{color:var(--jade)} /* UI-88 */
 .nd-q.lt{color:var(--ink)} .nd-q.lt b{color:var(--cinnabar)}
 .nr.open .nd-q{white-space:pre-wrap;color:var(--ink);font-size:.95rem;margin:6px 0 4px}
 .nr-x h4{margin:12px 0 4px;font-size:.8rem;color:var(--muted)} .nr-x p{margin:6px 0 0}
@@ -1487,6 +1488,10 @@ const noteLine=n=>{const k=n.kind; return k==='answer'?`Answer to “${n.q}”: 
 const lateFor=(bd,id)=>NEEDS.find(g=>g.id===bd)?.items.find(i=>i.id===id)?.late||[]; // AI-50: notes that came after the work was finished (Store.late_notes)
 const lateHtml=(late,by,h='h4')=>late.length?`<div class="late"><${h}>${late.length===1?'A note':late.length+' notes'} after ${by?esc(by)+' finished':'it was done'}</${h}><ul class="nn">${late.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(ntime(n.at))}</time>${n.unread?' <span class="hint">· came before it finished, never read by the agent</span>':''}<p>${esc(noteLine(n))}</p></li>`).join('')}</ul></div>`:'';
 const lateLine=(late,by)=>late.length?`<p class="nd-q lt"><b>${late.length===1?'A note':late.length+' notes'} after ${by?esc(by)+' finished':'it was done'}:</b> ${esc(late[late.length-1].by)}: ${esc(late[late.length-1].text)}</p>`:'';
+// UI-88: a collapsed review row says what was done before its Approve button: summary's first line, the NOT verified part, files + PR
+const revLine=i=>{const r=i.result;if(!r)return '';const [main,nv]=splitNV(r.summary),first=(main.split('\n').map(l=>l.replace(/^[\s#>*-]+/,'').trim()).find(Boolean)||'');
+  const n=(r.files||[]).length,meta=[n&&`${n} file${n>1?'s':''}`,prPill(prRef(r.refs),i.pr)] /* the drawer's PR / MR pill, with the sync's state and checks when known */.filter(Boolean).join(' · ');
+  return first||nv||meta?`<div class="nd-rs">${first?`<p class="nd-q">${r.by?`<b>${esc(r.by)}:</b> `:''}${inline(first)}</p>`:''}${nv?`<p class="rnv"><b>NOT verified:</b> ${inline(nv)}</p>`:''}${meta?`<p class="nd-rm">${meta}</p>`:''}</div>`:'';};
 const lateBtns=(late,B)=>`<button type="button" class="btn sm" data-reopen ${B} title="Back to To do: the next worker gets the note (a person's note is pinned)">Reopen</button><button type="button" class="btn ghost sm" data-dismissnotes="${late.map(n=>n.n).join(',')}" ${B} title="Nothing to do: stop listing this note">Dismiss</button>`;
 const isAsk=(n,q)=>n.kind==='question'&&n.text===q; // the note an ask() left: the panel already shows the question
 const ntime=at=>at.length>10?new Date(at).toLocaleString([],{dateStyle:'medium',timeStyle:'short'}):at; // old complete() notes carry a date only
@@ -1593,7 +1598,7 @@ function needsRow(g,i){
     :reviewForm('r:'+k,B,open?'textarea':'input');
   return `<li class="nr${open?' open':''}" data-key="${esc(k)}"><div class="nd-h">${here?`<button type="button" class="nid" data-open="${esc(i.id)}"><span class="tid">${esc(i.id)}</span></button>`:`<a class="nid" href="${esc(bLink(g,i))}"><span class="tid">${esc(i.id)}</span></a>`}`
     +`<button type="button" class="nttl" data-ntoggle aria-expanded="${open}">${inline(i.title)}</button><span class="nb ${{review:'r',stuck:'s',late_note:'s'}[i.kind]||''}">${KIND[i.kind]}</span>${i.unblocks>0?`<span class="nd-bl">blocks ${i.unblocks}</span>`:''}<time class="nd-age" data-since="${esc(i.since)}"></time></div>`
-    +(i.kind==='question'?`<p class="nd-q">${esc(i.waiting_on)}</p>`:i.kind==='proposal'?`<p class="nd-q">Proposed by ${esc(i.proposed_by)}</p>` /* Done when shows when expanded (UI-48): collapsed rows stay one line each */:i.kind==='stuck'?`<p class="nd-q w">${esc(why)}</p>${lnote}`:open?'':lateLine(late,lby))+x+form+'</li>';
+    +(i.kind==='question'?`<p class="nd-q">${esc(i.waiting_on)}</p>`:i.kind==='proposal'?`<p class="nd-q">Proposed by ${esc(i.proposed_by)}</p>` /* Done when shows when expanded (UI-48): collapsed rows stay one line each */:i.kind==='stuck'?`<p class="nd-q w">${esc(why)}</p>${lnote}`:open?'':(i.kind==='review'?revLine(i):'')+lateLine(late,lby))+x+form+'</li>';
 }
 function renderNeedsPanel(){
   const cur=curBoard(),gs=NEEDS.filter(g=>g.id===cur),all=gs.flatMap(g=>g.items),multi=false; // this board only
