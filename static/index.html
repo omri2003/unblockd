@@ -837,7 +837,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 <div class="wrap">
   <header>
     <div class="trow"><div class="logo"><i class="mark" aria-hidden="true"></i>unblockd</div><details class="spanel" id="bpanel"><summary id="bsum" title="Switch board (B)"><h1 id="appTitle">Tickets</h1><i class="chev" aria-hidden="true"></i></summary><div class="fbody sbody" id="bbody"></div></details><div class="vico-g" id="viewSeg" role="group" aria-label="View"></div><button type="button" class="nbadge" id="needsBadge" hidden title="Needs you (i)" aria-label="Needs you"></button></div>
-    <div class="hdr"><button class="btn ghost" id="chatBtn" type="button" title="Ask about this board (c)" aria-label="Ask about this board">Ask</button><button class="btn" id="newBtn" type="button" title="New ticket (n)">New ticket</button><details class="spanel" id="apanel"><summary class="btn ghost" id="agBtn" title="Agent stats: per-profile cycle times from the activity log">Agents</summary><div class="fbody sbody" id="abody"></div></details><details class="spanel" id="spanel"><summary class="btn ghost q" aria-label="Settings" title="Settings (this browser). t cycles the theme">⚙</summary><div class="fbody sbody" id="sbody">
+    <div class="hdr"><button class="btn ghost" id="chatBtn" type="button" title="Ask AI about this board (c)" aria-label="Ask AI about this board">Ask AI</button><button class="btn" id="newBtn" type="button" title="New ticket (n)">New ticket</button><details class="spanel" id="apanel"><summary class="btn ghost" id="agBtn" title="Agent stats: per-profile cycle times from the activity log">Agents</summary><div class="fbody sbody" id="abody"></div></details><details class="spanel" id="spanel"><summary class="btn ghost q" aria-label="Settings" title="Settings (this browser). t cycles the theme">⚙</summary><div class="fbody sbody" id="sbody">
       <div class="seg" id="setTheme" data-l="Theme" role="group" aria-label="Theme"></div>
       <div class="seg" id="setDensity" data-l="Density" role="group" aria-label="Density"></div>
       <div class="seg" id="setDigest" data-l="Digest" role="group" aria-label="While you were away digest"></div>
@@ -935,7 +935,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 </div>
 <div class="scrim" id="scrim" hidden></div>
 <section class="chat" id="chat" hidden aria-labelledby="chatT">
-  <div class="chead"><h2 id="chatT">Ask about this board</h2><button type="button" class="btn ghost sm" id="chatClear">Clear</button><button type="button" class="btn ghost sm" id="chatClose">Close</button></div>
+  <div class="chead"><h2 id="chatT">Ask AI about this board</h2><button type="button" class="btn ghost sm" id="chatClear">Clear</button><button type="button" class="btn ghost sm" id="chatClose">Close</button></div>
   <div class="clog" id="clog" aria-live="polite"></div>
   <form class="cform" id="cform">
     <ul class="ac" id="ac" role="listbox" hidden></ul>
@@ -968,7 +968,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
     <dt><kbd data-k="new">n</kbd></dt><dd>New ticket</dd>
     <dt><kbd data-k="boards">B</kbd></dt><dd>Switch board (<kbd>Shift</kbd> + <kbd>b</kbd>), then arrows and Enter</dd>
     <dt><kbd data-k="needs">i</kbd></dt><dd>Needs you: questions and reviews, on every board</dd>
-    <dt><kbd data-k="chat">c</kbd></dt><dd>Ask about this board (the Ask button: chat). In the chat, <kbd>#</kbd> links a ticket, <kbd>@</kbd> a board</dd>
+    <dt><kbd data-k="chat">c</kbd></dt><dd>Ask AI about this board (the Ask AI button: chat). In the chat, <kbd>#</kbd> links a ticket, <kbd>@</kbd> a board</dd>
     <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Next or previous card; with a ticket open, the next or previous ticket</dd>
     <dt><kbd>Enter</kbd></dt><dd>Open the focused card</dd>
     <dt><kbd>b</kbd></dt><dd>Add a blocker to the focused card or open ticket: type, then pick (one pick saves it)</dd>
@@ -1037,7 +1037,7 @@ function applyConfig(c){
   PILLARS=CFG.pillars.map(p=>p.key); PNAME=Object.fromEntries(CFG.pillars.map(p=>[p.key,p.name||cap(p.key)]));
   HUMAN=new Set(CFG.owners.filter(o=>o.kind==='human').map(o=>o.name)); STALE=CFG.stale_days??7; WIP=CFG.wip_limit??null; DAYS=CFG.done_window_days??7;
   LANES=[...CFG.pillars.map(p=>[p.key,pname(p.key),pk(p.key)]),['OTHER',PILLARS.length?'Other':'All','muted']];
-  document.title=CFG.title+' · unblockd'; $('appTitle').textContent=CFG.title; $('chatT').textContent='Ask about '+CFG.title;
+  document.title=CFG.title+' · unblockd'; $('appTitle').textContent=CFG.title; $('chatT').textContent='Ask AI about '+CFG.title;
   const vars=[],cls=[];
   CFG.pillars.forEach((p,i)=>{const d=DEF_PC[i%DEF_PC.length],v=pk(p.key);vars.push(`--${v}:light-dark(${p.color||d[0]},${p.color_dark||p.color||d[1]})`);cls.push(`.card.${v}{--pc:var(--${v})}`);});
   let st=$('pillarCss'); if(!st){st=document.createElement('style');st.id='pillarCss';document.head.appendChild(st);}
@@ -2333,7 +2333,7 @@ function cmdList(q){
   out.push({g:'Create',l:'New ticket',k:'add create n',key:KEYS.new,run:()=>{openId=null;editForm(null);}});
   for(const [v,l,key] of VIEWS) if(v!==state.view) out.push({g:'View',l:`Go to ${l}`,k:'view switch '+v+(key?' '+key:''),key,run:()=>setView(v)});
   if(state.view==='board') out.push({g:'View',l:state.layout==='list'?'Show as columns':'Show as list',k:'layout list columns rows table l',key:KEYS.list,run:()=>setBoardLayout(state.layout==='list'?'cols':'list')});
-  out.push({g:'Panel',l:'Needs you',k:'questions reviews proposals inbox',key:KEYS.needs,run:openNeeds},{g:'Panel',l:'Ask about this board',k:'chat ask question ai claude',key:KEYS.chat,run:()=>openChat()});
+  out.push({g:'Panel',l:'Needs you',k:'questions reviews proposals inbox',key:KEYS.needs,run:openNeeds},{g:'Panel',l:'Ask AI about this board',k:'chat ask question ai claude',key:KEYS.chat,run:()=>openChat()});
   for(const b of BOARDS) if(b.id!==curBoard()) out.push({g:'Board',l:`Switch to ${b.title}`,k:'board '+b.id,run:()=>switchBoard(b.id)});
   const cmds=words.length?out.filter(c=>hit(c.l+' '+c.k)):out.filter(c=>c.g===CMD.ctx||c.g==='Create'||c.g==='View');
   const id=q.trim().toUpperCase(),score=x=>x.id===id?-1:(x.id.startsWith(id)?0:2)+(x.status==='done'?1:0); // the exact id first, then open before done
@@ -3609,7 +3609,7 @@ fetch(API+'/meta',{cache:'no-store'}).then(r=>{if(r.status===404&&BOARD&&!locati
   load(true).then(loadDigest).then(()=>{const h=location.hash.slice(1);if(h&&BY.has(h))showTicket(h);});
 });
 // ---------- chat ----------
-// Ask (the chat) about tickets and boards (server: POST /api/chat, read-only tools over the same store).
+// Ask AI (the chat) about tickets and boards (server: POST /api/chat, read-only tools over the same store).
 // History lives in this browser, per board. #ID / #board/ID / @board become links both ways.
 const CH={log:[],busy:false,on:null,others:new Map(),ac:null};
 const chatKey=()=>'unblockd.chat.'+(BOARD||'default');
@@ -3676,7 +3676,7 @@ async function openChat(prefill){ // one right-hand panel at a time (UI-58): the
   if(!$('drawer').hidden) closeDrawer(); if(!$('npanel').hidden) closeNeeds();
   if($('chat').hidden) chatFocus=document.activeElement;
   $('chat').hidden=false;document.body.classList.add('chat-open');store.set('chatOpen',true);
-  $('chatT').textContent='Ask about '+(CFG.title||'this board');
+  $('chatT').textContent='Ask AI about '+(CFG.title||'this board');
   if(!CH.on){try{CH.on=await jf('/api/chat')}catch{CH.on={enabled:false}}}
   renderChat();
   const i=$('cin');if(prefill){i.value=prefill+(i.value?' '+i.value:'');}i.focus();i.setSelectionRange(i.value.length,i.value.length);

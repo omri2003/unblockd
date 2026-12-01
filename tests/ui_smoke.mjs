@@ -161,8 +161,8 @@ try {
 		ok(await page.locator('.col.doing .own svg').count() > 0, `[${tag}] owner shows a glyph`);
 		ok(!(await page.locator('#strip, #working, #sub, #kbHint').count()), `[${tag}] strip, Working now, subtitle and the shortcuts link are gone`);
 		ok(/^Agents · \d+ live$/.test(await page.locator('#agBtn').innerText()), `[${tag}] Agents button counts live agents`);
-		{ // UI-92: the chat button reads Ask at every width (the tooltip and the name say what about); at 390px Agents keeps its whole live count and the count tabs sit on one line
-			ok((await page.locator('#chatBtn').innerText()) === 'Ask' && (await page.getAttribute('#chatBtn', 'title')) === 'Ask about this board (c)' && (await page.getAttribute('#chatBtn', 'aria-label')) === 'Ask about this board', `[${tag}] UI-92: the chat button reads Ask`);
+		{ // UI-92: the chat button reads Ask AI at every width (the tooltip and the name say what about); at 390px Agents keeps its whole live count and the count tabs sit on one line
+			ok((await page.locator('#chatBtn').innerText()) === 'Ask AI' && (await page.getAttribute('#chatBtn', 'title')) === 'Ask AI about this board (c)' && (await page.getAttribute('#chatBtn', 'aria-label')) === 'Ask AI about this board', `[${tag}] UI-92: the chat button reads Ask AI`);
 			if (w <= 600) {
 				ok(await page.locator('#agBtn').evaluate((e) => e.scrollWidth <= e.clientWidth), `[${tag}] UI-92: Agents · N live is cut at ${w}px`);
 				const hs = await page.locator('#tabs .tab').evaluateAll((ts) => ts.map((t) => [t.textContent, Math.round(t.getBoundingClientRect().height)]));
