@@ -517,7 +517,10 @@ form.edit textarea{min-height:220px;resize:vertical;font-family:var(--mono);font
 .dprob{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .dprob button{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:6px 12px;cursor:pointer;font-weight:600;text-align:left}
 .dprob button.bad{border-color:var(--cinnabar);color:var(--cinnabar)}
-.dprob button.zero{color:var(--muted);cursor:default;font-weight:400}
+.dok{align-self:center;font-size:.82rem;color:var(--muted)} /* UI-91: what is all clear, one muted line (no 0 chips) */
+.dhow{flex:1 1 100%;min-width:0} .dhow>summary{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:600;color:var(--ink);list-style:none;padding:2px 0} .dhow>summary::-webkit-details-marker{display:none}
+.dhow>summary::before{content:'';width:0;height:0;border:4px solid transparent;border-left:6px solid currentColor;border-right:0;transition:transform .15s ease-out} .dhow[open]>summary::before{transform:rotate(90deg)}
+.dleg{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:6px}
 .dprob button[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 .roadwrap{max-width:860px} .rm{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .rmleg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.78rem;color:var(--muted);margin:0 0 10px} .rmleg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
@@ -827,7 +830,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 .vl{display:grid;grid-template-columns:0fr;opacity:0;transition:grid-template-columns .2s ease-out,margin-left .2s ease-out,opacity .15s ease-out} .vl>span{overflow:hidden;white-space:nowrap}
 .vico[aria-pressed="true"] .vl{grid-template-columns:1fr;margin-left:6px;opacity:1}
 @media (prefers-reduced-motion:no-preference){::view-transition-old(root),::view-transition-new(root){animation-duration:.15s;animation-timing-function:ease-out}}
-@media (prefers-reduced-motion:reduce){.ld i,.topbar::before{animation:none} .topbar::before{width:100%;opacity:.55} .dcard{transition:none} body.peek .wrap{transition:none} .rmrow .chev{transition:none} .dg-sx .chev{transition:none} .pulse,.card.flash,.toast,.dots::after{animation:none} .eg,.mc,.mapin,.mapin.anim,.mapin.rs .mc,.btn,.card,.rmi,.nbadge,.vico,.links button,.qa input{transition:none} .card:hover,.btn:active,.nbadge:active,.vico:active,.card:active,.rmi:active,.links button:active{transform:none} aside,.fbody,.ovm,.mvm,.cmdk{animation:none} .liv .pulse::after{display:none} .ind,.ind.go,.vl,.sl>*,.nx-body,.nx-more,.nexttog .chev,.dg-body,.digest .chev,.dchev .chev{transition:none}}
+@media (prefers-reduced-motion:reduce){.dhow>summary::before{transition:none} .ld i,.topbar::before{animation:none} .topbar::before{width:100%;opacity:.55} .dcard{transition:none} body.peek .wrap{transition:none} .rmrow .chev{transition:none} .dg-sx .chev{transition:none} .pulse,.card.flash,.toast,.dots::after{animation:none} .eg,.mc,.mapin,.mapin.anim,.mapin.rs .mc,.btn,.card,.rmi,.nbadge,.vico,.links button,.qa input{transition:none} .card:hover,.btn:active,.nbadge:active,.vico:active,.card:active,.rmi:active,.links button:active{transform:none} aside,.fbody,.ovm,.mvm,.cmdk{animation:none} .liv .pulse::after{display:none} .ind,.ind.go,.vl,.sl>*,.nx-body,.nx-more,.nexttog .chev,.dg-body,.digest .chev,.dchev .chev{transition:none}}
 </style>
 </head>
 <body>
@@ -874,6 +877,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
   <section class="docswrap" id="docsWrap" hidden aria-label="What agents read">
     <div class="dprob" id="dProb" role="group" aria-label="Problems"></div>
     <div class="dtools"><input type="search" id="dQ" class="dq" placeholder="Search tickets and docs (/)" aria-label="Search tickets and docs" autocomplete="off"><span class="dqn" id="dQn" aria-live="polite"></span><button type="button" class="btn ghost sm" id="dShutAll" data-dshutall>Collapse all</button><button type="button" class="btn ghost sm" data-drefresh>Refresh</button>
+      <details class="dhow" data-how="docs"><summary>How to read this view</summary><div class="dleg">
       <span><i class="sw" style="border:2px solid var(--ink);border-radius:50%"></i>A band is one rule in unblockd.json: one line per ticket it reaches (two tags, two lines)</span>
       <span><i class="sw" style="border:1px dashed var(--muted);border-radius:3px"></i>Also in this band, listed above</span>
       <span><i class="sw" style="background:var(--jade);border-radius:3px"></i>Hub</span>
@@ -881,16 +885,17 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
       <span><i class="sw" style="border:2px dashed var(--muted);border-radius:3px"></i>Only linked from another doc</span>
       <span><i class="sw img" style="border:2px solid var(--slate)"></i>Image: sent as a path</span>
       <span><i class="sw" style="border:2px solid var(--slate);border-radius:2px;transform:rotate(45deg) scale(.8)"></i>Skill: the harness loads it, never inlined</span>
-      <span class="hint">Sizes are estimated tokens (characters ÷ 4). Size bar: the tick is the context budget; red hatching = too big to send. Click a ticket to see what its agent gets.</span></div>
+      <span class="hint">Sizes are estimated tokens (characters ÷ 4). Size bar: the tick is the context budget; red hatching = too big to send. Click a ticket to see what its agent gets.</span></div></details></div>
     <div class="dstage" id="dStage"><svg id="dSvg" aria-hidden="true"></svg><div class="dcols"><div id="dTw"><h2>Open tickets, by profile</h2><ol id="dT"></ol></div><div></div><div id="dDw"><h2>Docs, grouped by the rule that sends them</h2><ol id="dD"></ol></div></div></div>
   </section>
   <section class="mapwrap" id="mapWrap" hidden aria-label="Component map">
     <div class="dprob" id="mProb" role="group" aria-label="Problems"></div>
     <div class="dtools" id="mTools"><button type="button" class="btn sm" data-anew title="Add a component (a)">+ Component</button><button type="button" class="btn ghost sm" data-mrefresh>Refresh</button>
+      <details class="dhow" data-how="map"><summary>How to read this view</summary><div class="dleg">
       <span><i class="sw" style="border:2px solid var(--amber);border-radius:3px"></i>Being worked on</span>
       <span><i class="sw" style="background:var(--cinnabar);border-radius:50%"></i>Has a problem</span>
       <span><i class="sw" style="border-top:2px dashed var(--cinnabar);height:0;width:14px"></i>Edge with no contract</span>
-      <span class="hint mhint">An arrow goes from the note that lists a link to the note it links to. Darker cards have more open tickets. Click a component to see its neighbours; hover an edge to read what crosses it. Drag a component to move it, drag the background to pan, scroll to zoom.</span></div>
+      <span class="hint mhint">An arrow goes from the note that lists a link to the note it links to. Darker cards have more open tickets. Click a component to see its neighbours; hover an edge to read what crosses it. Drag a component to move it, drag the background to pan, scroll to zoom.</span></div></details></div>
     <p class="mnote" id="mNote" hidden></p>
     <div class="mapmsg" id="mapMsg" hidden></div>
     <div class="mapstage" id="mapStage"><div class="mapin" id="mapIn"><svg id="mapSvg" aria-hidden="true"></svg><div id="mapCards"></div></div><div class="maptip" id="mapTip" hidden role="tooltip"></div><div class="mleg" id="mLeg" hidden>Hover a component:<span><svg width="26" height="10" aria-hidden="true"><line x1="1" y1="5" x2="19" y2="5" style="stroke:var(--ink)" stroke-width="1.6"/><path d="M18,1 26,5 18,9z" style="fill:var(--ink)"/></svg>uses</span><span><svg width="26" height="10" aria-hidden="true"><line x1="1" y1="5" x2="19" y2="5" style="stroke:var(--slate)" stroke-width="1.6" stroke-dasharray="6 4"/><path d="M18,1 26,5 18,9z" style="fill:var(--slate)"/></svg>used by</span><span><svg width="30" height="10" aria-hidden="true"><line x1="7" y1="5" x2="23" y2="5" style="stroke:var(--ink)" stroke-width="1.6"/><path d="M8,1 0,5 8,9z M22,1 30,5 22,9z" style="fill:var(--ink)"/></svg>both ways</span></div><div class="mzoom" id="mZoom" role="group" aria-label="Map view"><button type="button" class="btn ghost sm" data-mz="out" title="Zoom out (-)" aria-label="Zoom out">−</button><button type="button" class="btn ghost sm" data-mz="in" title="Zoom in (+)" aria-label="Zoom in">+</button><button type="button" class="btn ghost sm" data-mz="fit" title="Fit all components (0)">Fit</button><button type="button" class="btn ghost sm" data-mz="reset" id="mReset" title="Forget the positions you dragged on this board">Reset layout</button></div></div>
@@ -1577,7 +1582,8 @@ function needsMotion(ul,old){ // rows that arrived fade in; rows that left (answ
 const bLink=(g,i)=>`?board=${encodeURIComponent(g.id)}#${encodeURIComponent(i.id)}`;
 const RQ={}; // review forms whose "Request changes…" is open, by draft key (a re-render keeps it open; a typed reason keeps it open too)
 const reviewForm=(dk,B,tag)=>`<form class="nd-f rv" data-nform="reject" ${B}><button type="button" class="btn" data-approve ${B}>Approve</button><details class="rqd" data-rq="${esc(dk)}"${RQ[dk]||DRAFTS[dk]?' open':''}><summary>Request changes…</summary>${draftField(dk,'','What needs to change…',tag)}<button class="btn ghost sm" type="submit">Send back</button></details></form>`; // Approve is the one primary action; sending back is quiet and goes through the same form[data-nform=reject] handler
-document.addEventListener('toggle',e=>{const d=e.target; if(d.dataset?.dsk){d.open?dSecOpen.add(d.dataset.dsk):dSecOpen.delete(d.dataset.dsk);return;} if(d.dataset?.rq){RQ[d.dataset.rq]=d.open; if(d.open)d.querySelector('[data-draft]')?.focus();}},true);
+document.querySelectorAll('details[data-how]').forEach(d=>{d.open=store.get('how.'+d.dataset.how,false)===true;}); // UI-91: the Docs / Map legend stays as this browser left it (store = try/catch localStorage)
+document.addEventListener('toggle',e=>{const d=e.target; if(d.dataset?.how){store.set('how.'+d.dataset.how,d.open);return;} if(d.dataset?.dsk){d.open?dSecOpen.add(d.dataset.dsk):dSecOpen.delete(d.dataset.dsk);return;} if(d.dataset?.rq){RQ[d.dataset.rq]=d.open; if(d.open)d.querySelector('[data-draft]')?.focus();}},true);
 function needsRow(g,i){
   const k=nkey(g,i),open=NX===k,here=g.id===curBoard(),f=(dk,ph)=>draftField(dk+k,'',ph,open?'textarea':'input'),B=`data-board="${esc(g.id)}" data-id="${esc(i.id)}"`;
   const lab=i.kind==='stuck'?'Open':'Open ticket',openBtn=(cls)=>here?`<button type="button" class="${cls}" data-open="${esc(i.id)}">${lab}</button>`:`<a class="${cls}" href="${esc(bLink(g,i))}">${lab}</a>`;
@@ -2801,9 +2807,9 @@ readColors();
 // Clicking a ticket shows what its agent gets (GET tickets/<id>/context?content=0: each doc's `sent`, against the budget). DOM + SVG on purpose:
 // rows are real buttons (keyboard, a11y, the <=700px list), tokens resolve in CSS.
 const DV0=()=>({data:null,f:null,hl:null,sel:null,ctx:{},busy:false,err:'',q:'',shut:null,opened:null}), DV=DV0();
-const DPROB=[['nodocs',['ticket without docs','tickets without docs'],g=>g.no_docs,'bad',"Open tickets whose agent would get no task-specific doc: only board-wide docs, or nothing, or broken references. Profile docs, ticket docs and attached files count."],
-  ['broken',['broken reference','broken references'],g=>g.broken,'bad','A docs entry that is missing, outside the project, not text, or too big.'],
-  ['big',['doc too big to send','docs too big to send'],g=>dBig(g),'bad','Docs bigger than the context budget: agents get the path only, never the text. Split or shorten them.'],
+const DPROB=[['nodocs',['ticket without docs','tickets without docs'],g=>g.no_docs,'bad',"Open tickets whose agent would get no task-specific doc: only board-wide docs, or nothing, or broken references. Profile docs, ticket docs and attached files count.",'every open ticket has a doc'],
+  ['broken',['broken reference','broken references'],g=>g.broken,'bad','A docs entry that is missing, outside the project, not text, or too big.','no broken references'],
+  ['big',['doc too big to send','docs too big to send'],g=>dBig(g),'bad','Docs bigger than the context budget: agents get the path only, never the text. Split or shorten them.','nothing too big to send'],
   ['hubs',['hub doc','hub docs'],g=>g.hubs,'','Docs read by the most tickets (2 or more; board-wide docs excluded). Changing one affects many tickets.'],
   ['orphans',['orphan doc','orphan docs'],g=>g.orphans,'','Docs that only another doc links to. No ticket makes an agent read them.'],
   ['suggest',['ticket could get a doc','tickets could get a doc'],g=>dSugIds(g),'','Tickets without docs where a doc of this repo clearly names what they touch (the exact path, or it in a heading or a link). Click a ticket to see why and add it.']];
@@ -3017,9 +3023,11 @@ function renderDocs(){
     P.innerHTML=D_.innerHTML='';$('dSvg').replaceChildren();
     T_.innerHTML=`<li class="dempty"><span class="msg err">This server is older than this page, so it cannot group the docs. Restart the server (<code>docker compose restart</code>), then reload the page.</span></li>`;return;}
   if(DV.sel&&DV.sel.startsWith('t:')&&!g.tickets.some(t=>t.id===DV.sel.slice(2)))DV.sel=null;
-  P.innerHTML=DPROB.map(([k,l,get,bad,tip])=>{const n=get(g).length;
-    return `<button type="button" class="${bad&&n?'bad':''}${n?'':' zero'}" data-dprob="${k}" aria-pressed="${DV.f===k}" ${n?'':'disabled'} title="${esc(tip)}">${bad&&n?'⚠ ':''}${n} ${l[n===1?0:1]}</button>`;}).join('')
-    +`<span class="dbud" title="${dCh(g.budget)} (context_budget in unblockd.json). Tokens are estimated as characters ÷ 4.">Context budget <b>${dTk(g.budget)} tokens</b> per ticket</span>`;
+  const dn=DPROB.filter(p=>p[2](g).length),clear=DPROB.filter(p=>p[5]&&!p[2](g).length).map(p=>p[5]).join(', '); // UI-91: chips only for problems you have; the all-clear ones are one muted line
+  if(DV.f&&!dn.some(p=>p[0]===DV.f))DV.f=null; // its problem is gone
+  P.innerHTML=dn.map(([k,l,get,bad,tip])=>{const n=get(g).length;
+    return `<button type="button" class="${bad?'bad':''}" data-dprob="${k}" aria-pressed="${DV.f===k}" title="${esc(tip)}">${bad?'⚠ ':''}${n} ${l[n===1?0:1]}</button>`;}).join('')
+    +`<span class="dbud" title="${dCh(g.budget)} (context_budget in unblockd.json). Tokens are estimated as characters ÷ 4.">Context budget <b>${dTk(g.budget)} tokens</b> per ticket</span>`+(clear?`<span class="dok">✓ ${esc(clear[0].toUpperCase()+clear.slice(1))}</span>`:'');
   const hubs=new Set(g.hubs.map(h=>h.path)),bad=new Set(g.broken.map(b=>b.path)),nod=new Set(g.no_docs),B=g.budget,byP=new Map(g.docs.map(d=>[d.path,d]));
   const bands=dBands(g),tagRules=g.rules.filter(r=>r.via==='tag'),{q,tm,dm}=dQm();
   DV.home=new Map();bands.forEach(b=>b.docs.forEach(p=>DV.home.set(p,b.key)));
@@ -3222,7 +3230,7 @@ function renderMap(){
   say('');
   $('mProb').innerHTML=MPROB.filter(p=>d.problems[p[2]].length).map(([k,l,key,bad,tip])=>{const n=d.problems[key].length;
     return `<button type="button" class="${bad?'bad':''}" data-mprob="${k}" aria-pressed="false" title="${esc(tip)}">${bad?'⚠ ':''}${n} ${l[n===1?0:1]}</button>`;}).join('');
-  $('mProb').hidden=!$('mProb').firstChild;
+  if(!$('mProb').firstChild)$('mProb').innerHTML='<span class="dok">✓ Every edge has a contract, no dead paths or broken links</span>'; // UI-91: one muted all-clear line, never zero chips
   if(MV.f&&!$('mProb').querySelector(`[data-mprob="${MV.f}"]`))MV.f=null; // its problem is gone
   const seen=new Map();MV.links=[];
   d.edges.forEach(e=>{const k=[e.from,e.to].sort().join('|'),l=seen.get(k);

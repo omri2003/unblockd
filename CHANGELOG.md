@@ -48,6 +48,7 @@
 - "While you were away" is grouped on the server (`GET digest?since=`, CLI `digest --since`), so every device and teammate sees the same digest for the same window. Its bar picks the window: Last visit, 24 h or Since Mon (Last visit = when this browser last dismissed it).
 - Needs you: a collapsed review row shows what was done before its Approve button: the first line of the summary, the NOT verified part in an amber callout, and the files count with the PR link (UI-88).
 - Done column: every card puts the ID and its age (or the "no summary" mark) on the first line and the title on its own line, up to two lines, so a marked card no longer cuts its title to a few characters (UI-90).
+- Docs and Map views: problem chips that would say 0 are gone; what is all clear is one muted line ("✓ No broken references, nothing too big to send"), and the legend folds under "How to read this view", open or closed as this browser left it (UI-91).
 
 ### Fixed
 - Map: a component card with many ticket counts no longer spills out of its box; its tooltip names the whole title and every count (UI-108).

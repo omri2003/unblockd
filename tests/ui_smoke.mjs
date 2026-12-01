@@ -456,6 +456,17 @@ try {
 			{ const im = page.locator('#dD [data-n="d:docs/pick.png"]'); ok((await im.getAttribute('class')).includes('img') && (await im.innerText()).includes('image · path sent'), `[${tag}] docs: an image is a path, not broken`); }
 			ok((await page.locator('#dProb .dbud').innerText()).includes('≈500 tokens') && (await page.getAttribute('#dProb .dbud', 'title')).includes('2,000 characters'), `[${tag}] docs: the budget reads as estimated tokens, exact characters in the tooltip`);
 			ok(await page.evaluate(() => [...document.querySelectorAll('#dD .dband[data-band="ticket"] .bn')].every((b) => b.textContent === 'Picked per ticket')), `[${tag}] docs: the ticket band reads Picked per ticket`);
+			{ // UI-91: no chip says 0 (the all-clear ones are one muted line); the legend is folded under "How to read this view", its state remembered in this browser
+				const chips = await page.locator('#dProb [data-dprob]').allInnerTexts(), dok = await page.locator('#dProb .dok').allInnerTexts();
+				ok(chips.length && chips.every((t) => !/^(⚠ )?0 /.test(t)) && dok.length <= 1 && dok.every((t) => t.startsWith('✓ ')), `[${tag}] UI-91: docs chips only for problems with a count, one all-clear line: ${chips.join(' / ')} | ${dok.join()}`);
+				const how = page.locator('#docsWrap details[data-how="docs"]'), leg = page.locator('#docsWrap details[data-how="docs"] .dleg');
+				ok(!(await how.evaluate((d) => d.open)) && await leg.isHidden() && (await how.locator('summary').innerText()) === 'How to read this view', `[${tag}] UI-91: docs legend starts folded`);
+				const kept = (v) => page.waitForFunction((x) => localStorage.getItem('how.docs') === x, v, { timeout: 2000 }).then(() => true, () => false); // the toggle event comes a task after the click
+				await how.locator('summary').click(); await leg.waitFor();
+				ok(await kept('true'), `[${tag}] UI-91: opening the docs legend is remembered`);
+				await how.locator('summary').click(); await leg.waitFor({ state: 'hidden' });
+				ok(await kept('false'), `[${tag}] UI-91: closing it is remembered too`);
+			}
 			{ // UI-77: skills are a pointer band of their own (last), outside the budget: a size, never "too big", never counted in the ticket's row
 				const sr = page.locator('#dD .dband[data-band="skill"] [data-n="d:skills/review/SKILL.md"]');
 				ok((await page.locator('#dD .dband[data-band="skill"] .bn').innerText()) === 'Skills' && (await sr.getAttribute('class')).includes(' sk'), `[${tag}] docs: the Skills band lists the ticket's skill`);
@@ -652,6 +663,7 @@ try {
 				await settle(); // the view cross-fade swallows pointer events
 				ok((await page.locator('#mapIn .mc').count()) === 4 && (await page.locator('#mapSvg .eg').count()) >= 4, `[${tag}] map: 4 cards and its edges`);
 				ok((await page.locator('#mProb [data-mprob]').count()) === 1, `[${tag}] map: only problems with a count are listed (example has 1)`);
+				ok((await page.locator('#mProb .dok').count()) === 0 && !(await page.locator('#mapWrap details[data-how="map"]').evaluate((d) => d.open)) && await page.locator('#mapWrap details[data-how="map"] .dleg').isHidden(), `[${tag}] UI-91: map has a problem chip (no all-clear line) and its legend starts folded`);
 				ok((await page.locator('#mapSvg .eg.both').count()) === 1, `[${tag}] map: api <-> web-ui is ONE two-headed link`);
 				const mid = await page.evaluate(() => { const p = document.querySelector('#mapSvg .eg.both .eh'), q = p.getPointAtLength(p.getTotalLength() / 2), m = p.getScreenCTM(); return [q.x * m.a + m.e, q.y * m.d + m.f]; }); // the curve's own midpoint: its bounding-box centre may be empty
 				await page.mouse.move(mid[0], mid[1]);
