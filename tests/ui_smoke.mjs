@@ -382,6 +382,13 @@ try {
 			ok(await page.locator('#cmdk').isHidden(), `[${tag}] palette closes after running`);
 			await page.keyboard.press('Control+k'); await visible('#cmdk', 'palette over the drawer');
 			ok((await page.locator('#cmdL').innerText()).includes(`Move ${tid} to`), `[${tag}] palette offers the open ticket's status moves`);
+			{ // UI-93: every command with a one-key shortcut shows it as <kbd>, the same key the ? sheet shows (both read KEYS)
+				const sheet = Object.fromEntries(await page.locator('#kb kbd[data-k]').evaluateAll((ks) => ks.map((k) => [k.dataset.k, k.textContent])));
+				const rows = await page.locator('#cmdL [role=option]').evaluateAll((os) => os.map((o) => [o.querySelector('.ct').textContent, [...o.querySelectorAll('.ck kbd')].map((k) => k.textContent).join(' ')]));
+				const want = { 'New ticket': sheet.new, 'Go to Graph': sheet.graph, 'Go to Docs': sheet.docs, 'Go to Map': sheet.map, 'Go to Roadmap': sheet.roadmap, 'Show as list': sheet.list, [`Move ${tid} to Done`]: sheet.done, 'Priority: P1': sheet.prio + ' 1' };
+				const got = Object.fromEntries(rows);
+				ok(sheet.new === 'n' && sheet.graph === 'g' && Object.entries(want).every(([l, k]) => !(l in got) || got[l] === k) && got['New ticket'] === 'n' && got['Go to Graph'] === 'g', `[${tag}] UI-93: palette rows show the ? sheet's keys: ${JSON.stringify(rows)}`);
+			}
 			await page.keyboard.press('Escape');
 			ok(await page.locator('#cmdk').isHidden() && !(await page.locator('#drawer').isHidden()), `[${tag}] Esc closes only the palette`);
 			await page.keyboard.press('Escape');

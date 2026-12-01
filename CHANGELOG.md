@@ -35,6 +35,7 @@
 - `GET` / `PUT docs/<path>` read and write a repo doc (`.md` / `.txt` inside the project, never the tickets folder or `.git`) with a content-hash `If-Match`: a stale one gets 409 with the current text; line endings kept, one `doc` event per write.
 - `complete(tests=, images=, not_verified=)` records the evidence in `result`; a board with `require_evidence: true` refuses a complete without a test line or image and a `not_verified` list (tag `no-evidence`, or `exempt_tags`, exempts a ticket). CLI `--test --image --not-verified`, REST body keys (CORE-23).
 - `release(outcome=stuck|failed_check|handoff)` and `complete(worked_minutes=)`. The Agents panel counts only stuck releases and expiries as stuck (failed checks and handoffs get their own column), measures work time from the first heartbeat (or `worked_minutes`), and leaves a lead's claims on parent tickets out of the profile rows. A handoff is not a failed attempt (AI-40).
+- The command palette shows each command's shortcut key at the right of its row (n, g, d, m, r, l, i, c, 1-4, p then a digit), read from the same table as the ? sheet, so the two never disagree (UI-93).
 
 ### Changed
 - Map: hovering a component (or tabbing to it) shows its lines: what it uses as solid dark lines, what uses it as grey dashed lines, two-way links with a head at each end; the components they reach get a matching border, the rest dims, and a legend in the corner says which is which (UI-109).
