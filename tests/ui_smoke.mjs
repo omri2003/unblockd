@@ -161,6 +161,14 @@ try {
 		ok(await page.locator('.col.doing .own svg').count() > 0, `[${tag}] owner shows a glyph`);
 		ok(!(await page.locator('#strip, #working, #sub, #kbHint').count()), `[${tag}] strip, Working now, subtitle and the shortcuts link are gone`);
 		ok(/^Agents · \d+ live$/.test(await page.locator('#agBtn').innerText()), `[${tag}] Agents button counts live agents`);
+		{ // UI-92: the chat button reads Ask at every width (the tooltip and the name say what about); at 390px Agents keeps its whole live count and the count tabs sit on one line
+			ok((await page.locator('#chatBtn').innerText()) === 'Ask' && (await page.getAttribute('#chatBtn', 'title')) === 'Ask about this board (c)' && (await page.getAttribute('#chatBtn', 'aria-label')) === 'Ask about this board', `[${tag}] UI-92: the chat button reads Ask`);
+			if (w <= 600) {
+				ok(await page.locator('#agBtn').evaluate((e) => e.scrollWidth <= e.clientWidth), `[${tag}] UI-92: Agents · N live is cut at ${w}px`);
+				const hs = await page.locator('#tabs .tab').evaluateAll((ts) => ts.map((t) => [t.textContent, Math.round(t.getBoundingClientRect().height)]));
+				ok(hs.length >= 4 && hs.every(([, h]) => h === hs[0][1]) && hs.some(([t]) => t.startsWith('Doing')) && await page.getAttribute('#tabs [data-tab="doing"]', 'aria-label') === 'In progress', `[${tag}] UI-92: count tabs on one line, In progress reads Doing: ${JSON.stringify(hs)}`);
+			}
+		}
 		ok(/^\d+$/.test(await page.locator('.col.todo .colhead .n').innerText()), `[${tag}] To do head shows a plain count`);
 		{ const wh = await page.locator('.col.pending .colhead h2').innerText(), wl = await page.locator('[data-col=pending] .lane').allInnerTexts(); ok(wh === 'Waiting' && wl.some((x) => /^on other work/i.test(x)), `[${tag}] Waiting column with "On other work" section: ${wh} / ${wl}`); }
 		{ // the second claim's heartbeat was aged 8 min in the temp copy (lease 15): it reads "quiet ·", the fresh one "live ·"
@@ -1486,10 +1494,10 @@ try {
 			: r.fulfill({ json: { enabled: true, model: 'x' } }));
 		await page.goto(base); await page.waitForSelector('#board .card', { state: 'attached' });
 		const vis = (id) => page.evaluate((i) => !document.getElementById(i).hidden, id);
-		// ticket first, then Ask Claude
+		// ticket first, then Ask (the palette's Ask about this board)
 		await page.evaluate(() => document.querySelector('#board .card[data-open="API-1"]').click()); await page.waitForSelector('#drawer:not([hidden])');
-		if (w > 600) { await page.keyboard.press('Control+k'); await page.fill('#cmdQ', 'ask claude'); await page.keyboard.press('Enter'); } // the palette's Ask Claude
-		else await page.evaluate(() => document.querySelector('#drawer [data-ask-about]').click()); // the drawer's own Ask Claude (in its overflow menu)
+		if (w > 600) { await page.keyboard.press('Control+k'); await page.fill('#cmdQ', 'ask claude'); await page.keyboard.press('Enter'); } // the palette's Ask about this board (keywords still match 'claude')
+		else await page.evaluate(() => document.querySelector('#drawer [data-ask-about]').click()); // the drawer's own Ask about this (in its overflow menu)
 		await page.waitForSelector('#chat:not([hidden])');
 		ok(!(await vis('drawer')), `[chat/${w}] opening the chat should close the ticket drawer`);
 		await page.waitForFunction(() => document.activeElement.id === 'cin').catch(() => ok(false, `[chat/${w}] the chat should take the focus`)); // openChat focuses after its first GET /api/chat
@@ -1502,7 +1510,7 @@ try {
 		ok(!(await vis('chat')), `[chat/${w}] opening a ticket should close the chat`);
 		ok(await page.evaluate(() => !document.body.classList.contains('chat-open')), `[chat/${w}] the board should not keep room for a closed chat`);
 		await page.keyboard.press('Escape'); await page.waitForSelector('#drawer', { state: 'hidden' });
-		ok(await page.evaluate(() => document.activeElement.id === 'chatBtn'), `[chat/${w}] focus should return to Ask Claude after the drawer it opened closes: ${await page.evaluate(() => document.activeElement.id || document.activeElement.tagName)}`);
+		ok(await page.evaluate(() => document.activeElement.id === 'chatBtn'), `[chat/${w}] focus should return to Ask after the drawer it opened closes: ${await page.evaluate(() => document.activeElement.id || document.activeElement.tagName)}`);
 		ok(!(await vis('chat')) && !(await vis('drawer')), `[chat/${w}] nothing should be left open`);
 		ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), `[chat/${w}] horizontal overflow`);
 		ok(!errs.length, `[chat/${w}] page errors: ${errs.join('; ')}`);

@@ -305,7 +305,7 @@ a.btn{display:inline-block;text-decoration:none}
   #kbBtn{display:none} /* no keyboard on a phone */
   header{position:relative} #bpanel{position:static} #bpanel .sbody{left:0;right:0;width:auto} .bi{padding:13px 12px;font-size:1rem}
   .tabs{display:flex;position:sticky;top:0;z-index:5;background:var(--paper);border-bottom:1px solid var(--line);margin:0 -16px 10px;padding:0 16px}
-  .tab{flex:1;border:0;border-bottom:3px solid transparent;background:none;padding:8px 2px 7px;font-weight:700;color:var(--muted);cursor:pointer;line-height:1.15}
+  .tab{flex:1;white-space:nowrap;border:0;border-bottom:3px solid transparent;background:none;padding:8px 2px 7px;font-weight:700;color:var(--muted);cursor:pointer;line-height:1.15}
   .tab .n{display:block;font:800 1.1rem var(--display);font-variant-numeric:tabular-nums}
   .tab.on{color:var(--ink)} .tab.todo.on{border-color:var(--muted)} .tab.doing.on{border-color:var(--amber)} .tab.pending.on{border-color:var(--slate)} .tab.review.on{border-color:var(--plum)} .tab.done.on{border-color:var(--jade)}
   .col{display:none} .col.active{display:block}
@@ -820,7 +820,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 @keyframes ripple{from{transform:scale(1);opacity:.5}to{transform:scale(2.6);opacity:0}}
 .card.claimed{outline-width:1.5px;outline-offset:-1.5px;background-image:linear-gradient(to bottom,color-mix(in srgb,var(--amber) 6%,transparent),transparent 55%)}
 /* 7d phone: search gets row 1, the rest share row 2 */
-@media (max-width:600px){.bar .qw{flex:1 1 100%} .bar>#nextBtn{margin-left:auto} header .hdr>.btn:not(.q),header .hdr>#apanel{flex:1 1 0}}
+@media (max-width:600px){.bar .qw{flex:1 1 100%} .bar>#nextBtn{margin-left:auto} header .hdr>#newBtn{flex:1 1 0} header .hdr>#chatBtn,header .hdr>#apanel{flex:0 0 auto}} /* UI-92: Ask and Agents take their own width, so 'Agents · N live' stays whole; New ticket takes the rest */
 /* motion (UI-REFERENCE.md "Motion"): slidePill() puts one .ind behind the pressed button of a segmented control; labels in #viewSeg open with 0fr -> 1fr */
 .sl{position:relative}
 .sl>:not(.ind){position:relative;z-index:1;transition:color .18s ease-out}
@@ -837,7 +837,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 <div class="wrap">
   <header>
     <div class="trow"><div class="logo"><i class="mark" aria-hidden="true"></i>unblockd</div><details class="spanel" id="bpanel"><summary id="bsum" title="Switch board (B)"><h1 id="appTitle">Tickets</h1><i class="chev" aria-hidden="true"></i></summary><div class="fbody sbody" id="bbody"></div></details><div class="vico-g" id="viewSeg" role="group" aria-label="View"></div><button type="button" class="nbadge" id="needsBadge" hidden title="Needs you (i)" aria-label="Needs you"></button></div>
-    <div class="hdr"><button class="btn ghost" id="chatBtn" type="button" title="Chat with Claude about this board (c)">Ask Claude</button><button class="btn" id="newBtn" type="button" title="New ticket (n)">New ticket</button><details class="spanel" id="apanel"><summary class="btn ghost" id="agBtn" title="Agent stats: per-profile cycle times from the activity log">Agents</summary><div class="fbody sbody" id="abody"></div></details><details class="spanel" id="spanel"><summary class="btn ghost q" aria-label="Settings" title="Settings (this browser). t cycles the theme">⚙</summary><div class="fbody sbody" id="sbody">
+    <div class="hdr"><button class="btn ghost" id="chatBtn" type="button" title="Ask about this board (c)" aria-label="Ask about this board">Ask</button><button class="btn" id="newBtn" type="button" title="New ticket (n)">New ticket</button><details class="spanel" id="apanel"><summary class="btn ghost" id="agBtn" title="Agent stats: per-profile cycle times from the activity log">Agents</summary><div class="fbody sbody" id="abody"></div></details><details class="spanel" id="spanel"><summary class="btn ghost q" aria-label="Settings" title="Settings (this browser). t cycles the theme">⚙</summary><div class="fbody sbody" id="sbody">
       <div class="seg" id="setTheme" data-l="Theme" role="group" aria-label="Theme"></div>
       <div class="seg" id="setDensity" data-l="Density" role="group" aria-label="Density"></div>
       <div class="seg" id="setDigest" data-l="Digest" role="group" aria-label="While you were away digest"></div>
@@ -968,7 +968,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
     <dt><kbd>n</kbd></dt><dd>New ticket</dd>
     <dt><kbd>B</kbd></dt><dd>Switch board (<kbd>Shift</kbd> + <kbd>b</kbd>), then arrows and Enter</dd>
     <dt><kbd>i</kbd></dt><dd>Needs you: questions and reviews, on every board</dd>
-    <dt><kbd>c</kbd></dt><dd>Ask about this board (chat). In the chat, <kbd>#</kbd> links a ticket, <kbd>@</kbd> a board</dd>
+    <dt><kbd>c</kbd></dt><dd>Ask about this board (the Ask button: chat). In the chat, <kbd>#</kbd> links a ticket, <kbd>@</kbd> a board</dd>
     <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Next or previous card; with a ticket open, the next or previous ticket</dd>
     <dt><kbd>Enter</kbd></dt><dd>Open the focused card</dd>
     <dt><kbd>b</kbd></dt><dd>Add a blocker to the focused card or open ticket: type, then pick (one pick saves it)</dd>
@@ -1046,6 +1046,7 @@ function applyConfig(c){
   $('pillarLegend').innerHTML=`<b>${esc(CFG.pillar_label)}:</b>`+CFG.pillars.map(p=>`<span><i class="ring" style="--c:var(--${pk(p.key)})"></i>${esc(pname(p.key))}</span>`).join('')+'<span><i class="ring" style="--c:var(--muted);border-width:1.5px"></i>None</span>';
 }
 let COLS,NAME;
+const TABN={doing:'Doing'}; // UI-92: the phone tab's short label (the column keeps its name; aria-label says it in full), so all count tabs fit one line at 390px
 function setCols(){ // Review sits before Done on boards with review=true, or while any ticket is still in it
   const r=CFG.review||T.some(t=>t.status==='review');
   COLS=[['todo','To do'],['doing','In progress'],['pending','Waiting'],...(r?[['review','Review']]:[]),['done','Done']]; NAME=Object.fromEntries(COLS);
@@ -1906,7 +1907,7 @@ function renderBoard(){
   const props=state.q?[]:all.filter(t=>t.proposed_by&&t.effective_status==='pending'),vis=props.length?all.filter(t=>!props.includes(t)):all; // proposals wait in Needs you, not in Waiting (UI-45); a search still finds them
   const pline=props.length?`<button type="button" class="btn ghost props" data-needsopen title="Accept or reject them in Needs you (i)">${props.length} proposal${props.length>1?'s':''} to review →</button>`:'';
   document.body.dataset.tab=TAB;
-  $('tabs').innerHTML=all.length?COLS.map(([k,name])=>`<button type="button" role="tab" class="tab ${k}${k===TAB?' on':''}" data-tab="${k}" aria-selected="${k===TAB}">${name}<span class="n">${vis.filter(t=>t.effective_status===k).length}</span></button>`).join(''):'';
+  $('tabs').innerHTML=all.length?COLS.map(([k,name])=>`<button type="button" role="tab" class="tab ${k}${k===TAB?' on':''}" data-tab="${k}" aria-selected="${k===TAB}"${TABN[k]?` aria-label="${name}"`:''}>${TABN[k]||name}<span class="n">${vis.filter(t=>t.effective_status===k).length}</span></button>`).join(''):'';
   if(!all.length){ $('board').innerHTML=emptyState(); return; }
   $('board').classList.toggle('list',state.layout==='list'); $('tabs').classList.toggle('lst',state.layout==='list');
   if(state.layout==='list'){ LPROPS=pline; $('board').innerHTML=listHtml(vis); markCur(); return; } // one list, no columns: no tabs on a phone, no FLIP
@@ -2329,7 +2330,7 @@ function cmdList(q){
   out.push({g:'Create',l:'New ticket',k:'add create n',run:()=>{openId=null;editForm(null);}});
   for(const [v,l,key] of VIEWS) if(v!==state.view) out.push({g:'View',l:`Go to ${l}`,k:'view switch '+v+(key?' '+key:''),run:()=>setView(v)});
   if(state.view==='board') out.push({g:'View',l:state.layout==='list'?'Show as columns':'Show as list',k:'layout list columns rows table l',run:()=>setBoardLayout(state.layout==='list'?'cols':'list')});
-  out.push({g:'Panel',l:'Needs you',k:'questions reviews proposals inbox',run:openNeeds},{g:'Panel',l:'Ask Claude',k:'chat ask',run:()=>openChat()});
+  out.push({g:'Panel',l:'Needs you',k:'questions reviews proposals inbox',run:openNeeds},{g:'Panel',l:'Ask about this board',k:'chat ask question ai claude',run:()=>openChat()});
   for(const b of BOARDS) if(b.id!==curBoard()) out.push({g:'Board',l:`Switch to ${b.title}`,k:'board '+b.id,run:()=>switchBoard(b.id)});
   const cmds=words.length?out.filter(c=>hit(c.l+' '+c.k)):out.filter(c=>c.g===CMD.ctx||c.g==='Create'||c.g==='View');
   const id=q.trim().toUpperCase(),score=x=>x.id===id?-1:(x.id.startsWith(id)?0:2)+(x.status==='done'?1:0); // the exact id first, then open before done
@@ -3605,7 +3606,7 @@ fetch(API+'/meta',{cache:'no-store'}).then(r=>{if(r.status===404&&BOARD&&!locati
   load(true).then(loadDigest).then(()=>{const h=location.hash.slice(1);if(h&&BY.has(h))showTicket(h);});
 });
 // ---------- chat ----------
-// Ask Claude about tickets and boards (server: POST /api/chat, read-only tools over the same store).
+// Ask (the chat) about tickets and boards (server: POST /api/chat, read-only tools over the same store).
 // History lives in this browser, per board. #ID / #board/ID / @board become links both ways.
 const CH={log:[],busy:false,on:null,others:new Map(),ac:null};
 const chatKey=()=>'unblockd.chat.'+(BOARD||'default');
