@@ -142,6 +142,7 @@ a.btn{display:inline-block;text-decoration:none}
 .nr:not(.open) .nd-q.w{display:block;overflow:visible}
 .nd-ln{font-size:.82rem;color:var(--muted);margin:2px 0 0;overflow-wrap:anywhere}
 .late{border-left:3px solid var(--cinnabar);padding:2px 0 2px 10px;margin:8px 0} .late h4,.late h3{margin-top:0} .late .nn p{white-space:pre-wrap}
+.nd-rs .nd-q{color:var(--ink)} .nd-rs .nd-q b{font-weight:700} .nd-rs .rnv{margin:4px 0 0;padding:2px 8px;border-left:3px solid var(--amber);background:var(--amber-soft);border-radius:4px;font-size:.86rem;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere} .nd-rs .rnv b{color:var(--amber)} .nd-rm{margin:3px 0 0;font-size:.8rem;color:var(--muted)} .nd-rm .prb{margin:0} .nd-rm a{color:var(--jade)} /* UI-88 */
 .nd-q.lt{color:var(--ink)} .nd-q.lt b{color:var(--cinnabar)}
 .nr.open .nd-q{white-space:pre-wrap;color:var(--ink);font-size:.95rem;margin:6px 0 4px}
 .nr-x h4{margin:12px 0 4px;font-size:.8rem;color:var(--muted)} .nr-x p{margin:6px 0 0}
@@ -263,15 +264,16 @@ a.btn{display:inline-block;text-decoration:none}
 .meta{display:flex;flex-wrap:wrap;gap:2px 10px;margin-top:6px;font-size:.78rem;color:var(--muted)}
 .why{color:var(--slate);font-weight:600} .card>.why{display:block;margin-bottom:3px;font-size:.78rem;font-weight:700}
 .done .card .ttl{font-weight:400;color:var(--muted)}
-.card.dc{display:flex;align-items:baseline;gap:8px;padding:4px 10px 4px 9px}
-.card.dc .ttl{display:block;-webkit-line-clamp:unset;line-clamp:unset;flex:1;min-width:0;font-weight:400;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card.dc{display:block;padding:4px 10px 5px 9px} /* UI-90: two lines for every done card, so the column is uniform and a mark never eats the title */
+.card.dc .dl1{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-height:1.35em}
+.card.dc .ttl{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;font-weight:400;color:var(--ink);white-space:normal;overflow-wrap:anywhere;margin-top:1px}
 .card.dc .age{font-size:.76rem;color:var(--muted)}
 .lrow .lw.unr{color:var(--amber);font-weight:600} /* CORE-83: List row of a done ticket without a summary */
 .card.dc .unr{flex:none;font-size:.68rem;font-weight:700;color:var(--amber);border:1px solid currentColor;border-radius:3px;padding:0 4px;white-space:nowrap} /* UI-79: done without a summary (CORE-68) */
-.cw.dc .mv{top:50%;bottom:auto;transform:translateY(-50%)}
-/* UI-83: while Move to shows, the age / mark step aside and the card reserves the pill's width, so the title ellipsis ends before it (never under it) */
-:is(.cw.dc:hover,.cw.dc:has(:focus-visible),.cw.dc:has(.mv[open])) .card{padding-right:88px} :is(.cw.dc:hover,.cw.dc:has(:focus-visible),.cw.dc:has(.mv[open])) .card :is(.age,.unr){display:none}
-@media (hover:none){.cw.dc .card{padding:4px 84px 4px 9px}}
+.cw.dc .mv{top:3px;bottom:auto}
+/* UI-83 / UI-90: Move to shows on line 1, where the age / mark step aside; the title has line 2 to itself, so the pill never covers it */
+:is(.cw.dc:hover,.cw.dc:has(:focus-visible),.cw.dc:has(.mv[open])) .card :is(.age,.unr){visibility:hidden}
+@media (hover:none){.cw.dc .card .dl1{padding-right:80px}}
 .more{margin-top:8px;width:100%}
 .props{width:100%;margin:0 0 8px;text-align:left}
 /* drag and drop */
@@ -285,6 +287,21 @@ a.btn{display:inline-block;text-decoration:none}
 /* move menu: a native <details> beside each card (a button can't hold a button) */
 .cw{position:relative;min-width:0}
 .mv{position:absolute;right:6px;bottom:6px;z-index:2}
+/* UI-100 (owner pick: design 3): a parent folds its parts into its card. One sheet per part peeks out on the right, nearest = most urgent,
+   at most FOLD_MAX sheets (past that they split by each state's share); state = colour AND edge (solid / filled / dashed / hatched), and the chip spells it out */
+.cw.fold,.cw.unf{isolation:isolate} .cw.fold{padding-right:var(--fr)} .cw.fold .mv{right:calc(var(--fr) + 6px)}
+.cw.fold>.card,.cw.unf>.card{padding-bottom:42px}
+.fsh{position:absolute;z-index:-1;border:1px solid var(--line);border-radius:var(--rc);background:var(--surface);box-shadow:var(--sh1);pointer-events:none}
+.fsh.s-done{background:var(--jade-soft);border-color:color-mix(in srgb,var(--jade) 45%,var(--line))} .fsh.s-doing{background:var(--amber-soft);border-color:var(--amber)}
+.fsh.s-ask{background:var(--plum);border-color:var(--plum)} .fsh.s-todo{border-style:dashed;border-color:color-mix(in srgb,var(--ink) 30%,var(--line))}
+.fsh.s-blocked{background:repeating-linear-gradient(135deg,var(--surface) 0 3px,var(--sunk) 3px 6px)}
+.fctl{position:absolute;left:12px;bottom:8px;z-index:2;display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:0 10px 0 8px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:99px;font:inherit;font-size:.78rem;font-weight:700;cursor:pointer;box-shadow:var(--sh1);font-variant-numeric:tabular-nums}
+.fctl:hover{box-shadow:var(--sh2)} .fctl[aria-expanded="true"]{background:var(--sunk);box-shadow:none;color:var(--muted)} .fctl svg{flex:none;color:var(--muted)}
+.fst{display:inline-flex;gap:8px} .fst span{display:inline-flex;gap:2px} .g-done{color:var(--jade)} .g-doing{color:var(--amber)} .g-ask{color:var(--plum)} .g-todo{color:var(--muted)} .g-blocked{color:var(--cinnabar)}
+.fneed{display:flex;width:max-content;align-items:center;gap:5px;margin:0 0 5px;border:1px solid var(--plum);background:var(--plum-soft);color:var(--plum);border-radius:99px;padding:0 8px 0 3px;font-size:.72rem;font-weight:800;line-height:18px}
+.fneed b{display:inline-grid;place-items:center;width:14px;height:14px;border-radius:50%;background:var(--plum);color:var(--surface);font-size:.66rem}
+.prog.pst i{display:flex} .prog.pst b{flex:none} .prog.pst .b-doing{background:var(--amber)} .prog.pst .b-ask{background:var(--plum)} .prog.pst .b-blocked{background:var(--cinnabar)}
+@media (pointer:coarse){.fctl{min-height:44px;padding:0 14px 0 10px;bottom:6px} .cw.fold>.card,.cw.unf>.card{padding-bottom:58px}}
 .mv summary{cursor:pointer;font-size:.72rem;font-weight:700;color:var(--muted);background:var(--surface);border:1px solid var(--line);border-radius:99px;padding:0 8px;opacity:0}
 .cw:hover .mv summary,.cw:has(:focus-visible) .mv summary,.mv[open] summary{opacity:1} /* keyboard focus only (UI-83): a clicked card does not keep Move to up */
 @media (hover:none){.mv summary{opacity:1}.cw .card{padding-bottom:30px}}
@@ -303,7 +320,7 @@ a.btn{display:inline-block;text-decoration:none}
   #kbBtn{display:none} /* no keyboard on a phone */
   header{position:relative} #bpanel{position:static} #bpanel .sbody{left:0;right:0;width:auto} .bi{padding:13px 12px;font-size:1rem}
   .tabs{display:flex;position:sticky;top:0;z-index:5;background:var(--paper);border-bottom:1px solid var(--line);margin:0 -16px 10px;padding:0 16px}
-  .tab{flex:1;border:0;border-bottom:3px solid transparent;background:none;padding:8px 2px 7px;font-weight:700;color:var(--muted);cursor:pointer;line-height:1.15}
+  .tab{flex:1;white-space:nowrap;border:0;border-bottom:3px solid transparent;background:none;padding:8px 2px 7px;font-weight:700;color:var(--muted);cursor:pointer;line-height:1.15}
   .tab .n{display:block;font:800 1.1rem var(--display);font-variant-numeric:tabular-nums}
   .tab.on{color:var(--ink)} .tab.todo.on{border-color:var(--muted)} .tab.doing.on{border-color:var(--amber)} .tab.pending.on{border-color:var(--slate)} .tab.review.on{border-color:var(--plum)} .tab.done.on{border-color:var(--jade)}
   .col{display:none} .col.active{display:block}
@@ -356,7 +373,7 @@ aside.dropping{outline:3px dashed var(--jade);outline-offset:-8px}
 .cmdk ul{list-style:none;margin:0;padding:6px;overflow-y:auto;flex:1}
 .cmdk li{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:var(--r);cursor:pointer;min-height:34px}
 .cmdk li[aria-selected="true"]{background:var(--sunk)} .cmdk li .tid{flex:none} .cmdk li .ct{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cmdk li .cg{flex:none;font-size:.78rem;color:var(--muted)} .cmdk .cs{font-size:.75rem;color:var(--muted);padding:8px 10px 3px;text-transform:uppercase;letter-spacing:.04em;cursor:default;min-height:0}
+.cmdk li .cg{flex:none;font-size:.78rem;color:var(--muted)} .cmdk li .ck{flex:none;display:inline-flex;gap:3px} .cmdk li .ck kbd{font-size:.76rem;color:var(--muted);min-width:1.5em;text-align:center} /* UI-93: the command's shortcut, from KEYS */ .cmdk .cs{font-size:.75rem;color:var(--muted);padding:8px 10px 3px;text-transform:uppercase;letter-spacing:.04em;cursor:default;min-height:0}
 .cmdhint{margin:0;padding:7px 14px;border-top:1px solid var(--line);font-size:.78rem;color:var(--muted)}
 @media (max-width:600px){.cmdk{top:8px} .cmdhint{display:none}}
 .kb h2{font-size:1.2rem;margin-bottom:10px} .kb h3{font-size:.85rem;margin:14px 0 6px;color:var(--muted)}
@@ -515,7 +532,10 @@ form.edit textarea{min-height:220px;resize:vertical;font-family:var(--mono);font
 .dprob{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .dprob button{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:6px 12px;cursor:pointer;font-weight:600;text-align:left}
 .dprob button.bad{border-color:var(--cinnabar);color:var(--cinnabar)}
-.dprob button.zero{color:var(--muted);cursor:default;font-weight:400}
+.dok{align-self:center;font-size:.82rem;color:var(--muted)} /* UI-91: what is all clear, one muted line (no 0 chips) */
+.dhow{flex:1 1 100%;min-width:0} .dhow>summary{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:600;color:var(--ink);list-style:none;padding:2px 0} .dhow>summary::-webkit-details-marker{display:none}
+.dhow>summary::before{content:'';width:0;height:0;border:4px solid transparent;border-left:6px solid currentColor;border-right:0;transition:transform .15s ease-out} .dhow[open]>summary::before{transform:rotate(90deg)}
+.dleg{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:6px}
 .dprob button[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 .roadwrap{max-width:860px} .rm{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 .rmleg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.78rem;color:var(--muted);margin:0 0 10px} .rmleg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
@@ -815,7 +835,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 @keyframes ripple{from{transform:scale(1);opacity:.5}to{transform:scale(2.6);opacity:0}}
 .card.claimed{outline-width:1.5px;outline-offset:-1.5px;background-image:linear-gradient(to bottom,color-mix(in srgb,var(--amber) 6%,transparent),transparent 55%)}
 /* 7d phone: search gets row 1, the rest share row 2 */
-@media (max-width:600px){.bar .qw{flex:1 1 100%} .bar>#nextBtn{margin-left:auto} header .hdr>.btn:not(.q),header .hdr>#apanel{flex:1 1 0}}
+@media (max-width:600px){.bar .qw{flex:1 1 100%} .bar>#nextBtn{margin-left:auto} header .hdr>#newBtn{flex:1 1 0} header .hdr>#chatBtn,header .hdr>#apanel{flex:0 0 auto}} /* UI-92: Ask and Agents take their own width, so 'Agents · N live' stays whole; New ticket takes the rest */
 /* motion (UI-REFERENCE.md "Motion"): slidePill() puts one .ind behind the pressed button of a segmented control; labels in #viewSeg open with 0fr -> 1fr */
 .sl{position:relative}
 .sl>:not(.ind){position:relative;z-index:1;transition:color .18s ease-out}
@@ -825,14 +845,14 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 .vl{display:grid;grid-template-columns:0fr;opacity:0;transition:grid-template-columns .2s ease-out,margin-left .2s ease-out,opacity .15s ease-out} .vl>span{overflow:hidden;white-space:nowrap}
 .vico[aria-pressed="true"] .vl{grid-template-columns:1fr;margin-left:6px;opacity:1}
 @media (prefers-reduced-motion:no-preference){::view-transition-old(root),::view-transition-new(root){animation-duration:.15s;animation-timing-function:ease-out}}
-@media (prefers-reduced-motion:reduce){.ld i,.topbar::before{animation:none} .topbar::before{width:100%;opacity:.55} .dcard{transition:none} body.peek .wrap{transition:none} .rmrow .chev{transition:none} .dg-sx .chev{transition:none} .pulse,.card.flash,.toast,.dots::after{animation:none} .eg,.mc,.mapin,.mapin.anim,.mapin.rs .mc,.btn,.card,.rmi,.nbadge,.vico,.links button,.qa input{transition:none} .card:hover,.btn:active,.nbadge:active,.vico:active,.card:active,.rmi:active,.links button:active{transform:none} aside,.fbody,.ovm,.mvm,.cmdk{animation:none} .liv .pulse::after{display:none} .ind,.ind.go,.vl,.sl>*,.nx-body,.nx-more,.nexttog .chev,.dg-body,.digest .chev,.dchev .chev{transition:none}}
+@media (prefers-reduced-motion:reduce){.dhow>summary::before{transition:none} .ld i,.topbar::before{animation:none} .topbar::before{width:100%;opacity:.55} .dcard{transition:none} body.peek .wrap{transition:none} .rmrow .chev{transition:none} .dg-sx .chev{transition:none} .pulse,.card.flash,.toast,.dots::after{animation:none} .eg,.mc,.mapin,.mapin.anim,.mapin.rs .mc,.btn,.card,.rmi,.nbadge,.vico,.links button,.qa input{transition:none} .card:hover,.btn:active,.nbadge:active,.vico:active,.card:active,.rmi:active,.links button:active{transform:none} aside,.fbody,.ovm,.mvm,.cmdk{animation:none} .liv .pulse::after{display:none} .ind,.ind.go,.vl,.sl>*,.nx-body,.nx-more,.nexttog .chev,.dg-body,.digest .chev,.dchev .chev{transition:none}}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <div class="trow"><div class="logo"><i class="mark" aria-hidden="true"></i>unblockd</div><details class="spanel" id="bpanel"><summary id="bsum" title="Switch board (B)"><h1 id="appTitle">Tickets</h1><i class="chev" aria-hidden="true"></i></summary><div class="fbody sbody" id="bbody"></div></details><div class="vico-g" id="viewSeg" role="group" aria-label="View"></div><button type="button" class="nbadge" id="needsBadge" hidden title="Needs you (i)" aria-label="Needs you"></button></div>
-    <div class="hdr"><button class="btn ghost" id="chatBtn" type="button" title="Chat with Claude about this board (c)">Ask Claude</button><button class="btn" id="newBtn" type="button" title="New ticket (n)">New ticket</button><details class="spanel" id="apanel"><summary class="btn ghost" id="agBtn" title="Agent stats: per-profile cycle times from the activity log">Agents</summary><div class="fbody sbody" id="abody"></div></details><details class="spanel" id="spanel"><summary class="btn ghost q" aria-label="Settings" title="Settings (this browser). t cycles the theme">⚙</summary><div class="fbody sbody" id="sbody">
+    <div class="hdr"><button class="btn ghost" id="chatBtn" type="button" title="Ask AI about this board (c)" aria-label="Ask AI about this board">Ask AI</button><button class="btn" id="newBtn" type="button" title="New ticket (n)">New ticket</button><details class="spanel" id="apanel"><summary class="btn ghost" id="agBtn" title="Agent stats: per-profile cycle times from the activity log">Agents</summary><div class="fbody sbody" id="abody"></div></details><details class="spanel" id="spanel"><summary class="btn ghost q" aria-label="Settings" title="Settings (this browser). t cycles the theme">⚙</summary><div class="fbody sbody" id="sbody">
       <div class="seg" id="setTheme" data-l="Theme" role="group" aria-label="Theme"></div>
       <div class="seg" id="setDensity" data-l="Density" role="group" aria-label="Density"></div>
       <div class="seg" id="setDigest" data-l="Digest" role="group" aria-label="While you were away digest"></div>
@@ -872,6 +892,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
   <section class="docswrap" id="docsWrap" hidden aria-label="What agents read">
     <div class="dprob" id="dProb" role="group" aria-label="Problems"></div>
     <div class="dtools"><input type="search" id="dQ" class="dq" placeholder="Search tickets and docs (/)" aria-label="Search tickets and docs" autocomplete="off"><span class="dqn" id="dQn" aria-live="polite"></span><button type="button" class="btn ghost sm" id="dShutAll" data-dshutall>Collapse all</button><button type="button" class="btn ghost sm" data-drefresh>Refresh</button>
+      <details class="dhow" data-how="docs"><summary>How to read this view</summary><div class="dleg">
       <span><i class="sw" style="border:2px solid var(--ink);border-radius:50%"></i>A band is one rule in unblockd.json: one line per ticket it reaches (two tags, two lines)</span>
       <span><i class="sw" style="border:1px dashed var(--muted);border-radius:3px"></i>Also in this band, listed above</span>
       <span><i class="sw" style="background:var(--jade);border-radius:3px"></i>Hub</span>
@@ -879,16 +900,17 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
       <span><i class="sw" style="border:2px dashed var(--muted);border-radius:3px"></i>Only linked from another doc</span>
       <span><i class="sw img" style="border:2px solid var(--slate)"></i>Image: sent as a path</span>
       <span><i class="sw" style="border:2px solid var(--slate);border-radius:2px;transform:rotate(45deg) scale(.8)"></i>Skill: the harness loads it, never inlined</span>
-      <span class="hint">Sizes are estimated tokens (characters ÷ 4). Size bar: the tick is the context budget; red hatching = too big to send. Click a ticket to see what its agent gets.</span></div>
+      <span class="hint">Sizes are estimated tokens (characters ÷ 4). Size bar: the tick is the context budget; red hatching = too big to send. Click a ticket to see what its agent gets.</span></div></details></div>
     <div class="dstage" id="dStage"><svg id="dSvg" aria-hidden="true"></svg><div class="dcols"><div id="dTw"><h2>Open tickets, by profile</h2><ol id="dT"></ol></div><div></div><div id="dDw"><h2>Docs, grouped by the rule that sends them</h2><ol id="dD"></ol></div></div></div>
   </section>
   <section class="mapwrap" id="mapWrap" hidden aria-label="Component map">
     <div class="dprob" id="mProb" role="group" aria-label="Problems"></div>
     <div class="dtools" id="mTools"><button type="button" class="btn sm" data-anew title="Add a component (a)">+ Component</button><button type="button" class="btn ghost sm" data-mrefresh>Refresh</button>
+      <details class="dhow" data-how="map"><summary>How to read this view</summary><div class="dleg">
       <span><i class="sw" style="border:2px solid var(--amber);border-radius:3px"></i>Being worked on</span>
       <span><i class="sw" style="background:var(--cinnabar);border-radius:50%"></i>Has a problem</span>
       <span><i class="sw" style="border-top:2px dashed var(--cinnabar);height:0;width:14px"></i>Edge with no contract</span>
-      <span class="hint mhint">An arrow goes from the note that lists a link to the note it links to. Darker cards have more open tickets. Click a component to see its neighbours; hover an edge to read what crosses it. Drag a component to move it, drag the background to pan, scroll to zoom.</span></div>
+      <span class="hint mhint">An arrow goes from the note that lists a link to the note it links to. Darker cards have more open tickets. Click a component to see its neighbours; hover an edge to read what crosses it. Drag a component to move it, drag the background to pan, scroll to zoom.</span></div></details></div>
     <p class="mnote" id="mNote" hidden></p>
     <div class="mapmsg" id="mapMsg" hidden></div>
     <div class="mapstage" id="mapStage"><div class="mapin" id="mapIn"><svg id="mapSvg" aria-hidden="true"></svg><div id="mapCards"></div></div><div class="maptip" id="mapTip" hidden role="tooltip"></div><div class="mleg" id="mLeg" hidden>Hover a component:<span><svg width="26" height="10" aria-hidden="true"><line x1="1" y1="5" x2="19" y2="5" style="stroke:var(--ink)" stroke-width="1.6"/><path d="M18,1 26,5 18,9z" style="fill:var(--ink)"/></svg>uses</span><span><svg width="26" height="10" aria-hidden="true"><line x1="1" y1="5" x2="19" y2="5" style="stroke:var(--slate)" stroke-width="1.6" stroke-dasharray="6 4"/><path d="M18,1 26,5 18,9z" style="fill:var(--slate)"/></svg>used by</span><span><svg width="30" height="10" aria-hidden="true"><line x1="7" y1="5" x2="23" y2="5" style="stroke:var(--ink)" stroke-width="1.6"/><path d="M8,1 0,5 8,9z M22,1 30,5 22,9z" style="fill:var(--ink)"/></svg>both ways</span></div><div class="mzoom" id="mZoom" role="group" aria-label="Map view"><button type="button" class="btn ghost sm" data-mz="out" title="Zoom out (-)" aria-label="Zoom out">−</button><button type="button" class="btn ghost sm" data-mz="in" title="Zoom in (+)" aria-label="Zoom in">+</button><button type="button" class="btn ghost sm" data-mz="fit" title="Fit all components (0)">Fit</button><button type="button" class="btn ghost sm" data-mz="reset" id="mReset" title="Forget the positions you dragged on this board">Reset layout</button></div></div>
@@ -928,7 +950,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 </div>
 <div class="scrim" id="scrim" hidden></div>
 <section class="chat" id="chat" hidden aria-labelledby="chatT">
-  <div class="chead"><h2 id="chatT">Ask about this board</h2><button type="button" class="btn ghost sm" id="chatClear">Clear</button><button type="button" class="btn ghost sm" id="chatClose">Close</button></div>
+  <div class="chead"><h2 id="chatT">Ask AI about this board</h2><button type="button" class="btn ghost sm" id="chatClear">Clear</button><button type="button" class="btn ghost sm" id="chatClose">Close</button></div>
   <div class="clog" id="clog" aria-live="polite"></div>
   <form class="cform" id="cform">
     <ul class="ac" id="ac" role="listbox" hidden></ul>
@@ -953,23 +975,24 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
   <dl>
     <dt><kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>k</kbd></dt><dd>Command palette: jump to a ticket, new ticket, switch view or board, set the status or priority of the open ticket</dd>
     <dt><kbd>/</kbd></dt><dd>Search (in the Docs view: its tickets and docs). Type an exact ID like BUG-12 and press <kbd>Enter</kbd> to open it</dd>
-    <dt><kbd>l</kbd></dt><dd>Board as columns or as a list (one line per ticket)</dd>
-    <dt><kbd>g</kbd></dt><dd>Switch between Board and Graph</dd>
-    <dt><kbd>d</kbd></dt><dd>Switch between Board and Docs (what agents read, and what is broken)</dd>
-    <dt><kbd>m</kbd></dt><dd>Switch between Board and Map (how components connect, and where the work is)</dd>
-    <dt><kbd>r</kbd></dt><dd>Switch between Board and Roadmap (milestones in order, how far each one is)</dd>
-    <dt><kbd>n</kbd></dt><dd>New ticket</dd>
-    <dt><kbd>B</kbd></dt><dd>Switch board (<kbd>Shift</kbd> + <kbd>b</kbd>), then arrows and Enter</dd>
-    <dt><kbd>i</kbd></dt><dd>Needs you: questions and reviews, on every board</dd>
-    <dt><kbd>c</kbd></dt><dd>Ask about this board (chat). In the chat, <kbd>#</kbd> links a ticket, <kbd>@</kbd> a board</dd>
+    <dt><kbd data-k="list">l</kbd></dt><dd>Board as columns or as a list (one line per ticket)</dd>
+    <dt><kbd data-k="graph">g</kbd></dt><dd>Switch between Board and Graph</dd>
+    <dt><kbd data-k="docs">d</kbd></dt><dd>Switch between Board and Docs (what agents read, and what is broken)</dd>
+    <dt><kbd data-k="map">m</kbd></dt><dd>Switch between Board and Map (how components connect, and where the work is)</dd>
+    <dt><kbd data-k="roadmap">r</kbd></dt><dd>Switch between Board and Roadmap (milestones in order, how far each one is)</dd>
+    <dt><kbd data-k="new">n</kbd></dt><dd>New ticket</dd>
+    <dt><kbd data-k="boards">B</kbd></dt><dd>Switch board (<kbd>Shift</kbd> + <kbd>b</kbd>), then arrows and Enter</dd>
+    <dt><kbd data-k="needs">i</kbd></dt><dd>Needs you: questions and reviews, on every board</dd>
+    <dt><kbd data-k="chat">c</kbd></dt><dd>Ask AI about this board (the Ask AI button: chat). In the chat, <kbd>#</kbd> links a ticket, <kbd>@</kbd> a board</dd>
     <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Next or previous card; with a ticket open, the next or previous ticket</dd>
     <dt><kbd>Enter</kbd></dt><dd>Open the focused card</dd>
     <dt><kbd>b</kbd></dt><dd>Add a blocker to the focused card or open ticket: type, then pick (one pick saves it)</dd>
     <dt><kbd>e</kbd></dt><dd>Edit the open ticket or the focused card</dd>
-    <dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd></dt><dd>Move it to To do, In progress, Review or Done (Undo in the toast)</dd>
+    <dt><kbd data-k="todo">1</kbd> <kbd data-k="doing">2</kbd> <kbd data-k="review">3</kbd> <kbd data-k="done">4</kbd></dt><dd>Move it to To do, In progress, Review or Done (Undo in the toast)</dd>
     <dt><kbd>x</kbd></dt><dd>Done; in Review, Approve (records that you looked)</dd>
     <dt><kbd>o</kbd></dt><dd>Assign it to me (owner: you, as set in Settings, or the board's only person)</dd>
-    <dt><kbd>p</kbd> then <kbd>0</kbd> <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Set the priority of the focused card or open ticket (<kbd>-</kbd> clears it, <kbd>Esc</kbd> cancels)</dd>
+    <dt><kbd data-k="prio">p</kbd> then <kbd>0</kbd> <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Set the priority of the focused card or open ticket (<kbd>-</kbd> clears it, <kbd>Esc</kbd> cancels)</dd>
+    <dt><kbd data-k="fold">z</kbd></dt><dd>Fold the focused ticket's parts into its card, or show them again (also its chip under the card)</dd>
     <dt><kbd>t</kbd></dt><dd>Cycle the theme: System, Light, Dark</dd>
     <dt><kbd>?</kbd></dt><dd>Show or hide this list</dd>
     <dt><kbd>Shift</kbd> / <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + click</dt><dd>Select cards for bulk edit (status, owner, priority, tags, parent)</dd>
@@ -1030,7 +1053,7 @@ function applyConfig(c){
   PILLARS=CFG.pillars.map(p=>p.key); PNAME=Object.fromEntries(CFG.pillars.map(p=>[p.key,p.name||cap(p.key)]));
   HUMAN=new Set(CFG.owners.filter(o=>o.kind==='human').map(o=>o.name)); STALE=CFG.stale_days??7; WIP=CFG.wip_limit??null; DAYS=CFG.done_window_days??7;
   LANES=[...CFG.pillars.map(p=>[p.key,pname(p.key),pk(p.key)]),['OTHER',PILLARS.length?'Other':'All','muted']];
-  document.title=CFG.title+' · unblockd'; $('appTitle').textContent=CFG.title; $('chatT').textContent='Ask about '+CFG.title;
+  document.title=CFG.title+' · unblockd'; $('appTitle').textContent=CFG.title; $('chatT').textContent='Ask AI about '+CFG.title;
   const vars=[],cls=[];
   CFG.pillars.forEach((p,i)=>{const d=DEF_PC[i%DEF_PC.length],v=pk(p.key);vars.push(`--${v}:light-dark(${p.color||d[0]},${p.color_dark||p.color||d[1]})`);cls.push(`.card.${v}{--pc:var(--${v})}`);});
   let st=$('pillarCss'); if(!st){st=document.createElement('style');st.id='pillarCss';document.head.appendChild(st);}
@@ -1039,6 +1062,9 @@ function applyConfig(c){
   $('pillarLegend').innerHTML=`<b>${esc(CFG.pillar_label)}:</b>`+CFG.pillars.map(p=>`<span><i class="ring" style="--c:var(--${pk(p.key)})"></i>${esc(pname(p.key))}</span>`).join('')+'<span><i class="ring" style="--c:var(--muted);border-width:1.5px"></i>None</span>';
 }
 let COLS,NAME;
+const KEYS={new:'n',list:'l',graph:'g',docs:'d',map:'m',roadmap:'r',needs:'i',chat:'c',boards:'B',todo:'1',doing:'2',review:'3',done:'4',prio:'p',fold:'z'}; // UI-93: THE one-key shortcuts, read by the ? sheet (kbd[data-k]), the view switch's tooltips and the command palette, so they never drift
+document.querySelectorAll('#kb kbd[data-k]').forEach(k=>{k.textContent=KEYS[k.dataset.k];});
+const TABN={doing:'Doing'}; // UI-92: the phone tab's short label (the column keeps its name; aria-label says it in full), so all count tabs fit one line at 390px
 function setCols(){ // Review sits before Done on boards with review=true, or while any ticket is still in it
   const r=CFG.review||T.some(t=>t.status==='review');
   COLS=[['todo','To do'],['doing','In progress'],['pending','Waiting'],...(r?[['review','Review']]:[]),['done','Done']]; NAME=Object.fromEntries(COLS);
@@ -1376,15 +1402,49 @@ const glyph=k=>`<svg class="gl" viewBox="0 0 16 16" width="12" height="12" fill=
 const ownHtml=n=>{if(!n)return '';const h=HUMAN.has(n);return `<span class="own ${h?'human':'agent'}" title="${h?'Human owner':'Agent owner'}">${glyph(h?'human':'agent')}${esc(n)}</span>`;};
 const doneTip=r=>{const w=whoLine(r,1);return w.main+(w.muted?` (${w.muted})`:'');};
 const brLine=b=>`<span class="liv br" title="${esc(`Work on branch ${b.name}, not claimed on this board: ${b.commits} commit${b.commits===1?'':'s'}, last ${b.at}${b.author?' by '+b.author:''}. Linked by ${brVia(b.via)}.`)}"><span class="who">${glyph('branch')}${esc(b.name)}</span><span class="st"><time data-since="${esc(b.at)}">${esc(ago(b.at))}</time></span></span>`;
+// ---------- UI-100: fold a parent's parts into its card (view only, remembered per board in this browser) ----------
+const FOLD_MAX=8; let FOLD=null; // the folded parent ids of the current board
+const folds=()=>{const k='fold.'+curBoard();if(FOLD?.k!==k){FOLD=new Set(store.get(k,[]).filter(x=>typeof x==='string'));FOLD.k=k;}return FOLD;};
+const PST=[['ask','?','needs you'],['doing','●','in progress'],['todo','○','to do'],['blocked','⊘','blocked'],['done','✓','done']]; // nearest the card first
+const needIds=()=>new Set((NEEDS.find(g=>g.id===curBoard())?.items||[]).map(i=>i.id));
+const pst=(t,nd)=>{const s=t.effective_status;return s==='done'?'done':nd.has(t.id)||(t.waiting_on&&t.asked_by)||s==='review'?'ask':s==='doing'?'doing':s==='pending'?'blocked':'todo';};
+function foldInfo(t){ // counts per state of the direct parts, and the sheets to draw (one per part, or FOLD_MAX split by share)
+  const nd=needIds(),kids=(t.children||[]).map(id=>BY.get(id)).filter(Boolean),c={};for(const k of kids){const s=pst(k,nd);c[s]=(c[s]||0)+1;}
+  const n=kids.length,ks=PST.map(x=>x[0]).filter(k=>c[k]); let a=Object.fromEntries(ks.map(k=>[k,c[k]]));
+  if(n>FOLD_MAX){a=Object.fromEntries(ks.map(k=>[k,Math.max(1,Math.round(FOLD_MAX*c[k]/n))]));const sum=()=>ks.reduce((x,k)=>x+a[k],0),big=()=>ks.reduce((m,k)=>a[k]>a[m]?k:m,ks[0]);
+    while(sum()>FOLD_MAX){const k=ks.filter(k=>a[k]>1).reduce((m,k)=>a[k]>a[m]?k:m);a[k]--;} while(sum()<FOLD_MAX)a[big()]++;}
+  const pct=k=>Math.round(100*c[k]/n), words=ks.map(k=>`${c[k]} ${PST.find(x=>x[0]===k)[2]} (${pct(k)}%)`).join(', ');
+  return {n,c,ks,sheets:ks.flatMap(k=>Array(a[k]).fill(k)),words,need:kids.filter(k=>pst(k,nd)==='ask').map(k=>k.id)};
+}
+const foldOn=()=>state.layout!=='list'&&!state.q&&!activeFilters().length; // a search or a filter always shows the parts it matches
+function foldOut(ts){ // hide the parts (and their parts) of folded parents
+  const F=folds(); if(!F.size||!foldOn()) return ts; const hid=new Set(),walk=id=>{for(const c of BY.get(id)?.children||[])if(!hid.has(c)){hid.add(c);walk(c);}};
+  for(const id of F) if(BY.get(id)&&!hid.has(id)) walk(id);
+  return ts.filter(t=>!hid.has(t.id));
+}
+function toggleFold(id){ const F=folds(); F.has(id)?F.delete(id):F.add(id); store.set(F.k,[...F]); renderBoard(); document.querySelector(`#board .cw [data-fold="${CSS.escape(id)}"]`)?.focus(); }
+const CHEV=d=>`<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d?'M4 6l4 4 4-4':'M6 4l4 4-4 4'}"/></svg>`;
+function foldUi(t){ // {cls, attrs, badge, bar, html} for a parent card on the columns board; empty for others
+  if(!t.children?.length||t.effective_status==='done'||state.layout==='list') return null;
+  const f=foldInfo(t); if(!f.n) return null; const on=folds().has(t.id)&&foldOn();
+  const lab=on?`Unfold: show the ${f.n} part${f.n>1?'s':''} of ${t.id} on the board (${f.words})`:`Fold the ${f.n} part${f.n>1?'s':''} of ${t.id} into its card`;
+  const chip=`<button type="button" class="fctl" data-fold="${esc(t.id)}" aria-expanded="${!on}" aria-label="${esc(lab)}" title="${esc(lab)} (${KEYS.fold})">${on?CHEV(0)+`<span class="fst">${f.ks.map(k=>{const g=PST.find(x=>x[0]===k);return `<span class="g-${k}"><b aria-hidden="true">${g[1]}</b>${f.c[k]}</span>`;}).join('')}</span>`:CHEV(1)+`${f.n} part${f.n>1?'s':''} · fold`}</button>`;
+  if(!on) return {cls:' unf',attrs:'',badge:'',bar:'',html:chip};
+  const w=5,m=f.sheets.length,R=m*w+2,ord=[...f.sheets].reverse(); // drawn far to near, so the most urgent sheet sits on top, next to the card
+  const sh=ord.map((k,i)=>{const j=m-i;return `<span class="fsh s-${k}" style="left:${w*j}px;right:${R-w*j}px;top:${3+j*1.5}px;bottom:${3+j*1.5}px"></span>`;}).join('');
+  const badge=f.need.length?`<span class="fneed" title="${esc(f.need.join(', '))} (also in Needs you)"><b aria-hidden="true">!</b>${f.need.length} need${f.need.length>1?'':'s'} you</span>`:'';
+  const bar=`<span class="prog pst" title="${esc(f.n+' parts: '+f.words)}"><i>${f.ks.map(k=>`<b class="b-${k}" style="width:${100*f.c[k]/f.n}%${k==='todo'?';background:transparent':''}"></b>`).join('')}</i>${f.c.done||0}/${f.n}</span>`;
+  return {cls:' fold',attrs:` style="--fr:${R}px"`,badge,bar,html:sh+chip};
+}
 function card(t){
   const s=t.effective_status; let why='';
-  const onp=BV.mode==='paths'&&!BV.M.has(t.id),dm=BV.mode==='dim'&&!BV.M.has(t.id);
+  const onp=BV.mode==='paths'&&!BV.M.has(t.id),dm=BV.mode==='dim'&&!BV.M.has(t.id),fu=foldUi(t);
   if(s==='pending') why=t.proposed_by?`<span class="why park">Proposal by ${esc(t.proposed_by)}</span>`:t.open_blockers.length?`<span class="why">${LOCK}Blocked by ${esc(t.open_blockers.join(', '))}</span>`:t.waiting_on?(t.asked_by?`<span class="why">Question from ${esc(t.asked_by)}</span>`:`<span class="why park">Parked: ${esc(t.waiting_on)}</span>`):'';
   else if(s==='doing'&&t.open_blockers.length) why=`<span class="why">Needs ${esc(t.open_blockers.join(', '))}</span>`;
   const openBlocks=t.unblocks||0;
   const meta=[t.pillar?`<span>${esc(pname(t.pillar))}${t.pillar_step?` step ${t.pillar_step}`:''}</span>`:'',openBlocks&&s!=='done'?`<span>Unblocks ${openBlocks}</span>`:'',
     t.parent?`<span title="Part of ${esc(t.parent)}">↑ ${esc(t.parent)}</span>`:'',
-    t.progress?.total?`<span class="prog" title="${t.progress.done} of ${t.progress.total} parts done"><i><b style="width:${100*t.progress.done/t.progress.total}%"></b></i>${t.progress.done}/${t.progress.total}</span>`:'',
+    fu?.bar||(t.progress?.total?`<span class="prog" title="${t.progress.done} of ${t.progress.total} parts done"><i><b style="width:${100*t.progress.done/t.progress.total}%"></b></i>${t.progress.done}/${t.progress.total}</span>`:''),
     SET.tags==='on'&&t.agent&&s!=='done'?`<span class="ag" title="Agent profile that should work this">→ ${esc(t.agent)}</span>`:'', // tags and the agent hint: Settings > Tags (UI-46: off by default, the drawer shows them)
     ...(SET.tags==='on'?t.tags||[]:[]).filter(x=>!x.startsWith('agent:')).slice(0,3).map(x=>`<span class="tag">#${esc(x)}</span>`)].filter(Boolean);
   if(s==='done') meta.length=0; // done cards show no meta line, except the age and the path hint
@@ -1393,8 +1453,8 @@ function card(t){
   const warn=s==='done'?'':[(t.missing_blockers||[]).length?`<span class="wl miss">Missing blocker: ${esc(t.missing_blockers.join(', '))}</span>`:'',t.stale_days!=null&&t.stale_days>=STALE?`<span class="wl stale">No update for ${t.stale_days} days</span>`:'',needMark(t)].join('');
   const pc=PILLARS.includes(t.pillar)?' '+pk(t.pillar):'',fl=flash.get(t.id);
   const cls=(t.priority==='P0'&&s!=='done'?' p0':'')+(s==='pending'?' blocked':'')+(t.claim?' claimed':'');
-  if(s==='done') return `<div class="cw dc"><button type="button" class="card dc${pc}${SEL.has(t.id)?' sel':''}${onp?' onpath':''}${dm?' dimmed':''}" draggable="true" data-open="${esc(t.id)}" title="${esc(t.title+(t.result&&doneTip(t.result)?' · '+doneTip(t.result):'')+(t.unreported?' · closed '+t.updated:''))}"><span class="tid">${esc(t.id)}</span><span class="ttl">${inline(t.title)}</span>${t.unreported?'<span class="unr" title="Finished without a summary: open it to add what changed">no summary</span>':meta[0]}</button>${mvMenu(t)}</div>`; // ONE compact row: id, title (ellipsis), age
-  return `<div class="cw"><button type="button" class="card${pc}${cls}${fl?' flash':''}${SEL.has(t.id)?' sel':''}${onp?' onpath':''}${dm?' dimmed':''}"${fl?` style="animation-delay:-${Date.now()-fl}ms"`:''} draggable="true" data-open="${esc(t.id)}" title="${s==='todo'?'Score '+t.score+' (priority x tickets unblocked)':s==='done'&&t.result?esc(doneTip(t.result)):''}">${why}<span class="top"><span class="tid">${esc(t.id)}</span>${t.priority?`<span class="seal ${t.priority.toLowerCase()}">${t.priority}</span>`:''}${ownHtml(t.owner)}</span><span class="ttl" title="${esc(t.title)}">${inline(t.title)}</span>${meta.length?`<span class="meta">${meta.join('')}</span>`:''}${t.claim?`<span class="liv"><span class="who">${glyph('agent')}${esc(t.claim.agent)}${t.claim.principal?' for '+esc(t.claim.principal):''}</span><span class="st"><i class="pulse" aria-hidden="true"></i>${glyph('clock')}<time data-hb="${esc(t.claim.heartbeat_at)}"${t.claim.expires_at?` data-exp="${esc(t.claim.expires_at)}"`:''}${t.claim.until?` data-until="${esc(t.claim.until)}"`:''} data-ag="${esc(t.claim.agent)}"></time></span></span><span class="lbar" role="img"><i></i></span>`:''}${t.claim?.note?`<span class="wk">“${esc(t.claim.note)}”</span>`:''}${!t.claim&&onBr(t).length?brLine(onBr(t)[0]):''}${warn}</button>${mvMenu(t)}</div>`;
+  if(s==='done') return `<div class="cw dc"><button type="button" class="card dc${pc}${SEL.has(t.id)?' sel':''}${onp?' onpath':''}${dm?' dimmed':''}" draggable="true" data-open="${esc(t.id)}" title="${esc(t.title+(t.result&&doneTip(t.result)?' · '+doneTip(t.result):'')+(t.unreported?' · closed '+t.updated:''))}"><span class="dl1"><span class="tid">${esc(t.id)}</span>${t.unreported?'<span class="unr" title="Finished without a summary: open it to add what changed">no summary</span>':meta[0]}</span><span class="ttl">${inline(t.title)}</span></button>${mvMenu(t)}</div>`; // UI-90: id + age (or the no summary mark) on line 1, the title on its own line (2-line clamp), for every done card
+  return `<div class="cw${fu?.cls||''}"${fu?.attrs||''}><button type="button" class="card${pc}${cls}${fl?' flash':''}${SEL.has(t.id)?' sel':''}${onp?' onpath':''}${dm?' dimmed':''}"${fl?` style="animation-delay:-${Date.now()-fl}ms"`:''} draggable="true" data-open="${esc(t.id)}" title="${s==='todo'?'Score '+t.score+' (priority x tickets unblocked)':s==='done'&&t.result?esc(doneTip(t.result)):''}">${fu?.badge||''}${why}<span class="top"><span class="tid">${esc(t.id)}</span>${t.priority?`<span class="seal ${t.priority.toLowerCase()}">${t.priority}</span>`:''}${ownHtml(t.owner)}</span><span class="ttl" title="${esc(t.title)}">${inline(t.title)}</span>${meta.length?`<span class="meta">${meta.join('')}</span>`:''}${t.claim?`<span class="liv"><span class="who">${glyph('agent')}${esc(t.claim.agent)}${t.claim.principal?' for '+esc(t.claim.principal):''}</span><span class="st"><i class="pulse" aria-hidden="true"></i>${glyph('clock')}<time data-hb="${esc(t.claim.heartbeat_at)}"${t.claim.expires_at?` data-exp="${esc(t.claim.expires_at)}"`:''}${t.claim.until?` data-until="${esc(t.claim.until)}"`:''} data-ag="${esc(t.claim.agent)}"></time></span></span><span class="lbar" role="img"><i></i></span>`:''}${t.claim?.note?`<span class="wk">“${esc(t.claim.note)}”</span>`:''}${!t.claim&&onBr(t).length?brLine(onBr(t)[0]):''}${warn}</button>${mvMenu(t)}${fu?.html||''}</div>`;
 }
 function renderBulk(){ // rebuilt only when the selection changes or after an edit (never by the poll: it would eat a half-typed tag)
   const el=$('bulk'),n=SEL.size; el.hidden=!n; document.body.classList.toggle('hasbulk',!!n); if(!n){el.innerHTML='';return;}
@@ -1487,6 +1547,10 @@ const noteLine=n=>{const k=n.kind; return k==='answer'?`Answer to “${n.q}”: 
 const lateFor=(bd,id)=>NEEDS.find(g=>g.id===bd)?.items.find(i=>i.id===id)?.late||[]; // AI-50: notes that came after the work was finished (Store.late_notes)
 const lateHtml=(late,by,h='h4')=>late.length?`<div class="late"><${h}>${late.length===1?'A note':late.length+' notes'} after ${by?esc(by)+' finished':'it was done'}</${h}><ul class="nn">${late.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(ntime(n.at))}</time>${n.unread?' <span class="hint">· came before it finished, never read by the agent</span>':''}<p>${esc(noteLine(n))}</p></li>`).join('')}</ul></div>`:'';
 const lateLine=(late,by)=>late.length?`<p class="nd-q lt"><b>${late.length===1?'A note':late.length+' notes'} after ${by?esc(by)+' finished':'it was done'}:</b> ${esc(late[late.length-1].by)}: ${esc(late[late.length-1].text)}</p>`:'';
+// UI-88: a collapsed review row says what was done before its Approve button: summary's first line, the NOT verified part, files + PR
+const revLine=i=>{const r=i.result;if(!r)return '';const [main,nv]=splitNV(r.summary),first=(main.split('\n').map(l=>l.replace(/^[\s#>*-]+/,'').trim()).find(Boolean)||'');
+  const n=(r.files||[]).length,meta=[n&&`${n} file${n>1?'s':''}`,prPill(prRef(r.refs),i.pr)] /* the drawer's PR / MR pill, with the sync's state and checks when known */.filter(Boolean).join(' · ');
+  return first||nv||meta?`<div class="nd-rs">${first?`<p class="nd-q">${r.by?`<b>${esc(r.by)}:</b> `:''}${inline(first)}</p>`:''}${nv?`<p class="rnv"><b>NOT verified:</b> ${inline(nv)}</p>`:''}${meta?`<p class="nd-rm">${meta}</p>`:''}</div>`:'';};
 const lateBtns=(late,B)=>`<button type="button" class="btn sm" data-reopen ${B} title="Back to To do: the next worker gets the note (a person's note is pinned)">Reopen</button><button type="button" class="btn ghost sm" data-dismissnotes="${late.map(n=>n.n).join(',')}" ${B} title="Nothing to do: stop listing this note">Dismiss</button>`;
 const isAsk=(n,q)=>n.kind==='question'&&n.text===q; // the note an ask() left: the panel already shows the question
 const ntime=at=>at.length>10?new Date(at).toLocaleString([],{dateStyle:'medium',timeStyle:'short'}):at; // old complete() notes carry a date only
@@ -1571,7 +1635,8 @@ function needsMotion(ul,old){ // rows that arrived fade in; rows that left (answ
 const bLink=(g,i)=>`?board=${encodeURIComponent(g.id)}#${encodeURIComponent(i.id)}`;
 const RQ={}; // review forms whose "Request changes…" is open, by draft key (a re-render keeps it open; a typed reason keeps it open too)
 const reviewForm=(dk,B,tag)=>`<form class="nd-f rv" data-nform="reject" ${B}><button type="button" class="btn" data-approve ${B}>Approve</button><details class="rqd" data-rq="${esc(dk)}"${RQ[dk]||DRAFTS[dk]?' open':''}><summary>Request changes…</summary>${draftField(dk,'','What needs to change…',tag)}<button class="btn ghost sm" type="submit">Send back</button></details></form>`; // Approve is the one primary action; sending back is quiet and goes through the same form[data-nform=reject] handler
-document.addEventListener('toggle',e=>{const d=e.target; if(d.dataset?.dsk){d.open?dSecOpen.add(d.dataset.dsk):dSecOpen.delete(d.dataset.dsk);return;} if(d.dataset?.rq){RQ[d.dataset.rq]=d.open; if(d.open)d.querySelector('[data-draft]')?.focus();}},true);
+document.querySelectorAll('details[data-how]').forEach(d=>{d.open=store.get('how.'+d.dataset.how,false)===true;}); // UI-91: the Docs / Map legend stays as this browser left it (store = try/catch localStorage)
+document.addEventListener('toggle',e=>{const d=e.target; if(d.dataset?.how){store.set('how.'+d.dataset.how,d.open);return;} if(d.dataset?.dsk){d.open?dSecOpen.add(d.dataset.dsk):dSecOpen.delete(d.dataset.dsk);return;} if(d.dataset?.rq){RQ[d.dataset.rq]=d.open; if(d.open)d.querySelector('[data-draft]')?.focus();}},true);
 function needsRow(g,i){
   const k=nkey(g,i),open=NX===k,here=g.id===curBoard(),f=(dk,ph)=>draftField(dk+k,'',ph,open?'textarea':'input'),B=`data-board="${esc(g.id)}" data-id="${esc(i.id)}"`;
   const lab=i.kind==='stuck'?'Open':'Open ticket',openBtn=(cls)=>here?`<button type="button" class="${cls}" data-open="${esc(i.id)}">${lab}</button>`:`<a class="${cls}" href="${esc(bLink(g,i))}">${lab}</a>`;
@@ -1593,7 +1658,7 @@ function needsRow(g,i){
     :reviewForm('r:'+k,B,open?'textarea':'input');
   return `<li class="nr${open?' open':''}" data-key="${esc(k)}"><div class="nd-h">${here?`<button type="button" class="nid" data-open="${esc(i.id)}"><span class="tid">${esc(i.id)}</span></button>`:`<a class="nid" href="${esc(bLink(g,i))}"><span class="tid">${esc(i.id)}</span></a>`}`
     +`<button type="button" class="nttl" data-ntoggle aria-expanded="${open}">${inline(i.title)}</button><span class="nb ${{review:'r',stuck:'s',late_note:'s'}[i.kind]||''}">${KIND[i.kind]}</span>${i.unblocks>0?`<span class="nd-bl">blocks ${i.unblocks}</span>`:''}<time class="nd-age" data-since="${esc(i.since)}"></time></div>`
-    +(i.kind==='question'?`<p class="nd-q">${esc(i.waiting_on)}</p>`:i.kind==='proposal'?`<p class="nd-q">Proposed by ${esc(i.proposed_by)}</p>` /* Done when shows when expanded (UI-48): collapsed rows stay one line each */:i.kind==='stuck'?`<p class="nd-q w">${esc(why)}</p>${lnote}`:open?'':lateLine(late,lby))+x+form+'</li>';
+    +(i.kind==='question'?`<p class="nd-q">${esc(i.waiting_on)}</p>`:i.kind==='proposal'?`<p class="nd-q">Proposed by ${esc(i.proposed_by)}</p>` /* Done when shows when expanded (UI-48): collapsed rows stay one line each */:i.kind==='stuck'?`<p class="nd-q w">${esc(why)}</p>${lnote}`:open?'':(i.kind==='review'?revLine(i):'')+lateLine(late,lby))+x+form+'</li>';
 }
 function renderNeedsPanel(){
   const cur=curBoard(),gs=NEEDS.filter(g=>g.id===cur),all=gs.flatMap(g=>g.items),multi=false; // this board only
@@ -1810,12 +1875,13 @@ function renderNext(){ // compact ranked strip of the best ready tickets
   nextPaint();
 }
 const qaKey=()=>'qaPrefix.'+(BOARD||'default');
-function qaPrefix(){ // remembered per board, else the prefix most tickets here use; on a schema board only an allowed prefix (else the first)
+function boardPrefix(){ // remembered per board, else the prefix most tickets here use; on a schema board only an allowed prefix (else the first); '' = this board has none yet
   const ok=Object.keys(CFG.schema?.prefixes||{}), m=store.get(qaKey(),null); if(ok.length) return ok.includes(m)?m:ok[0];
   if(m) return m;
   const c={};for(const t of T){const x=t.id.match(/^(.+)-\d+[a-z]?$/);if(x)c[x[1]]=(c[x[1]]||0)+1;}
-  return Object.entries(c).sort((a,b)=>b[1]-a[1])[0]?.[0]||'TASK';
+  return Object.entries(c).sort((a,b)=>b[1]-a[1])[0]?.[0]||'';
 }
+const qaPrefix=()=>boardPrefix()||'TASK'; // quick add and chat proposals need one; the New ticket form shows boardPrefix() (UI-94: never a made-up prefix the board does not use)
 const prefixDl=id=>`<datalist id="${id}">${[...new Set([...PILLARS,...T.map(x=>x.id.replace(/-\d+[a-z]?$/,''))])].map(x=>`<option value="${esc(x)}">`).join('')}</datalist>`; // prefixes for a plain prefix input: pillar keys + those used on the board
 const qaForm=()=>`<form class="qa" autocomplete="off">${CFG.schema?.prefixes?`<select class="qa-p" aria-label="ID prefix" title="ID prefix, remembered">${Object.entries(CFG.schema.prefixes).map(([k,m])=>`<option value="${esc(k)}" title="${esc(m)}"${k===qaPrefix()?' selected':''}>${esc(k)}</option>`).join('')}</select>`:`<input class="qa-p" list="dl-qa" value="${esc(qaPrefix())}" aria-label="ID prefix" maxlength="12" title="ID prefix, remembered">${prefixDl('dl-qa')}`}<input class="qa-t" placeholder="Add a ticket" aria-label="New ticket title" maxlength="200" title="Enter creates. Shift+Enter creates and keeps typing."></form>`;
 let qaBusy=false;
@@ -1891,10 +1957,10 @@ function playFlip(prev){ // FLIP: cards that moved glide from their old spot, ne
 }
 function renderBoard(){
   const flip=DATA&&state.view==='board'&&!reduce.matches?cardRects():null, all=T.filter(onBoard),qa=document.querySelector('.qa-t'),keep=qa&&{v:qa.value,p:document.querySelector('.qa-p').value,f:document.activeElement===qa,s:qa.selectionStart}; // a re-render must not eat a half-typed ticket
-  const props=state.q?[]:all.filter(t=>t.proposed_by&&t.effective_status==='pending'),vis=props.length?all.filter(t=>!props.includes(t)):all; // proposals wait in Needs you, not in Waiting (UI-45); a search still finds them
+  const props=state.q?[]:all.filter(t=>t.proposed_by&&t.effective_status==='pending'),vis=foldOut(props.length?all.filter(t=>!props.includes(t)):all); // UI-100: folded parents' parts leave the columns and the counts // proposals wait in Needs you, not in Waiting (UI-45); a search still finds them
   const pline=props.length?`<button type="button" class="btn ghost props" data-needsopen title="Accept or reject them in Needs you (i)">${props.length} proposal${props.length>1?'s':''} to review →</button>`:'';
   document.body.dataset.tab=TAB;
-  $('tabs').innerHTML=all.length?COLS.map(([k,name])=>`<button type="button" role="tab" class="tab ${k}${k===TAB?' on':''}" data-tab="${k}" aria-selected="${k===TAB}">${name}<span class="n">${vis.filter(t=>t.effective_status===k).length}</span></button>`).join(''):'';
+  $('tabs').innerHTML=all.length?COLS.map(([k,name])=>`<button type="button" role="tab" class="tab ${k}${k===TAB?' on':''}" data-tab="${k}" aria-selected="${k===TAB}"${TABN[k]?` aria-label="${name}"`:''}>${TABN[k]||name}<span class="n">${vis.filter(t=>t.effective_status===k).length}</span></button>`).join(''):'';
   if(!all.length){ $('board').innerHTML=emptyState(); return; }
   $('board').classList.toggle('list',state.layout==='list'); $('tabs').classList.toggle('lst',state.layout==='list');
   if(state.layout==='list'){ LPROPS=pline; $('board').innerHTML=listHtml(vis); markCur(); return; } // one list, no columns: no tabs on a phone, no FLIP
@@ -2044,12 +2110,12 @@ async function loadActs(id){
   ACTS.set(id,html); const cur=$('acts'); if(cur&&cur.dataset.for===id) cur.innerHTML=html;
 }
 function editForm(t){
-  const isNew=!t, p0=qaPrefix(); t=t||{status:'todo',owner:[...HUMAN][0]||CFG.owners[0].name,priority:'P2',blocked_by:[],body:'',title:'',section:'',waiting_on:'',pillar:PILLARS.includes(p0)?p0:null}; // CORE-82: a prefix that is a pillar key picks that pillar
+  const isNew=!t, p0=boardPrefix(); t=t||{status:'todo',owner:[...HUMAN][0]||CFG.owners[0].name,priority:'P2',blocked_by:[],body:'',title:'',section:'',waiting_on:'',pillar:PILLARS.includes(p0)?p0:null}; // CORE-82: a prefix that is a pillar key picks that pillar
   editing=true;
   const SC=isNew?CFG.schema:null, RQ=new Set(SC?.required||[]), R=f=>RQ.has(f)?' rq-l':'', S=f=>RQ.has(f)?'<b class="rq" title="Required by this board\'s schema"> *</b>':'';
   const opt=(vals,cur)=>vals.map(([v,l])=>`<option value="${esc(v)}" ${String(cur??'')===v?'selected':''}>${esc(l)}</option>`).join('');
   const keys0=['prefix','title','status','owner','priority','pillar','ms','step','section','done','guide','touches','docs','tags','blocked','comp','skills','mcp','waiting','body'];
-  const F={prefix:`${isNew?(SC?.prefixes?`<label for="f-prefix">ID prefix <span class="hint">this board's prefixes</span><select id="f-prefix">${Object.entries(SC.prefixes).map(([k,m])=>`<option value="${esc(k)}"${k===qaPrefix()?' selected':''}>${esc(k)} — ${esc(m)}</option>`).join('')}</select></label>`:`<label for="f-prefix">ID prefix <span class="hint">next free number is picked</span><input id="f-prefix" list="dl-prefix" value="${esc(qaPrefix())}" pattern="[A-Z0-9]+" required>${prefixDl('dl-prefix')}</label>`):''}`,
+  const F={prefix:`${isNew?(SC?.prefixes?`<label for="f-prefix">ID prefix <span class="hint">this board's prefixes</span><select id="f-prefix">${Object.entries(SC.prefixes).map(([k,m])=>`<option value="${esc(k)}"${k===qaPrefix()?' selected':''}>${esc(k)} — ${esc(m)}</option>`).join('')}</select></label>`:`<label for="f-prefix" class="rq-l"><span class="lt">ID prefix<b class="rq" title="Required: the new ticket's id starts with it"> *</b></span><span class="hint">next free number is picked</span><input id="f-prefix" list="dl-prefix" value="${esc(boardPrefix())}" placeholder="e.g. BUG, UI, API" pattern="[A-Z0-9]+" required>${prefixDl('dl-prefix')}</label>`):''}`,
     title:`<label class="full" for="f-title">Title<input id="f-title" required maxlength="200" value="${esc(t.title)}"></label>${isNew?'<div class="full fsim" id="fSim" role="status" hidden></div>':''}`,
     status:`<label for="f-status">Status<select id="f-status">${opt(COLS,t.status)}</select></label>`,
     owner:`<label class="${R('owner').trim()}" for="f-owner"><span class="lt">Owner${S('owner')}</span><select id="f-owner">${opt(CFG.owners.map(o=>[o.name,o.name]),t.owner)}</select></label>`,
@@ -2142,6 +2208,7 @@ let armedDelete=false;
 document.addEventListener('click',async e=>{
   const g=s=>e.target.closest(s); let b;
   closeMenus(e.target);
+  if(b=g('#board [data-fold]')){toggleFold(b.dataset.fold);return;} // UI-100
   if(b=g('[data-aptab]')){AP.tab=b.dataset.aptab;store.set('agentTab',AP.tab);if(AP.tab==='tools'&&!AP.tl)loadTools();renderAgents();return;}
   if(b=g('[data-tb]')){const d=tdraft(),t=b.dataset.t;d.base=d.base.includes(t)?d.base.filter(x=>x!==t):[...d.base,t];for(const c of Object.values(d.profiles)){c.tools=c.tools.filter(x=>!d.base.includes(x));c.tools_off=c.tools_off.filter(x=>d.base.includes(x));}renderAgents();return;}
   if(b=g('[data-tp]')){const c=tdraft().profiles[b.dataset.tp],t=b.dataset.t,inBase=AP.draft.base.includes(t);if(inBase)c.tools_off=c.tools_off.includes(t)?c.tools_off.filter(x=>x!==t):[...c.tools_off,t];else c.tools=c.tools.includes(t)?c.tools.filter(x=>x!==t):[...c.tools,t];renderAgents();return;}
@@ -2312,12 +2379,12 @@ function cmdClose(run){ $('cmdk').hidden=true; $('cmdScrim').hidden=true; if(!ru
 function cmdList(q){
   const words=q.toLowerCase().split(/\s+/).filter(Boolean),hit=s=>words.every(w=>s.toLowerCase().includes(w)),out=[];
   const t=CMD.ctx&&BY.get(CMD.ctx);
-  if(t){ for(const [k,n] of COLS) if(k!=='pending'&&k!==t.status) out.push({g:t.id,l:`Move ${t.id} to ${n}`,k:'status '+n,run:()=>moveTo(t.id,k)});
-    for(const [v,l] of PLAB) if((v||null)!==(t.priority||null)) out.push({g:t.id,l:`Priority: ${l}`,k:'priority '+(v||'none'),run:()=>setPrio(t.id,v||null)}); }
-  out.push({g:'Create',l:'New ticket',k:'add create n',run:()=>{openId=null;editForm(null);}});
-  for(const [v,l,key] of VIEWS) if(v!==state.view) out.push({g:'View',l:`Go to ${l}`,k:'view switch '+v+(key?' '+key:''),run:()=>setView(v)});
-  if(state.view==='board') out.push({g:'View',l:state.layout==='list'?'Show as columns':'Show as list',k:'layout list columns rows table l',run:()=>setBoardLayout(state.layout==='list'?'cols':'list')});
-  out.push({g:'Panel',l:'Needs you',k:'questions reviews proposals inbox',run:openNeeds},{g:'Panel',l:'Ask Claude',k:'chat ask',run:()=>openChat()});
+  if(t){ for(const [k,n] of COLS) if(k!=='pending'&&k!==t.status) out.push({g:t.id,l:`Move ${t.id} to ${n}`,k:'status '+n,key:KEYS[k],run:()=>moveTo(t.id,k)});
+    for(const [v,l] of PLAB) if((v||null)!==(t.priority||null)) out.push({g:t.id,l:`Priority: ${l}`,k:'priority '+(v||'none'),key:[KEYS.prio,v?v.slice(1):'-'],run:()=>setPrio(t.id,v||null)}); }
+  out.push({g:'Create',l:'New ticket',k:'add create n',key:KEYS.new,run:()=>{openId=null;editForm(null);}});
+  for(const [v,l,key] of VIEWS) if(v!==state.view) out.push({g:'View',l:`Go to ${l}`,k:'view switch '+v+(key?' '+key:''),key,run:()=>setView(v)});
+  if(state.view==='board') out.push({g:'View',l:state.layout==='list'?'Show as columns':'Show as list',k:'layout list columns rows table l',key:KEYS.list,run:()=>setBoardLayout(state.layout==='list'?'cols':'list')});
+  out.push({g:'Panel',l:'Needs you',k:'questions reviews proposals inbox',key:KEYS.needs,run:openNeeds},{g:'Panel',l:'Ask AI about this board',k:'chat ask question ai claude',key:KEYS.chat,run:()=>openChat()});
   for(const b of BOARDS) if(b.id!==curBoard()) out.push({g:'Board',l:`Switch to ${b.title}`,k:'board '+b.id,run:()=>switchBoard(b.id)});
   const cmds=words.length?out.filter(c=>hit(c.l+' '+c.k)):out.filter(c=>c.g===CMD.ctx||c.g==='Create'||c.g==='View');
   const id=q.trim().toUpperCase(),score=x=>x.id===id?-1:(x.id.startsWith(id)?0:2)+(x.status==='done'?1:0); // the exact id first, then open before done
@@ -2328,7 +2395,7 @@ function cmdList(q){
 function cmdRender(){
   CMD.items=cmdList($('cmdQ').value); CMD.i=0; let last='';
   $('cmdL').innerHTML=CMD.items.length?CMD.items.map((c,i)=>{const h=c.g!==last?`<li class="cs" role="presentation">${esc(c.g===CMD.ctx?'This ticket':c.g)}</li>`:''; last=c.g;
-    return h+`<li role="option" id="cmd${i}" data-ci="${i}" aria-selected="${i===0}">${c.tid?`<span class="tid">${esc(c.tid)}</span>`:''}<span class="ct">${c.tid?inline(c.l):esc(c.l)}</span>${c.st?`<span class="cg">${esc(c.st)}</span>`:''}</li>`;}).join('')
+    return h+`<li role="option" id="cmd${i}" data-ci="${i}" aria-selected="${i===0}">${c.tid?`<span class="tid">${esc(c.tid)}</span>`:''}<span class="ct">${c.tid?inline(c.l):esc(c.l)}</span>${c.st?`<span class="cg">${esc(c.st)}</span>`:''}${c.key?`<span class="ck" title="Shortcut">${[].concat(c.key).map(x=>`<kbd>${esc(x)}</kbd>`).join('')}</span>`:''}</li>`;}).join('')
     :`<li class="cs" role="presentation">Nothing matches. Try a ticket id, words from a title, or “new”, “graph”, “board”.</li>`;
   $('cmdQ').setAttribute('aria-activedescendant',CMD.items.length?'cmd0':'');
 }
@@ -2380,6 +2447,7 @@ document.addEventListener('keydown',e=>{
   const tg=e.target; if(editing||tg.closest?.('input,textarea,select')||tg.isContentEditable) return;
   if(PK.el){ const k=e.key; endP(); if(/^[0-3]$/.test(k)||k==='-'){ e.preventDefault(); setPrio(PK.id,k==='-'?null:'P'+k); return; } }
   if(e.key==='p'){ e.preventDefault(); startP(); return; }
+  if(e.key===KEYS.fold){ const id=document.activeElement?.closest?.('#board .cw')?.querySelector('[data-open]')?.dataset.open||(!$('drawer').hidden&&openId); if(BY.get(id)?.children?.length&&state.view==='board'){ e.preventDefault(); toggleFold(id); } return; } // UI-100
   if(e.key==='?'){ e.preventDefault(); toggleKb(); return; }
   if(e.key==='t'){ const o=['system','light','dark']; setPref('theme',o[(o.indexOf(SET.theme)+1)%3]); toast('Theme: '+{system:'System',light:'Light',dark:'Dark'}[SET.theme]); return; }
   if(e.key==='a'&&state.view==='map'&&MV.data?.folder&&$('kb').hidden&&$('npanel').hidden){ e.preventDefault(); mapNew(); return; } // add a component (the panel may be open)
@@ -2795,9 +2863,9 @@ readColors();
 // Clicking a ticket shows what its agent gets (GET tickets/<id>/context?content=0: each doc's `sent`, against the budget). DOM + SVG on purpose:
 // rows are real buttons (keyboard, a11y, the <=700px list), tokens resolve in CSS.
 const DV0=()=>({data:null,f:null,hl:null,sel:null,ctx:{},busy:false,err:'',q:'',shut:null,opened:null}), DV=DV0();
-const DPROB=[['nodocs',['ticket without docs','tickets without docs'],g=>g.no_docs,'bad',"Open tickets whose agent would get no task-specific doc: only board-wide docs, or nothing, or broken references. Profile docs, ticket docs and attached files count."],
-  ['broken',['broken reference','broken references'],g=>g.broken,'bad','A docs entry that is missing, outside the project, not text, or too big.'],
-  ['big',['doc too big to send','docs too big to send'],g=>dBig(g),'bad','Docs bigger than the context budget: agents get the path only, never the text. Split or shorten them.'],
+const DPROB=[['nodocs',['ticket without docs','tickets without docs'],g=>g.no_docs,'bad',"Open tickets whose agent would get no task-specific doc: only board-wide docs, or nothing, or broken references. Profile docs, ticket docs and attached files count.",'every open ticket has a doc'],
+  ['broken',['broken reference','broken references'],g=>g.broken,'bad','A docs entry that is missing, outside the project, not text, or too big.','no broken references'],
+  ['big',['doc too big to send','docs too big to send'],g=>dBig(g),'bad','Docs bigger than the context budget: agents get the path only, never the text. Split or shorten them.','nothing too big to send'],
   ['hubs',['hub doc','hub docs'],g=>g.hubs,'','Docs read by the most tickets (2 or more; board-wide docs excluded). Changing one affects many tickets.'],
   ['orphans',['orphan doc','orphan docs'],g=>g.orphans,'','Docs that only another doc links to. No ticket makes an agent read them.'],
   ['suggest',['ticket could get a doc','tickets could get a doc'],g=>dSugIds(g),'','Tickets without docs where a doc of this repo clearly names what they touch (the exact path, or it in a heading or a link). Click a ticket to see why and add it.']];
@@ -3011,9 +3079,11 @@ function renderDocs(){
     P.innerHTML=D_.innerHTML='';$('dSvg').replaceChildren();
     T_.innerHTML=`<li class="dempty"><span class="msg err">This server is older than this page, so it cannot group the docs. Restart the server (<code>docker compose restart</code>), then reload the page.</span></li>`;return;}
   if(DV.sel&&DV.sel.startsWith('t:')&&!g.tickets.some(t=>t.id===DV.sel.slice(2)))DV.sel=null;
-  P.innerHTML=DPROB.map(([k,l,get,bad,tip])=>{const n=get(g).length;
-    return `<button type="button" class="${bad&&n?'bad':''}${n?'':' zero'}" data-dprob="${k}" aria-pressed="${DV.f===k}" ${n?'':'disabled'} title="${esc(tip)}">${bad&&n?'⚠ ':''}${n} ${l[n===1?0:1]}</button>`;}).join('')
-    +`<span class="dbud" title="${dCh(g.budget)} (context_budget in unblockd.json). Tokens are estimated as characters ÷ 4.">Context budget <b>${dTk(g.budget)} tokens</b> per ticket</span>`;
+  const dn=DPROB.filter(p=>p[2](g).length),clear=DPROB.filter(p=>p[5]&&!p[2](g).length).map(p=>p[5]).join(', '); // UI-91: chips only for problems you have; the all-clear ones are one muted line
+  if(DV.f&&!dn.some(p=>p[0]===DV.f))DV.f=null; // its problem is gone
+  P.innerHTML=dn.map(([k,l,get,bad,tip])=>{const n=get(g).length;
+    return `<button type="button" class="${bad?'bad':''}" data-dprob="${k}" aria-pressed="${DV.f===k}" title="${esc(tip)}">${bad?'⚠ ':''}${n} ${l[n===1?0:1]}</button>`;}).join('')
+    +`<span class="dbud" title="${dCh(g.budget)} (context_budget in unblockd.json). Tokens are estimated as characters ÷ 4.">Context budget <b>${dTk(g.budget)} tokens</b> per ticket</span>`+(clear?`<span class="dok">✓ ${esc(clear[0].toUpperCase()+clear.slice(1))}</span>`:'');
   const hubs=new Set(g.hubs.map(h=>h.path)),bad=new Set(g.broken.map(b=>b.path)),nod=new Set(g.no_docs),B=g.budget,byP=new Map(g.docs.map(d=>[d.path,d]));
   const bands=dBands(g),tagRules=g.rules.filter(r=>r.via==='tag'),{q,tm,dm}=dQm();
   DV.home=new Map();bands.forEach(b=>b.docs.forEach(p=>DV.home.set(p,b.key)));
@@ -3216,7 +3286,7 @@ function renderMap(){
   say('');
   $('mProb').innerHTML=MPROB.filter(p=>d.problems[p[2]].length).map(([k,l,key,bad,tip])=>{const n=d.problems[key].length;
     return `<button type="button" class="${bad?'bad':''}" data-mprob="${k}" aria-pressed="false" title="${esc(tip)}">${bad?'⚠ ':''}${n} ${l[n===1?0:1]}</button>`;}).join('');
-  $('mProb').hidden=!$('mProb').firstChild;
+  if(!$('mProb').firstChild)$('mProb').innerHTML='<span class="dok">✓ Every edge has a contract, no dead paths or broken links</span>'; // UI-91: one muted all-clear line, never zero chips
   if(MV.f&&!$('mProb').querySelector(`[data-mprob="${MV.f}"]`))MV.f=null; // its problem is gone
   const seen=new Map();MV.links=[];
   d.edges.forEach(e=>{const k=[e.from,e.to].sort().join('|'),l=seen.get(k);
@@ -3457,7 +3527,7 @@ async function showOnMap(id){ // ticket drawer -> Map, focused on its component(
   setView('map');if(MV.foc)openMapPanel();
 }
 // ---------- view switch ----------
-const VICON={"board": "<svg class=\"vi\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"1.75\" y=\"2.5\" width=\"3.5\" height=\"11\" rx=\"1\"/><rect x=\"6.25\" y=\"2.5\" width=\"3.5\" height=\"7\" rx=\"1\"/><rect x=\"10.75\" y=\"2.5\" width=\"3.5\" height=\"9\" rx=\"1\"/></svg>", "graph": "<svg class=\"vi\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" aria-hidden=\"true\"><circle cx=\"3.5\" cy=\"11.5\" r=\"1.9\"/><circle cx=\"8\" cy=\"3.8\" r=\"1.9\"/><circle cx=\"12.7\" cy=\"11.5\" r=\"1.9\"/><path d=\"M4.6 9.9 6.9 5.5M9.1 5.5l2.5 4.4M5.4 11.5h5.4\"/></svg>", "docs": "<svg class=\"vi\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3.5 1.75h5.6l3.4 3.4v8.6a.5.5 0 0 1-.5.5h-8.5a.5.5 0 0 1-.5-.5v-11.5a.5.5 0 0 1 .5-.5z\"/><path d=\"M9 1.9v3.4h3.3M5.5 8.5h5M5.5 11h5\"/></svg>", "roadmap": "<svg class=\"vi\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M2 13.5h12\"/><circle cx=\"3.5\" cy=\"13.5\" r=\"1.3\"/><circle cx=\"8\" cy=\"13.5\" r=\"1.3\"/><path d=\"M12.5 13.5V2.5\"/><path d=\"M12.5 2.75h-4l1.2 1.6-1.2 1.6h4\"/></svg>", "map": "<svg class=\"vi\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"5.5\" y=\"1.75\" width=\"5\" height=\"3.5\" rx=\".8\"/><rect x=\"1.75\" y=\"10.75\" width=\"5\" height=\"3.5\" rx=\".8\"/><rect x=\"9.25\" y=\"10.75\" width=\"5\" height=\"3.5\" rx=\".8\"/><path d=\"M8 5.25v2.5M4.25 10.75v-3h7.5v3\"/></svg>"};const VIEWS=[['board','Board',''],['graph','Graph','g'],['docs','Docs','d'],['map','Map','m'],['roadmap','Roadmap','r']];
+const VICON={"board": "<svg class=\"vi\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"1.75\" y=\"2.5\" width=\"3.5\" height=\"11\" rx=\"1\"/><rect x=\"6.25\" y=\"2.5\" width=\"3.5\" height=\"7\" rx=\"1\"/><rect x=\"10.75\" y=\"2.5\" width=\"3.5\" height=\"9\" rx=\"1\"/></svg>", "graph": "<svg class=\"vi\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" aria-hidden=\"true\"><circle cx=\"3.5\" cy=\"11.5\" r=\"1.9\"/><circle cx=\"8\" cy=\"3.8\" r=\"1.9\"/><circle cx=\"12.7\" cy=\"11.5\" r=\"1.9\"/><path d=\"M4.6 9.9 6.9 5.5M9.1 5.5l2.5 4.4M5.4 11.5h5.4\"/></svg>", "docs": "<svg class=\"vi\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M3.5 1.75h5.6l3.4 3.4v8.6a.5.5 0 0 1-.5.5h-8.5a.5.5 0 0 1-.5-.5v-11.5a.5.5 0 0 1 .5-.5z\"/><path d=\"M9 1.9v3.4h3.3M5.5 8.5h5M5.5 11h5\"/></svg>", "roadmap": "<svg class=\"vi\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M2 13.5h12\"/><circle cx=\"3.5\" cy=\"13.5\" r=\"1.3\"/><circle cx=\"8\" cy=\"13.5\" r=\"1.3\"/><path d=\"M12.5 13.5V2.5\"/><path d=\"M12.5 2.75h-4l1.2 1.6-1.2 1.6h4\"/></svg>", "map": "<svg class=\"vi\" viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"5.5\" y=\"1.75\" width=\"5\" height=\"3.5\" rx=\".8\"/><rect x=\"1.75\" y=\"10.75\" width=\"5\" height=\"3.5\" rx=\".8\"/><rect x=\"9.25\" y=\"10.75\" width=\"5\" height=\"3.5\" rx=\".8\"/><path d=\"M8 5.25v2.5M4.25 10.75v-3h7.5v3\"/></svg>"};const VIEWS=[['board','Board',''],['graph','Graph',KEYS.graph],['docs','Docs',KEYS.docs],['map','Map',KEYS.map],['roadmap','Roadmap',KEYS.roadmap]];
 function paintViews(v){const s=$('viewSeg'); // built once: the buttons stay, only aria-pressed moves, so labels and the indicator can animate
 	if(!s.firstChild){s.dataset.track='';s.innerHTML=VIEWS.map(([n,l,k])=>`<button type="button" class="vico" data-view="${n}" aria-pressed="${v===n}" aria-label="${l}" title="${l}${k?` (${k})`:''}">${VICON[n]}<span class="vl"><span>${l}</span></span></button>`).join('');}
 	else s.querySelectorAll('.vico').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===v));
@@ -3591,7 +3661,7 @@ fetch(API+'/meta',{cache:'no-store'}).then(r=>{if(r.status===404&&BOARD&&!locati
   load(true).then(loadDigest).then(()=>{const h=location.hash.slice(1);if(h&&BY.has(h))showTicket(h);});
 });
 // ---------- chat ----------
-// Ask Claude about tickets and boards (server: POST /api/chat, read-only tools over the same store).
+// Ask AI (the chat) about tickets and boards (server: POST /api/chat, read-only tools over the same store).
 // History lives in this browser, per board. #ID / #board/ID / @board become links both ways.
 const CH={log:[],busy:false,on:null,others:new Map(),ac:null};
 const chatKey=()=>'unblockd.chat.'+(BOARD||'default');
@@ -3658,7 +3728,7 @@ async function openChat(prefill){ // one right-hand panel at a time (UI-58): the
   if(!$('drawer').hidden) closeDrawer(); if(!$('npanel').hidden) closeNeeds();
   if($('chat').hidden) chatFocus=document.activeElement;
   $('chat').hidden=false;document.body.classList.add('chat-open');store.set('chatOpen',true);
-  $('chatT').textContent='Ask about '+(CFG.title||'this board');
+  $('chatT').textContent='Ask AI about '+(CFG.title||'this board');
   if(!CH.on){try{CH.on=await jf('/api/chat')}catch{CH.on={enabled:false}}}
   renderChat();
   const i=$('cin');if(prefill){i.value=prefill+(i.value?' '+i.value:'');}i.focus();i.setSelectionRange(i.value.length,i.value.length);

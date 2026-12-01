@@ -64,7 +64,7 @@ Check AGENTS.md, UI-REFERENCE.md and the `?` sheet first. Already built: Board, 
 - **Motion.** At most 200 ms, card slides at most 280 ms, ease-out, only where it explains a change. Off under `prefers-reduced-motion: reduce`: CSS in the one `@media` block at the end of `<style>`, JS checks `reduce.matches`. JS motion is Web Animations (`el.animate`).
 - **Init order.** Anything `chips()` or `slidePill` reaches runs during init. Every `const` they read must be declared above the first call (`reduce` once broke this).
 - **The view lives in the URL.** A new filter needs a param in `urlWrite()`/`urlRead()`, validated with `pickOf`, plus a removable pill. [AGENTS: "View in the URL", "Filter chrome"]
-- **Shortcuts.** A new shortcut updates the `?` sheet AND the tooltip. Do not reuse `b` (add a blocker), `B`, `i`, `p`. Keys already in use include `n`, `g`, `d`, `m`, `r`, `l`, `c`, `a` (in the Map), `t`, `j`, `k`, `e`, `1`-`4`, `x`, `o` (UI-7 verbs), and `Ctrl/Cmd+K`. [AGENTS: "Boards", "Priority", "Needs you"]
+- **Shortcuts.** A new shortcut goes in `KEYS` (the one table the `?` sheet, the view tooltips and the command palette read, UI-93) and updates the `?` sheet AND the tooltip. Do not reuse `b` (add a blocker), `B`, `i`, `p`. Keys already in use include `n`, `g`, `d`, `m`, `r`, `l`, `c`, `a` (in the Map), `t`, `j`, `k`, `e`, `1`-`4`, `x`, `o` (UI-7 verbs), and `Ctrl/Cmd+K`. [AGENTS: "Boards", "Priority", "Needs you"]
 
 ## 4. Interaction rules
 

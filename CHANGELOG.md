@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- Fold an epic: the chip under a parent's card (or `z`) folds its parts off the board into the card. The folded card shows one sheet per part peeking out on the right, coloured by state (at most 8: a big epic's sheets split by each state's share), a state bar with the percentages, the counts, and a "needs you" badge when a part waits on a person. A search or filter still shows the parts; each browser remembers what you folded per board (UI-100).
 - GitLab merge requests work like GitHub PRs: a ticket's result shows an `MR !N` pill (GitLab icon) whose changed files link to their diff in the MR, and with `GITLAB_TOKEN` set the server shows the MR's state and pipeline jobs and moves a ticket in review to done when its MR merges. `UNBLOCKD_GITLAB_URL` points at a self-managed GitLab (default gitlab.com); the token is only sent there.
 - `plan_from_spec` challenges its draft before showing it: a separate pass writes per ticket a steelman, the top premortem risk, overlapping tickets and keep / edit / drop, shown as a Challenge column in the plan table.
 - `list_tickets(fields=[...], limit=)` adds only the asked keys per row (body and notes only when named), so a planner checks overlap without `full=true`; REST `GET tickets?fields=&limit=`, CLI `list --fields --limit`.
@@ -35,6 +36,7 @@
 - `GET` / `PUT docs/<path>` read and write a repo doc (`.md` / `.txt` inside the project, never the tickets folder or `.git`) with a content-hash `If-Match`: a stale one gets 409 with the current text; line endings kept, one `doc` event per write.
 - `complete(tests=, images=, not_verified=)` records the evidence in `result`; a board with `require_evidence: true` refuses a complete without a test line or image and a `not_verified` list (tag `no-evidence`, or `exempt_tags`, exempts a ticket). CLI `--test --image --not-verified`, REST body keys (CORE-23).
 - `release(outcome=stuck|failed_check|handoff)` and `complete(worked_minutes=)`. The Agents panel counts only stuck releases and expiries as stuck (failed checks and handoffs get their own column), measures work time from the first heartbeat (or `worked_minutes`), and leaves a lead's claims on parent tickets out of the profile rows. A handoff is not a failed attempt (AI-40).
+- The command palette shows each command's shortcut key at the right of its row (n, g, d, m, r, l, i, c, 1-4, p then a digit), read from the same table as the ? sheet, so the two never disagree (UI-93).
 
 ### Changed
 - Map: hovering a component (or tabbing to it) shows its lines: what it uses as solid dark lines, what uses it as grey dashed lines, two-way links with a head at each end; the components they reach get a matching border, the rest dims, and a legend in the corner says which is which (UI-109).
@@ -46,6 +48,10 @@
 - New ticket form: Title, prefix, Owner, Priority, Blocked by and Details up front, the rest under **More fields** (a schema board's required fields stay up front); the prefix is the one you used last on the board instead of `BUG`; `Ctrl/Cmd+Enter` saves the form from any field. An empty required field no longer turns into a dashed empty-state box (UI-10).
 - Search shows its match count, and an exact ticket ID + Enter opens it (UI-11).
 - "While you were away" is grouped on the server (`GET digest?since=`, CLI `digest --since`), so every device and teammate sees the same digest for the same window. Its bar picks the window: Last visit, 24 h or Since Mon (Last visit = when this browser last dismissed it).
+- Needs you: a collapsed review row shows what was done before its Approve button: the first line of the summary, the NOT verified part in an amber callout, and the files count with the PR link (UI-88).
+- Done column: every card puts the ID and its age (or the "no summary" mark) on the first line and the title on its own line, up to two lines, so a marked card no longer cuts its title to a few characters (UI-90).
+- Docs and Map views: problem chips that would say 0 are gone; what is all clear is one muted line ("✓ No broken references, nothing too big to send"), and the legend folds under "How to read this view", open or closed as this browser left it (UI-91).
+- The chat button reads "Ask AI" (was "Ask Claude"; teams may use another model), with "Ask AI about this board" as its tooltip and name. On a phone the Agents button keeps its "· N live" count and the In progress tab reads "Doing", so the count tabs fit one line (UI-92).
 
 ### Fixed
 - Map: a component card with many ticket counts no longer spills out of its box; its tooltip names the whole title and every count (UI-108).
@@ -56,6 +62,7 @@
 - Phone (<= 600px): the Filters panel opens right under its button and ends on screen, so tapping a chip no longer moves it; filter pills are 44px tap targets on touch screens.
 - On a board with a schema, the toast after a quick add names the missing fields by their form labels ("Done when, Priority"), not by field names like `done_when`.
 - Board: Show them on the "no agent profile takes" notice (the Unrouted filter) lists only the tickets the notice counts, not person-owned or done ones too (UI-107).
+- The New ticket form no longer pre-fills a prefix the board never uses: it starts with the board's remembered or most used prefix, and on a board with no tickets yet the field is empty with a placeholder and marked required (UI-94).
 
 ## v0.2.0 (2026-11-22)
 

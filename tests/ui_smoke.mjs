@@ -161,6 +161,14 @@ try {
 		ok(await page.locator('.col.doing .own svg').count() > 0, `[${tag}] owner shows a glyph`);
 		ok(!(await page.locator('#strip, #working, #sub, #kbHint').count()), `[${tag}] strip, Working now, subtitle and the shortcuts link are gone`);
 		ok(/^Agents · \d+ live$/.test(await page.locator('#agBtn').innerText()), `[${tag}] Agents button counts live agents`);
+		{ // UI-92: the chat button reads Ask AI at every width (the tooltip and the name say what about); at 390px Agents keeps its whole live count and the count tabs sit on one line
+			ok((await page.locator('#chatBtn').innerText()) === 'Ask AI' && (await page.getAttribute('#chatBtn', 'title')) === 'Ask AI about this board (c)' && (await page.getAttribute('#chatBtn', 'aria-label')) === 'Ask AI about this board', `[${tag}] UI-92: the chat button reads Ask AI`);
+			if (w <= 600) {
+				ok(await page.locator('#agBtn').evaluate((e) => e.scrollWidth <= e.clientWidth), `[${tag}] UI-92: Agents · N live is cut at ${w}px`);
+				const hs = await page.locator('#tabs .tab').evaluateAll((ts) => ts.map((t) => [t.textContent, Math.round(t.getBoundingClientRect().height)]));
+				ok(hs.length >= 4 && hs.every(([, h]) => h === hs[0][1]) && hs.some(([t]) => t.startsWith('Doing')) && await page.getAttribute('#tabs [data-tab="doing"]', 'aria-label') === 'In progress', `[${tag}] UI-92: count tabs on one line, In progress reads Doing: ${JSON.stringify(hs)}`);
+			}
+		}
 		ok(/^\d+$/.test(await page.locator('.col.todo .colhead .n').innerText()), `[${tag}] To do head shows a plain count`);
 		{ const wh = await page.locator('.col.pending .colhead h2').innerText(), wl = await page.locator('[data-col=pending] .lane').allInnerTexts(); ok(wh === 'Waiting' && wl.some((x) => /^on other work/i.test(x)), `[${tag}] Waiting column with "On other work" section: ${wh} / ${wl}`); }
 		{ // the second claim's heartbeat was aged 8 min in the temp copy (lease 15): it reads "quiet ·", the fresh one "live ·"
@@ -238,6 +246,31 @@ try {
 			await page.keyboard.press('1'); await page.waitForFunction(() => document.querySelector('#drawer [data-setstatus="todo"]')?.getAttribute('aria-pressed') === 'true');
 			await page.keyboard.press('Escape');
 			await page.keyboard.press('?'); ok(/Assign it to me/.test(await page.locator('#kb').innerText()) && /Done; in Review, Approve/.test(await page.locator('#kb').innerText()), `[${tag}] UI-7: the ? sheet lists the verbs`); await page.keyboard.press('Escape');
+		}
+		{ // UI-100: a parent folds its parts into its card: one sheet per part, at most 8 (split by share), a state bar, search shows parts, remembered per board, z toggles
+			const post = (u, b, m = 'POST') => page.evaluate(([u, b, m]) => fetch(u, { method: m, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json()), [u, b, m]);
+			const kids = Array.from({ length: 10 }, (_, i) => ({ prefix: 'UI', title: `Fold part ${i + 1}`, parent: '#1', ...(i < 3 ? { status: 'done' } : i === 3 ? { status: 'doing' } : {}) }));
+			const made = await post('/api/tickets/batch', { tickets: [{ prefix: 'UI', title: 'Fold epic' }, ...kids] });
+			const E = made.ids['#1'], parts = Object.entries(made.ids).filter(([k]) => k !== '#1').map(([, v]) => v), tab = w <= 600;
+			await refresh(); if (tab) await page.click('#tabs [data-tab="todo"]');
+			const chip = `#board [data-fold="${E}"]`, part = (i) => `#board .card[data-open="${i}"]`;
+			await page.waitForSelector(chip);
+			ok(await page.getAttribute(chip, 'aria-expanded') === 'true' && /10 parts · fold/.test(await page.innerText(chip)) && await page.locator(part(parts[5])).count() === 1, `[${tag}] UI-100: an unfolded parent has a '10 parts · fold' chip and its parts are on the board`);
+			await page.evaluate((c) => document.querySelector(c).click(), chip);
+			await page.waitForFunction((c) => document.querySelector(c)?.getAttribute('aria-expanded') === 'false', chip);
+			const f = await page.evaluate(([e, ps]) => { const w = document.querySelector(`#board .card[data-open="${e}"]`).closest('.cw'); return { fold: w.classList.contains('fold'), sheets: w.querySelectorAll('.fsh').length, kinds: [...new Set([...w.querySelectorAll('.fsh')].map((x) => x.className.split(' ')[1]))], bar: w.querySelectorAll('.prog.pst b').length, chip: w.querySelector('.fctl').innerText.replace(/\s+/g, ''), shown: ps.filter((i) => document.querySelector(`#board .card[data-open="${i}"]`)).length, sw: document.documentElement.scrollWidth, iw: innerWidth }; }, [E, parts]);
+			ok(f.fold && f.sheets === 8 && f.kinds.join() === 's-done,s-todo,s-doing' && f.bar === 3 && f.chip === '●1○6✓3' && f.shown === 0 && f.sw <= f.iw, `[${tag}] UI-100: folded = 8 sheets (10 parts, split by share) drawn done / to do / in progress, so in progress sits nearest, a 3-part state bar, the counts chip, parts gone, no overflow: ${JSON.stringify(f)}`);
+			await page.fill('#q', parts[9]); await page.waitForSelector(part(parts[9]));
+			ok(await page.locator(`#board .cw.fold`).count() === 0, `[${tag}] UI-100: a search shows the folded part it matches (and the parent shows unfolded)`);
+			await page.fill('#q', ''); await page.waitForFunction((c) => !document.querySelector(c), part(parts[9]));
+			await page.reload(); if (tab) await page.click('#tabs [data-tab="todo"]'); await page.waitForSelector(chip);
+			ok(await page.getAttribute(chip, 'aria-expanded') === 'false' && await page.locator(part(parts[5])).count() === 0, `[${tag}] UI-100: the fold is remembered after a reload`);
+			await page.focus(`#board .card[data-open="${E}"]`); await page.keyboard.press('z');
+			await page.waitForFunction((c) => document.querySelector(c)?.getAttribute('aria-expanded') === 'true', chip);
+			ok(await page.locator(part(parts[5])).count() === 1 && await page.evaluate(() => document.activeElement?.dataset.fold) !== undefined, `[${tag}] UI-100: z on the focused parent unfolds it and keeps focus on its chip`);
+			ok((await page.locator('#kb kbd[data-k="fold"]').textContent()) === 'z', `[${tag}] UI-100: z is in the ? sheet`);
+			for (const id of [...parts, E]) await page.evaluate((i) => fetch('/api/tickets/' + i, { method: 'DELETE' }), id);
+			await refresh(); if (tab) await page.click('#tabs [data-tab="todo"]');
 		}
 		ok(await page.evaluate(() => /unblockd/.test(document.title) && !!document.querySelector('link[rel=icon]')), `[${tag}] title / favicon missing`);
 		await noOverflow('board');
@@ -374,6 +407,13 @@ try {
 			ok(await page.locator('#cmdk').isHidden(), `[${tag}] palette closes after running`);
 			await page.keyboard.press('Control+k'); await visible('#cmdk', 'palette over the drawer');
 			ok((await page.locator('#cmdL').innerText()).includes(`Move ${tid} to`), `[${tag}] palette offers the open ticket's status moves`);
+			{ // UI-93: every command with a one-key shortcut shows it as <kbd>, the same key the ? sheet shows (both read KEYS)
+				const sheet = Object.fromEntries(await page.locator('#kb kbd[data-k]').evaluateAll((ks) => ks.map((k) => [k.dataset.k, k.textContent])));
+				const rows = await page.locator('#cmdL [role=option]').evaluateAll((os) => os.map((o) => [o.querySelector('.ct').textContent, [...o.querySelectorAll('.ck kbd')].map((k) => k.textContent).join(' ')]));
+				const want = { 'New ticket': sheet.new, 'Go to Graph': sheet.graph, 'Go to Docs': sheet.docs, 'Go to Map': sheet.map, 'Go to Roadmap': sheet.roadmap, 'Show as list': sheet.list, [`Move ${tid} to Done`]: sheet.done, 'Priority: P1': sheet.prio + ' 1' };
+				const got = Object.fromEntries(rows);
+				ok(sheet.new === 'n' && sheet.graph === 'g' && Object.entries(want).every(([l, k]) => !(l in got) || got[l] === k) && got['New ticket'] === 'n' && got['Go to Graph'] === 'g', `[${tag}] UI-93: palette rows show the ? sheet's keys: ${JSON.stringify(rows)}`);
+			}
 			await page.keyboard.press('Escape');
 			ok(await page.locator('#cmdk').isHidden() && !(await page.locator('#drawer').isHidden()), `[${tag}] Esc closes only the palette`);
 			await page.keyboard.press('Escape');
@@ -456,6 +496,17 @@ try {
 			{ const im = page.locator('#dD [data-n="d:docs/pick.png"]'); ok((await im.getAttribute('class')).includes('img') && (await im.innerText()).includes('image · path sent'), `[${tag}] docs: an image is a path, not broken`); }
 			ok((await page.locator('#dProb .dbud').innerText()).includes('≈500 tokens') && (await page.getAttribute('#dProb .dbud', 'title')).includes('2,000 characters'), `[${tag}] docs: the budget reads as estimated tokens, exact characters in the tooltip`);
 			ok(await page.evaluate(() => [...document.querySelectorAll('#dD .dband[data-band="ticket"] .bn')].every((b) => b.textContent === 'Picked per ticket')), `[${tag}] docs: the ticket band reads Picked per ticket`);
+			{ // UI-91: no chip says 0 (the all-clear ones are one muted line); the legend is folded under "How to read this view", its state remembered in this browser
+				const chips = await page.locator('#dProb [data-dprob]').allInnerTexts(), dok = await page.locator('#dProb .dok').allInnerTexts();
+				ok(chips.length && chips.every((t) => !/^(⚠ )?0 /.test(t)) && dok.length <= 1 && dok.every((t) => t.startsWith('✓ ')), `[${tag}] UI-91: docs chips only for problems with a count, one all-clear line: ${chips.join(' / ')} | ${dok.join()}`);
+				const how = page.locator('#docsWrap details[data-how="docs"]'), leg = page.locator('#docsWrap details[data-how="docs"] .dleg');
+				ok(!(await how.evaluate((d) => d.open)) && await leg.isHidden() && (await how.locator('summary').innerText()) === 'How to read this view', `[${tag}] UI-91: docs legend starts folded`);
+				const kept = (v) => page.waitForFunction((x) => localStorage.getItem('how.docs') === x, v, { timeout: 2000 }).then(() => true, () => false); // the toggle event comes a task after the click
+				await how.locator('summary').click(); await leg.waitFor();
+				ok(await kept('true'), `[${tag}] UI-91: opening the docs legend is remembered`);
+				await how.locator('summary').click(); await leg.waitFor({ state: 'hidden' });
+				ok(await kept('false'), `[${tag}] UI-91: closing it is remembered too`);
+			}
 			{ // UI-77: skills are a pointer band of their own (last), outside the budget: a size, never "too big", never counted in the ticket's row
 				const sr = page.locator('#dD .dband[data-band="skill"] [data-n="d:skills/review/SKILL.md"]');
 				ok((await page.locator('#dD .dband[data-band="skill"] .bn').innerText()) === 'Skills' && (await sr.getAttribute('class')).includes(' sk'), `[${tag}] docs: the Skills band lists the ticket's skill`);
@@ -652,6 +703,7 @@ try {
 				await settle(); // the view cross-fade swallows pointer events
 				ok((await page.locator('#mapIn .mc').count()) === 4 && (await page.locator('#mapSvg .eg').count()) >= 4, `[${tag}] map: 4 cards and its edges`);
 				ok((await page.locator('#mProb [data-mprob]').count()) === 1, `[${tag}] map: only problems with a count are listed (example has 1)`);
+				ok((await page.locator('#mProb .dok').count()) === 0 && !(await page.locator('#mapWrap details[data-how="map"]').evaluate((d) => d.open)) && await page.locator('#mapWrap details[data-how="map"] .dleg').isHidden(), `[${tag}] UI-91: map has a problem chip (no all-clear line) and its legend starts folded`);
 				ok((await page.locator('#mapSvg .eg.both').count()) === 1, `[${tag}] map: api <-> web-ui is ONE two-headed link`);
 				const mid = await page.evaluate(() => { const p = document.querySelector('#mapSvg .eg.both .eh'), q = p.getPointAtLength(p.getTotalLength() / 2), m = p.getScreenCTM(); return [q.x * m.a + m.e, q.y * m.d + m.f]; }); // the curve's own midpoint: its bounding-box centre may be empty
 				await page.mouse.move(mid[0], mid[1]);
@@ -934,7 +986,7 @@ try {
 		// Needs you (header badge + side panel, this board only): a review + an agent question here; the question on the other board shows only there
 		const rid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'review me', '--json', '{"owner":"Claude","done_when":["it works"]}')).id;
 		cli('claim', '--agent', 'backend-1', '--id', rid); // result is only written by complete(); the example board has no review gate, so move it to review by hand
-		cli('complete', rid, '--agent', 'backend-1', '--summary', 'Did the **thing**', '--file', 'a.py', '--ref', 'https://github.com/example/demo/pull/1', '--handoff', 'nothing');
+		cli('complete', rid, '--agent', 'backend-1', '--summary', 'Did the **thing**. NOT verified: on Safari', '--file', 'a.py', '--ref', 'https://github.com/example/demo/pull/1', '--handoff', 'nothing');
 		cli('update', rid, '--json', '{"status":"review"}');
 		const qid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'question me', '--json', '{"owner":"Claude","priority":"P1"}')).id;
 		cli('create', '--prefix', 'NY', '--title', 'after the question', '--json', `{"owner":"Claude","blocked_by":["${qid}"]}`);
@@ -976,6 +1028,13 @@ try {
 		ok((await page.locator(".card:has-text(\"parked by hand\") .why.park").first().innerText()) === 'Parked: Omri: later', `[${tag}] hand-parked card should say Parked`);
 		ok((await page.locator(`.card:has-text("question me") .why`).first().innerText()) === 'Question from backend-1', `[${tag}] agent question card should say Question from <agent>, not the first word`);
 		await noOverflow('needs panel');
+		{ // UI-88: the collapsed review row says what was done (summary's first line, NOT verified, files, PR) before its Approve button
+			const rs = page.locator(`#npList .nr:not(.open):has(.nb.r) .nd-rs`);
+			ok((await rs.count()) === 1, `[${tag}] UI-88: collapsed review row should show its result`);
+			const t = await rs.innerText();
+			ok(/backend-1:\s*Did the thing\./.test(t) && /NOT verified:\s*on Safari/.test(t) && t.includes('1 file') && (await rs.locator('a[href="https://github.com/example/demo/pull/1"]').innerText()).startsWith('PR #1'), `[${tag}] UI-88: summary line, NOT verified, files count and PR link: ${t}`);
+			ok((await page.locator('#npList .nr:not(:has(.nb.r)) .nd-rs').count()) === 0, `[${tag}] UI-88: rows without a result get no result block`);
+		}
 		{ // a long collapsed question shows up to 3 lines
 			const q = page.locator('#npList .nr:not(.open) .nd-q').first();
 			const [h1, h] = await q.evaluate((e) => { const lh = parseFloat(getComputedStyle(e).lineHeight); e.textContent = 'word '.repeat(400); return [lh, e.getBoundingClientRect().height]; });
@@ -1005,7 +1064,7 @@ try {
 		ok((await page.getAttribute('#drawer .rbox a.rfile', 'href')) === 'https://github.com/example/demo/pull/1/files#diff-' + createHash('sha256').update('a.py').digest('hex'), `[${tag}] UI-57: a changed file links to its diff in the PR`);
 		ok((await page.locator('#drawer .rbox h5').allInnerTexts()).join('|') === 'Files changed|Handoff', `[${tag}] result box labels (the PR is the pill, so References, holding only it, is gone)`);
 		{ const pl = await page.evaluate(() => { const a = document.querySelector('#drawer .rbox a.prl'); return a && { href: a.getAttribute('href'), text: a.innerText.trim(), icon: !!a.querySelector('svg'), after: a.previousElementSibling?.className, html: a.parentElement.innerHTML.slice(0, 300) }; });
-		ok(pl && pl.href === 'https://github.com/example/demo/pull/1' && /^PR #1\b/.test(pl.text) && pl.icon && /\brsum\b/.test(pl.after || ''), `[${tag}] UI-111: the result's PR is a PR #1 pill with the GitHub icon, right under the summary: ${JSON.stringify(pl)}`); }
+		ok(pl && pl.href === 'https://github.com/example/demo/pull/1' && /^PR #1\b/.test(pl.text) && pl.icon && /\b(rsum|rnv)\b/.test(pl.after || ''), `[${tag}] UI-111: the result's PR is a PR #1 pill with the GitHub icon, right under the summary (and its NOT verified line): ${JSON.stringify(pl)}`); }
 		ok(await page.locator('#drawer .rbox > .rsum:first-child strong').innerText() === 'thing', `[${tag}] UI-79: the result box leads with the summary, as markdown`);
 		ok(!(await page.locator('#drawer ol.nn').count()) || !(await page.innerText('#drawer ol.nn')).includes('Did the'), `[${tag}] UI-79: the complete note equal to the summary is not repeated in Notes`);
 		ok((await page.locator('#drawer .rbox a').first().evaluate((e) => getComputedStyle(e).color)) !== 'rgb(0, 0, 238)', `[${tag}] result link should use the app link colour`);
@@ -1068,20 +1127,23 @@ try {
 			ok(!(await page.locator(`#board [data-open="${uid}"] .unr`).count()), `[${tag}] UI-79: the card mark goes once the summary is there`);
 			await page.keyboard.press('Escape');
 		}
-		{ // a done card is one compact row: id + title + age, no seal / owner chip, still opens the drawer, still has its Move-to menu
+		{ // UI-90: every done card = id + age (or the no summary mark) on line 1, the title alone on line 2 (2-line clamp); no seal / owner chip, still opens the drawer, still has its Move-to menu
 			const d = page.locator('.col.done .card.dc').first(), td = page.locator('.col.todo .card').first();
 			ok(await d.getAttribute('data-open') && await d.getAttribute('title'), `[${tag}] done card keeps data-open and the full title`);
 			ok((await d.locator('.seal, .own').count()) === 0, `[${tag}] done card should show no priority seal or owner chip`);
 			ok((await d.locator('xpath=..').locator('[data-moveto]').count()) > 0, `[${tag}] done card keeps its Move-to menu`);
 			const hd = await d.boundingBox(), ht = await td.boundingBox();
-			if (hd && ht) ok(hd.height < ht.height / 2, `[${tag}] done card (${hd.height}px) should be under half a To do card (${ht.height}px)`);
+			if (hd && ht) ok(hd.height < ht.height * 0.75, `[${tag}] done card (${hd.height}px) should stay well under a To do card (${ht.height}px)`);
+			const lay = await page.evaluate(() => [...document.querySelectorAll('.col.done .card.dc')].map((c) => { const l = c.querySelector('.dl1'), t = c.querySelector('.ttl'), s = getComputedStyle(t);
+				return { id: c.dataset.open, l1: !!l && l.firstElementChild?.classList.contains('tid') && !!l.querySelector('.age,.unr'), below: !!l && t.getBoundingClientRect().top >= l.getBoundingClientRect().bottom - 1, clamp: s.webkitLineClamp === '2' }; }));
+			ok(lay.length && lay.every((x) => x.l1 && x.below && x.clamp), `[${tag}] UI-90: every done card has id + age / mark on line 1 and the title (2-line clamp) below: ${JSON.stringify(lay)}`);
 			// UI-83: one outline (the wrapper draws no box of its own: it used to share the Docs view's .dn node style); Move to never covers the title; it stays up on keyboard focus only
 			const wb = await d.locator('xpath=..').evaluate((e) => { const s = getComputedStyle(e); return s.borderTopWidth + ' ' + s.backgroundColor; });
 			ok(wb === '0px rgba(0, 0, 0, 0)', `[${tag}] UI-83: the done card's wrapper draws a second box (${wb})`);
 			if (w > 600) {
 				await d.hover();
 				const [tr, mr] = await Promise.all([d.locator('.ttl').boundingBox(), d.locator('xpath=..').locator('.mv summary').boundingBox()]);
-				ok(tr && mr && tr.x + tr.width <= mr.x, `[${tag}] UI-83: Move to covers the done card's title on hover (title ends ${tr && tr.x + tr.width}, Move to starts ${mr && mr.x})`);
+				ok(tr && mr && (tr.x + tr.width <= mr.x || tr.y >= mr.y + mr.height - 1), `[${tag}] UI-83 / UI-90: Move to covers the done card's title on hover (title ${JSON.stringify(tr)}, Move to ${JSON.stringify(mr)})`);
 				await d.click(); await page.waitForSelector('#drawer:not([hidden])'); await page.click('#drawer [data-close]'); await page.mouse.move(2, 2);
 				ok(await d.evaluate((e) => document.activeElement === e && !e.matches(':focus-visible') && getComputedStyle(e.parentNode.querySelector('.mv summary')).opacity === '0'), `[${tag}] UI-83: after a click, the done card keeps a focus ring or its Move to`);
 			}
@@ -1219,7 +1281,9 @@ try {
 			const front = await page.evaluate(() => [...document.querySelectorAll('#editForm > :is(label,div)')].map((l) => l.querySelector('[id^="f-"]')?.id).filter(Boolean));
 			ok(front.join() === 'f-title,f-prefix,f-owner,f-priority,f-blocked,f-body', `[${tag}] new ticket: up front ${front}`);
 			ok(!(await page.locator('#fMore').evaluate((d) => d.open)) && (await page.locator('#fMore #f-done').count()) === 1, `[${tag}] Done when waits under a closed More`);
-			ok(await page.inputValue('#f-prefix') !== 'BUG', `[${tag}] prefix defaults to the board's own, not BUG`);
+			{ const used = await page.evaluate(() => fetch('/api/tickets').then((r) => r.json()).then((ts) => { const c = {}; for (const t of (Array.isArray(ts) ? ts : ts.tickets)) { const m = t.id.match(/^(.+)-\d+[a-z]?$/); if (m) c[m[1]] = (c[m[1]] || 0) + 1; } return Object.entries(c).sort((a, b) => b[1] - a[1])[0][0]; }));
+				const v = await page.inputValue('#f-prefix'), mem = await page.evaluate(() => localStorage.getItem('qaPrefix.example') ?? localStorage.getItem('qaPrefix.default'));
+				ok(v !== 'BUG' && v === (mem ? JSON.parse(mem) : used), `[${tag}] UI-94: prefix defaults to the board's remembered / most used one (${mem || used}), not a made-up one: ${v}`); }
 			await noOverflow('new ticket form');
 			await page.keyboard.press('Escape');
 		}
@@ -1464,10 +1528,10 @@ try {
 			: r.fulfill({ json: { enabled: true, model: 'x' } }));
 		await page.goto(base); await page.waitForSelector('#board .card', { state: 'attached' });
 		const vis = (id) => page.evaluate((i) => !document.getElementById(i).hidden, id);
-		// ticket first, then Ask Claude
+		// ticket first, then Ask (the palette's Ask about this board)
 		await page.evaluate(() => document.querySelector('#board .card[data-open="API-1"]').click()); await page.waitForSelector('#drawer:not([hidden])');
-		if (w > 600) { await page.keyboard.press('Control+k'); await page.fill('#cmdQ', 'ask claude'); await page.keyboard.press('Enter'); } // the palette's Ask Claude
-		else await page.evaluate(() => document.querySelector('#drawer [data-ask-about]').click()); // the drawer's own Ask Claude (in its overflow menu)
+		if (w > 600) { await page.keyboard.press('Control+k'); await page.fill('#cmdQ', 'ask claude'); await page.keyboard.press('Enter'); } // the palette's Ask about this board (keywords still match 'claude')
+		else await page.evaluate(() => document.querySelector('#drawer [data-ask-about]').click()); // the drawer's own Ask about this (in its overflow menu)
 		await page.waitForSelector('#chat:not([hidden])');
 		ok(!(await vis('drawer')), `[chat/${w}] opening the chat should close the ticket drawer`);
 		await page.waitForFunction(() => document.activeElement.id === 'cin').catch(() => ok(false, `[chat/${w}] the chat should take the focus`)); // openChat focuses after its first GET /api/chat
@@ -1480,7 +1544,7 @@ try {
 		ok(!(await vis('chat')), `[chat/${w}] opening a ticket should close the chat`);
 		ok(await page.evaluate(() => !document.body.classList.contains('chat-open')), `[chat/${w}] the board should not keep room for a closed chat`);
 		await page.keyboard.press('Escape'); await page.waitForSelector('#drawer', { state: 'hidden' });
-		ok(await page.evaluate(() => document.activeElement.id === 'chatBtn'), `[chat/${w}] focus should return to Ask Claude after the drawer it opened closes: ${await page.evaluate(() => document.activeElement.id || document.activeElement.tagName)}`);
+		ok(await page.evaluate(() => document.activeElement.id === 'chatBtn'), `[chat/${w}] focus should return to Ask after the drawer it opened closes: ${await page.evaluate(() => document.activeElement.id || document.activeElement.tagName)}`);
 		ok(!(await vis('chat')) && !(await vis('drawer')), `[chat/${w}] nothing should be left open`);
 		ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), `[chat/${w}] horizontal overflow`);
 		ok(!errs.length, `[chat/${w}] page errors: ${errs.join('; ')}`);
@@ -1560,6 +1624,17 @@ try {
 	// 7. editing the architecture from the Map, on a board with no architecture folder (the empty state): add components, connect, edit, remove + Undo, delete
 	await mkdir(join(root, 'zempty/tickets'), { recursive: true });
 	await writeFile(join(root, 'zempty/tickets/unblockd.json'), JSON.stringify({ id: 'zempty', title: 'Empty board' }));
+	{ // UI-94: a board with no tickets and nothing remembered: the New ticket form's prefix is empty with a placeholder, marked required, and saving asks for it
+		const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page;
+		await page.goto(base + '?board=zempty'); await page.waitForSelector('#board .empty');
+		await page.keyboard.press('n'); await page.waitForSelector('#f-prefix');
+		const p = await page.evaluate(() => { const i = document.getElementById('f-prefix'); return { v: i.value, ph: i.placeholder, req: i.required, mark: !!i.closest('label').querySelector('.rq'), amber: i.closest('label').classList.contains('rqe') }; });
+		ok(p.v === '' && /BUG/.test(p.ph) && p.req && p.mark && p.amber, `UI-94: empty board: prefix empty with a placeholder, marked required: ${JSON.stringify(p)}`);
+		await page.fill('#f-title', 'first one'); await page.keyboard.press('Control+Enter');
+		ok(await page.evaluate(() => !document.getElementById('f-prefix').checkValidity() && !!document.getElementById('editForm')), 'UI-94: saving without a prefix is stopped by the form');
+		ok((await page.evaluate(() => fetch('/api/b/zempty/tickets').then((r) => r.json()).then((ts) => (Array.isArray(ts) ? ts : ts.tickets).length))) === 0, 'UI-94: nothing was created without a prefix');
+		await ctx.close();
+	}
 	const cliE = (...a) => execFileSync('python3', ['-m', 'unblockd.cli', '--dir', join(root, 'zempty/tickets'), ...a], { cwd: repo, stdio: 'pipe' }).toString();
 	const docsE = join(root, 'zempty/docs/arch'), note = (k) => readFile(join(docsE, k + '.md'), 'utf8').catch(() => null);
 	cliE('create', '--prefix', 'T', '--title', 'uses web');
