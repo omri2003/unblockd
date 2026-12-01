@@ -247,6 +247,31 @@ try {
 			await page.keyboard.press('Escape');
 			await page.keyboard.press('?'); ok(/Assign it to me/.test(await page.locator('#kb').innerText()) && /Done; in Review, Approve/.test(await page.locator('#kb').innerText()), `[${tag}] UI-7: the ? sheet lists the verbs`); await page.keyboard.press('Escape');
 		}
+		{ // UI-100: a parent folds its parts into its card: one sheet per part, at most 8 (split by share), a state bar, search shows parts, remembered per board, z toggles
+			const post = (u, b, m = 'POST') => page.evaluate(([u, b, m]) => fetch(u, { method: m, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json()), [u, b, m]);
+			const kids = Array.from({ length: 10 }, (_, i) => ({ prefix: 'UI', title: `Fold part ${i + 1}`, parent: '#1', ...(i < 3 ? { status: 'done' } : i === 3 ? { status: 'doing' } : {}) }));
+			const made = await post('/api/tickets/batch', { tickets: [{ prefix: 'UI', title: 'Fold epic' }, ...kids] });
+			const E = made.ids['#1'], parts = Object.entries(made.ids).filter(([k]) => k !== '#1').map(([, v]) => v), tab = w <= 600;
+			await refresh(); if (tab) await page.click('#tabs [data-tab="todo"]');
+			const chip = `#board [data-fold="${E}"]`, part = (i) => `#board .card[data-open="${i}"]`;
+			await page.waitForSelector(chip);
+			ok(await page.getAttribute(chip, 'aria-expanded') === 'true' && /10 parts · fold/.test(await page.innerText(chip)) && await page.locator(part(parts[5])).count() === 1, `[${tag}] UI-100: an unfolded parent has a '10 parts · fold' chip and its parts are on the board`);
+			await page.evaluate((c) => document.querySelector(c).click(), chip);
+			await page.waitForFunction((c) => document.querySelector(c)?.getAttribute('aria-expanded') === 'false', chip);
+			const f = await page.evaluate(([e, ps]) => { const w = document.querySelector(`#board .card[data-open="${e}"]`).closest('.cw'); return { fold: w.classList.contains('fold'), sheets: w.querySelectorAll('.fsh').length, kinds: [...new Set([...w.querySelectorAll('.fsh')].map((x) => x.className.split(' ')[1]))], bar: w.querySelectorAll('.prog.pst b').length, chip: w.querySelector('.fctl').innerText.replace(/\s+/g, ''), shown: ps.filter((i) => document.querySelector(`#board .card[data-open="${i}"]`)).length, sw: document.documentElement.scrollWidth, iw: innerWidth }; }, [E, parts]);
+			ok(f.fold && f.sheets === 8 && f.kinds.join() === 's-done,s-todo,s-doing' && f.bar === 3 && f.chip === '●1○6✓3' && f.shown === 0 && f.sw <= f.iw, `[${tag}] UI-100: folded = 8 sheets (10 parts, split by share) drawn done / to do / in progress, so in progress sits nearest, a 3-part state bar, the counts chip, parts gone, no overflow: ${JSON.stringify(f)}`);
+			await page.fill('#q', parts[9]); await page.waitForSelector(part(parts[9]));
+			ok(await page.locator(`#board .cw.fold`).count() === 0, `[${tag}] UI-100: a search shows the folded part it matches (and the parent shows unfolded)`);
+			await page.fill('#q', ''); await page.waitForFunction((c) => !document.querySelector(c), part(parts[9]));
+			await page.reload(); if (tab) await page.click('#tabs [data-tab="todo"]'); await page.waitForSelector(chip);
+			ok(await page.getAttribute(chip, 'aria-expanded') === 'false' && await page.locator(part(parts[5])).count() === 0, `[${tag}] UI-100: the fold is remembered after a reload`);
+			await page.focus(`#board .card[data-open="${E}"]`); await page.keyboard.press('z');
+			await page.waitForFunction((c) => document.querySelector(c)?.getAttribute('aria-expanded') === 'true', chip);
+			ok(await page.locator(part(parts[5])).count() === 1 && await page.evaluate(() => document.activeElement?.dataset.fold) !== undefined, `[${tag}] UI-100: z on the focused parent unfolds it and keeps focus on its chip`);
+			ok((await page.locator('#kb kbd[data-k="fold"]').textContent()) === 'z', `[${tag}] UI-100: z is in the ? sheet`);
+			for (const id of [...parts, E]) await page.evaluate((i) => fetch('/api/tickets/' + i, { method: 'DELETE' }), id);
+			await refresh(); if (tab) await page.click('#tabs [data-tab="todo"]');
+		}
 		ok(await page.evaluate(() => /unblockd/.test(document.title) && !!document.querySelector('link[rel=icon]')), `[${tag}] title / favicon missing`);
 		await noOverflow('board');
 		const dgExtra = Array.from({ length: 7 }, (_, i) => JSON.parse(cli('create', '--prefix', 'SM', '--title', `digest filler ${i + 1}`, '--json', '{"pillar":"API"}').toString()).id); // UI-82: a New section past 6 rows, so it has "+N more"; deleted after the digest checks

@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- Fold an epic: the chip under a parent's card (or `z`) folds its parts off the board into the card. The folded card shows one sheet per part peeking out on the right, coloured by state (at most 8: a big epic's sheets split by each state's share), a state bar with the percentages, the counts, and a "needs you" badge when a part waits on a person. A search or filter still shows the parts; each browser remembers what you folded per board (UI-100).
 - GitLab merge requests work like GitHub PRs: a ticket's result shows an `MR !N` pill (GitLab icon) whose changed files link to their diff in the MR, and with `GITLAB_TOKEN` set the server shows the MR's state and pipeline jobs and moves a ticket in review to done when its MR merges. `UNBLOCKD_GITLAB_URL` points at a self-managed GitLab (default gitlab.com); the token is only sent there.
 - `plan_from_spec` challenges its draft before showing it: a separate pass writes per ticket a steelman, the top premortem risk, overlapping tickets and keep / edit / drop, shown as a Challenge column in the plan table.
 - `list_tickets(fields=[...], limit=)` adds only the asked keys per row (body and notes only when named), so a planner checks overlap without `full=true`; REST `GET tickets?fields=&limit=`, CLI `list --fields --limit`.

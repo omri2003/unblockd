@@ -287,6 +287,21 @@ a.btn{display:inline-block;text-decoration:none}
 /* move menu: a native <details> beside each card (a button can't hold a button) */
 .cw{position:relative;min-width:0}
 .mv{position:absolute;right:6px;bottom:6px;z-index:2}
+/* UI-100 (owner pick: design 3): a parent folds its parts into its card. One sheet per part peeks out on the right, nearest = most urgent,
+   at most FOLD_MAX sheets (past that they split by each state's share); state = colour AND edge (solid / filled / dashed / hatched), and the chip spells it out */
+.cw.fold,.cw.unf{isolation:isolate} .cw.fold{padding-right:var(--fr)} .cw.fold .mv{right:calc(var(--fr) + 6px)}
+.cw.fold>.card,.cw.unf>.card{padding-bottom:42px}
+.fsh{position:absolute;z-index:-1;border:1px solid var(--line);border-radius:var(--rc);background:var(--surface);box-shadow:var(--sh1);pointer-events:none}
+.fsh.s-done{background:var(--jade-soft);border-color:color-mix(in srgb,var(--jade) 45%,var(--line))} .fsh.s-doing{background:var(--amber-soft);border-color:var(--amber)}
+.fsh.s-ask{background:var(--plum);border-color:var(--plum)} .fsh.s-todo{border-style:dashed;border-color:color-mix(in srgb,var(--ink) 30%,var(--line))}
+.fsh.s-blocked{background:repeating-linear-gradient(135deg,var(--surface) 0 3px,var(--sunk) 3px 6px)}
+.fctl{position:absolute;left:12px;bottom:8px;z-index:2;display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:0 10px 0 8px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:99px;font:inherit;font-size:.78rem;font-weight:700;cursor:pointer;box-shadow:var(--sh1);font-variant-numeric:tabular-nums}
+.fctl:hover{box-shadow:var(--sh2)} .fctl[aria-expanded="true"]{background:var(--sunk);box-shadow:none;color:var(--muted)} .fctl svg{flex:none;color:var(--muted)}
+.fst{display:inline-flex;gap:8px} .fst span{display:inline-flex;gap:2px} .g-done{color:var(--jade)} .g-doing{color:var(--amber)} .g-ask{color:var(--plum)} .g-todo{color:var(--muted)} .g-blocked{color:var(--cinnabar)}
+.fneed{display:flex;width:max-content;align-items:center;gap:5px;margin:0 0 5px;border:1px solid var(--plum);background:var(--plum-soft);color:var(--plum);border-radius:99px;padding:0 8px 0 3px;font-size:.72rem;font-weight:800;line-height:18px}
+.fneed b{display:inline-grid;place-items:center;width:14px;height:14px;border-radius:50%;background:var(--plum);color:var(--surface);font-size:.66rem}
+.prog.pst i{display:flex} .prog.pst b{flex:none} .prog.pst .b-doing{background:var(--amber)} .prog.pst .b-ask{background:var(--plum)} .prog.pst .b-blocked{background:var(--cinnabar)}
+@media (pointer:coarse){.fctl{min-height:44px;padding:0 14px 0 10px;bottom:6px} .cw.fold>.card,.cw.unf>.card{padding-bottom:58px}}
 .mv summary{cursor:pointer;font-size:.72rem;font-weight:700;color:var(--muted);background:var(--surface);border:1px solid var(--line);border-radius:99px;padding:0 8px;opacity:0}
 .cw:hover .mv summary,.cw:has(:focus-visible) .mv summary,.mv[open] summary{opacity:1} /* keyboard focus only (UI-83): a clicked card does not keep Move to up */
 @media (hover:none){.mv summary{opacity:1}.cw .card{padding-bottom:30px}}
@@ -977,6 +992,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
     <dt><kbd>x</kbd></dt><dd>Done; in Review, Approve (records that you looked)</dd>
     <dt><kbd>o</kbd></dt><dd>Assign it to me (owner: you, as set in Settings, or the board's only person)</dd>
     <dt><kbd data-k="prio">p</kbd> then <kbd>0</kbd> <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Set the priority of the focused card or open ticket (<kbd>-</kbd> clears it, <kbd>Esc</kbd> cancels)</dd>
+    <dt><kbd data-k="fold">z</kbd></dt><dd>Fold the focused ticket's parts into its card, or show them again (also its chip under the card)</dd>
     <dt><kbd>t</kbd></dt><dd>Cycle the theme: System, Light, Dark</dd>
     <dt><kbd>?</kbd></dt><dd>Show or hide this list</dd>
     <dt><kbd>Shift</kbd> / <kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + click</dt><dd>Select cards for bulk edit (status, owner, priority, tags, parent)</dd>
@@ -1046,7 +1062,7 @@ function applyConfig(c){
   $('pillarLegend').innerHTML=`<b>${esc(CFG.pillar_label)}:</b>`+CFG.pillars.map(p=>`<span><i class="ring" style="--c:var(--${pk(p.key)})"></i>${esc(pname(p.key))}</span>`).join('')+'<span><i class="ring" style="--c:var(--muted);border-width:1.5px"></i>None</span>';
 }
 let COLS,NAME;
-const KEYS={new:'n',list:'l',graph:'g',docs:'d',map:'m',roadmap:'r',needs:'i',chat:'c',boards:'B',todo:'1',doing:'2',review:'3',done:'4',prio:'p'}; // UI-93: THE one-key shortcuts, read by the ? sheet (kbd[data-k]), the view switch's tooltips and the command palette, so they never drift
+const KEYS={new:'n',list:'l',graph:'g',docs:'d',map:'m',roadmap:'r',needs:'i',chat:'c',boards:'B',todo:'1',doing:'2',review:'3',done:'4',prio:'p',fold:'z'}; // UI-93: THE one-key shortcuts, read by the ? sheet (kbd[data-k]), the view switch's tooltips and the command palette, so they never drift
 document.querySelectorAll('#kb kbd[data-k]').forEach(k=>{k.textContent=KEYS[k.dataset.k];});
 const TABN={doing:'Doing'}; // UI-92: the phone tab's short label (the column keeps its name; aria-label says it in full), so all count tabs fit one line at 390px
 function setCols(){ // Review sits before Done on boards with review=true, or while any ticket is still in it
@@ -1386,15 +1402,49 @@ const glyph=k=>`<svg class="gl" viewBox="0 0 16 16" width="12" height="12" fill=
 const ownHtml=n=>{if(!n)return '';const h=HUMAN.has(n);return `<span class="own ${h?'human':'agent'}" title="${h?'Human owner':'Agent owner'}">${glyph(h?'human':'agent')}${esc(n)}</span>`;};
 const doneTip=r=>{const w=whoLine(r,1);return w.main+(w.muted?` (${w.muted})`:'');};
 const brLine=b=>`<span class="liv br" title="${esc(`Work on branch ${b.name}, not claimed on this board: ${b.commits} commit${b.commits===1?'':'s'}, last ${b.at}${b.author?' by '+b.author:''}. Linked by ${brVia(b.via)}.`)}"><span class="who">${glyph('branch')}${esc(b.name)}</span><span class="st"><time data-since="${esc(b.at)}">${esc(ago(b.at))}</time></span></span>`;
+// ---------- UI-100: fold a parent's parts into its card (view only, remembered per board in this browser) ----------
+const FOLD_MAX=8; let FOLD=null; // the folded parent ids of the current board
+const folds=()=>{const k='fold.'+curBoard();if(FOLD?.k!==k){FOLD=new Set(store.get(k,[]).filter(x=>typeof x==='string'));FOLD.k=k;}return FOLD;};
+const PST=[['ask','?','needs you'],['doing','●','in progress'],['todo','○','to do'],['blocked','⊘','blocked'],['done','✓','done']]; // nearest the card first
+const needIds=()=>new Set((NEEDS.find(g=>g.id===curBoard())?.items||[]).map(i=>i.id));
+const pst=(t,nd)=>{const s=t.effective_status;return s==='done'?'done':nd.has(t.id)||(t.waiting_on&&t.asked_by)||s==='review'?'ask':s==='doing'?'doing':s==='pending'?'blocked':'todo';};
+function foldInfo(t){ // counts per state of the direct parts, and the sheets to draw (one per part, or FOLD_MAX split by share)
+  const nd=needIds(),kids=(t.children||[]).map(id=>BY.get(id)).filter(Boolean),c={};for(const k of kids){const s=pst(k,nd);c[s]=(c[s]||0)+1;}
+  const n=kids.length,ks=PST.map(x=>x[0]).filter(k=>c[k]); let a=Object.fromEntries(ks.map(k=>[k,c[k]]));
+  if(n>FOLD_MAX){a=Object.fromEntries(ks.map(k=>[k,Math.max(1,Math.round(FOLD_MAX*c[k]/n))]));const sum=()=>ks.reduce((x,k)=>x+a[k],0),big=()=>ks.reduce((m,k)=>a[k]>a[m]?k:m,ks[0]);
+    while(sum()>FOLD_MAX){const k=ks.filter(k=>a[k]>1).reduce((m,k)=>a[k]>a[m]?k:m);a[k]--;} while(sum()<FOLD_MAX)a[big()]++;}
+  const pct=k=>Math.round(100*c[k]/n), words=ks.map(k=>`${c[k]} ${PST.find(x=>x[0]===k)[2]} (${pct(k)}%)`).join(', ');
+  return {n,c,ks,sheets:ks.flatMap(k=>Array(a[k]).fill(k)),words,need:kids.filter(k=>pst(k,nd)==='ask').map(k=>k.id)};
+}
+const foldOn=()=>state.layout!=='list'&&!state.q&&!activeFilters().length; // a search or a filter always shows the parts it matches
+function foldOut(ts){ // hide the parts (and their parts) of folded parents
+  const F=folds(); if(!F.size||!foldOn()) return ts; const hid=new Set(),walk=id=>{for(const c of BY.get(id)?.children||[])if(!hid.has(c)){hid.add(c);walk(c);}};
+  for(const id of F) if(BY.get(id)&&!hid.has(id)) walk(id);
+  return ts.filter(t=>!hid.has(t.id));
+}
+function toggleFold(id){ const F=folds(); F.has(id)?F.delete(id):F.add(id); store.set(F.k,[...F]); renderBoard(); document.querySelector(`#board .cw [data-fold="${CSS.escape(id)}"]`)?.focus(); }
+const CHEV=d=>`<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d?'M4 6l4 4 4-4':'M6 4l4 4-4 4'}"/></svg>`;
+function foldUi(t){ // {cls, attrs, badge, bar, html} for a parent card on the columns board; empty for others
+  if(!t.children?.length||t.effective_status==='done'||state.layout==='list') return null;
+  const f=foldInfo(t); if(!f.n) return null; const on=folds().has(t.id)&&foldOn();
+  const lab=on?`Unfold: show the ${f.n} part${f.n>1?'s':''} of ${t.id} on the board (${f.words})`:`Fold the ${f.n} part${f.n>1?'s':''} of ${t.id} into its card`;
+  const chip=`<button type="button" class="fctl" data-fold="${esc(t.id)}" aria-expanded="${!on}" aria-label="${esc(lab)}" title="${esc(lab)} (${KEYS.fold})">${on?CHEV(0)+`<span class="fst">${f.ks.map(k=>{const g=PST.find(x=>x[0]===k);return `<span class="g-${k}"><b aria-hidden="true">${g[1]}</b>${f.c[k]}</span>`;}).join('')}</span>`:CHEV(1)+`${f.n} part${f.n>1?'s':''} · fold`}</button>`;
+  if(!on) return {cls:' unf',attrs:'',badge:'',bar:'',html:chip};
+  const w=5,m=f.sheets.length,R=m*w+2,ord=[...f.sheets].reverse(); // drawn far to near, so the most urgent sheet sits on top, next to the card
+  const sh=ord.map((k,i)=>{const j=m-i;return `<span class="fsh s-${k}" style="left:${w*j}px;right:${R-w*j}px;top:${3+j*1.5}px;bottom:${3+j*1.5}px"></span>`;}).join('');
+  const badge=f.need.length?`<span class="fneed" title="${esc(f.need.join(', '))} (also in Needs you)"><b aria-hidden="true">!</b>${f.need.length} need${f.need.length>1?'':'s'} you</span>`:'';
+  const bar=`<span class="prog pst" title="${esc(f.n+' parts: '+f.words)}"><i>${f.ks.map(k=>`<b class="b-${k}" style="width:${100*f.c[k]/f.n}%${k==='todo'?';background:transparent':''}"></b>`).join('')}</i>${f.c.done||0}/${f.n}</span>`;
+  return {cls:' fold',attrs:` style="--fr:${R}px"`,badge,bar,html:sh+chip};
+}
 function card(t){
   const s=t.effective_status; let why='';
-  const onp=BV.mode==='paths'&&!BV.M.has(t.id),dm=BV.mode==='dim'&&!BV.M.has(t.id);
+  const onp=BV.mode==='paths'&&!BV.M.has(t.id),dm=BV.mode==='dim'&&!BV.M.has(t.id),fu=foldUi(t);
   if(s==='pending') why=t.proposed_by?`<span class="why park">Proposal by ${esc(t.proposed_by)}</span>`:t.open_blockers.length?`<span class="why">${LOCK}Blocked by ${esc(t.open_blockers.join(', '))}</span>`:t.waiting_on?(t.asked_by?`<span class="why">Question from ${esc(t.asked_by)}</span>`:`<span class="why park">Parked: ${esc(t.waiting_on)}</span>`):'';
   else if(s==='doing'&&t.open_blockers.length) why=`<span class="why">Needs ${esc(t.open_blockers.join(', '))}</span>`;
   const openBlocks=t.unblocks||0;
   const meta=[t.pillar?`<span>${esc(pname(t.pillar))}${t.pillar_step?` step ${t.pillar_step}`:''}</span>`:'',openBlocks&&s!=='done'?`<span>Unblocks ${openBlocks}</span>`:'',
     t.parent?`<span title="Part of ${esc(t.parent)}">↑ ${esc(t.parent)}</span>`:'',
-    t.progress?.total?`<span class="prog" title="${t.progress.done} of ${t.progress.total} parts done"><i><b style="width:${100*t.progress.done/t.progress.total}%"></b></i>${t.progress.done}/${t.progress.total}</span>`:'',
+    fu?.bar||(t.progress?.total?`<span class="prog" title="${t.progress.done} of ${t.progress.total} parts done"><i><b style="width:${100*t.progress.done/t.progress.total}%"></b></i>${t.progress.done}/${t.progress.total}</span>`:''),
     SET.tags==='on'&&t.agent&&s!=='done'?`<span class="ag" title="Agent profile that should work this">→ ${esc(t.agent)}</span>`:'', // tags and the agent hint: Settings > Tags (UI-46: off by default, the drawer shows them)
     ...(SET.tags==='on'?t.tags||[]:[]).filter(x=>!x.startsWith('agent:')).slice(0,3).map(x=>`<span class="tag">#${esc(x)}</span>`)].filter(Boolean);
   if(s==='done') meta.length=0; // done cards show no meta line, except the age and the path hint
@@ -1404,7 +1454,7 @@ function card(t){
   const pc=PILLARS.includes(t.pillar)?' '+pk(t.pillar):'',fl=flash.get(t.id);
   const cls=(t.priority==='P0'&&s!=='done'?' p0':'')+(s==='pending'?' blocked':'')+(t.claim?' claimed':'');
   if(s==='done') return `<div class="cw dc"><button type="button" class="card dc${pc}${SEL.has(t.id)?' sel':''}${onp?' onpath':''}${dm?' dimmed':''}" draggable="true" data-open="${esc(t.id)}" title="${esc(t.title+(t.result&&doneTip(t.result)?' · '+doneTip(t.result):'')+(t.unreported?' · closed '+t.updated:''))}"><span class="dl1"><span class="tid">${esc(t.id)}</span>${t.unreported?'<span class="unr" title="Finished without a summary: open it to add what changed">no summary</span>':meta[0]}</span><span class="ttl">${inline(t.title)}</span></button>${mvMenu(t)}</div>`; // UI-90: id + age (or the no summary mark) on line 1, the title on its own line (2-line clamp), for every done card
-  return `<div class="cw"><button type="button" class="card${pc}${cls}${fl?' flash':''}${SEL.has(t.id)?' sel':''}${onp?' onpath':''}${dm?' dimmed':''}"${fl?` style="animation-delay:-${Date.now()-fl}ms"`:''} draggable="true" data-open="${esc(t.id)}" title="${s==='todo'?'Score '+t.score+' (priority x tickets unblocked)':s==='done'&&t.result?esc(doneTip(t.result)):''}">${why}<span class="top"><span class="tid">${esc(t.id)}</span>${t.priority?`<span class="seal ${t.priority.toLowerCase()}">${t.priority}</span>`:''}${ownHtml(t.owner)}</span><span class="ttl" title="${esc(t.title)}">${inline(t.title)}</span>${meta.length?`<span class="meta">${meta.join('')}</span>`:''}${t.claim?`<span class="liv"><span class="who">${glyph('agent')}${esc(t.claim.agent)}${t.claim.principal?' for '+esc(t.claim.principal):''}</span><span class="st"><i class="pulse" aria-hidden="true"></i>${glyph('clock')}<time data-hb="${esc(t.claim.heartbeat_at)}"${t.claim.expires_at?` data-exp="${esc(t.claim.expires_at)}"`:''}${t.claim.until?` data-until="${esc(t.claim.until)}"`:''} data-ag="${esc(t.claim.agent)}"></time></span></span><span class="lbar" role="img"><i></i></span>`:''}${t.claim?.note?`<span class="wk">“${esc(t.claim.note)}”</span>`:''}${!t.claim&&onBr(t).length?brLine(onBr(t)[0]):''}${warn}</button>${mvMenu(t)}</div>`;
+  return `<div class="cw${fu?.cls||''}"${fu?.attrs||''}><button type="button" class="card${pc}${cls}${fl?' flash':''}${SEL.has(t.id)?' sel':''}${onp?' onpath':''}${dm?' dimmed':''}"${fl?` style="animation-delay:-${Date.now()-fl}ms"`:''} draggable="true" data-open="${esc(t.id)}" title="${s==='todo'?'Score '+t.score+' (priority x tickets unblocked)':s==='done'&&t.result?esc(doneTip(t.result)):''}">${fu?.badge||''}${why}<span class="top"><span class="tid">${esc(t.id)}</span>${t.priority?`<span class="seal ${t.priority.toLowerCase()}">${t.priority}</span>`:''}${ownHtml(t.owner)}</span><span class="ttl" title="${esc(t.title)}">${inline(t.title)}</span>${meta.length?`<span class="meta">${meta.join('')}</span>`:''}${t.claim?`<span class="liv"><span class="who">${glyph('agent')}${esc(t.claim.agent)}${t.claim.principal?' for '+esc(t.claim.principal):''}</span><span class="st"><i class="pulse" aria-hidden="true"></i>${glyph('clock')}<time data-hb="${esc(t.claim.heartbeat_at)}"${t.claim.expires_at?` data-exp="${esc(t.claim.expires_at)}"`:''}${t.claim.until?` data-until="${esc(t.claim.until)}"`:''} data-ag="${esc(t.claim.agent)}"></time></span></span><span class="lbar" role="img"><i></i></span>`:''}${t.claim?.note?`<span class="wk">“${esc(t.claim.note)}”</span>`:''}${!t.claim&&onBr(t).length?brLine(onBr(t)[0]):''}${warn}</button>${mvMenu(t)}${fu?.html||''}</div>`;
 }
 function renderBulk(){ // rebuilt only when the selection changes or after an edit (never by the poll: it would eat a half-typed tag)
   const el=$('bulk'),n=SEL.size; el.hidden=!n; document.body.classList.toggle('hasbulk',!!n); if(!n){el.innerHTML='';return;}
@@ -1907,7 +1957,7 @@ function playFlip(prev){ // FLIP: cards that moved glide from their old spot, ne
 }
 function renderBoard(){
   const flip=DATA&&state.view==='board'&&!reduce.matches?cardRects():null, all=T.filter(onBoard),qa=document.querySelector('.qa-t'),keep=qa&&{v:qa.value,p:document.querySelector('.qa-p').value,f:document.activeElement===qa,s:qa.selectionStart}; // a re-render must not eat a half-typed ticket
-  const props=state.q?[]:all.filter(t=>t.proposed_by&&t.effective_status==='pending'),vis=props.length?all.filter(t=>!props.includes(t)):all; // proposals wait in Needs you, not in Waiting (UI-45); a search still finds them
+  const props=state.q?[]:all.filter(t=>t.proposed_by&&t.effective_status==='pending'),vis=foldOut(props.length?all.filter(t=>!props.includes(t)):all); // UI-100: folded parents' parts leave the columns and the counts // proposals wait in Needs you, not in Waiting (UI-45); a search still finds them
   const pline=props.length?`<button type="button" class="btn ghost props" data-needsopen title="Accept or reject them in Needs you (i)">${props.length} proposal${props.length>1?'s':''} to review →</button>`:'';
   document.body.dataset.tab=TAB;
   $('tabs').innerHTML=all.length?COLS.map(([k,name])=>`<button type="button" role="tab" class="tab ${k}${k===TAB?' on':''}" data-tab="${k}" aria-selected="${k===TAB}"${TABN[k]?` aria-label="${name}"`:''}>${TABN[k]||name}<span class="n">${vis.filter(t=>t.effective_status===k).length}</span></button>`).join(''):'';
@@ -2158,6 +2208,7 @@ let armedDelete=false;
 document.addEventListener('click',async e=>{
   const g=s=>e.target.closest(s); let b;
   closeMenus(e.target);
+  if(b=g('#board [data-fold]')){toggleFold(b.dataset.fold);return;} // UI-100
   if(b=g('[data-aptab]')){AP.tab=b.dataset.aptab;store.set('agentTab',AP.tab);if(AP.tab==='tools'&&!AP.tl)loadTools();renderAgents();return;}
   if(b=g('[data-tb]')){const d=tdraft(),t=b.dataset.t;d.base=d.base.includes(t)?d.base.filter(x=>x!==t):[...d.base,t];for(const c of Object.values(d.profiles)){c.tools=c.tools.filter(x=>!d.base.includes(x));c.tools_off=c.tools_off.filter(x=>d.base.includes(x));}renderAgents();return;}
   if(b=g('[data-tp]')){const c=tdraft().profiles[b.dataset.tp],t=b.dataset.t,inBase=AP.draft.base.includes(t);if(inBase)c.tools_off=c.tools_off.includes(t)?c.tools_off.filter(x=>x!==t):[...c.tools_off,t];else c.tools=c.tools.includes(t)?c.tools.filter(x=>x!==t):[...c.tools,t];renderAgents();return;}
@@ -2396,6 +2447,7 @@ document.addEventListener('keydown',e=>{
   const tg=e.target; if(editing||tg.closest?.('input,textarea,select')||tg.isContentEditable) return;
   if(PK.el){ const k=e.key; endP(); if(/^[0-3]$/.test(k)||k==='-'){ e.preventDefault(); setPrio(PK.id,k==='-'?null:'P'+k); return; } }
   if(e.key==='p'){ e.preventDefault(); startP(); return; }
+  if(e.key===KEYS.fold){ const id=document.activeElement?.closest?.('#board .cw')?.querySelector('[data-open]')?.dataset.open||(!$('drawer').hidden&&openId); if(BY.get(id)?.children?.length&&state.view==='board'){ e.preventDefault(); toggleFold(id); } return; } // UI-100
   if(e.key==='?'){ e.preventDefault(); toggleKb(); return; }
   if(e.key==='t'){ const o=['system','light','dark']; setPref('theme',o[(o.indexOf(SET.theme)+1)%3]); toast('Theme: '+{system:'System',light:'Light',dark:'Dark'}[SET.theme]); return; }
   if(e.key==='a'&&state.view==='map'&&MV.data?.folder&&$('kb').hidden&&$('npanel').hidden){ e.preventDefault(); mapNew(); return; } // add a component (the panel may be open)
