@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- GitLab merge requests work like GitHub PRs: a ticket's result shows an `MR !N` pill (GitLab icon) whose changed files link to their diff in the MR, and with `GITLAB_TOKEN` set the server shows the MR's state and pipeline jobs and moves a ticket in review to done when its MR merges. `UNBLOCKD_GITLAB_URL` points at a self-managed GitLab (default gitlab.com); the token is only sent there.
 - `plan_from_spec` challenges its draft before showing it: a separate pass writes per ticket a steelman, the top premortem risk, overlapping tickets and keep / edit / drop, shown as a Challenge column in the plan table.
 - `list_tickets(fields=[...], limit=)` adds only the asked keys per row (body and notes only when named), so a planner checks overlap without `full=true`; REST `GET tickets?fields=&limit=`, CLI `list --fields --limit`.
 - `split_ticket(parts=[...])`: parts with their own `done_when`, `touches`, `body`, `components` and `"#N"` blockers, validated all or nothing; `claim=k` takes part #k in the same call. `titles` still works. REST `parts` / `claim`, CLI `split --parts FILE --claim K`.

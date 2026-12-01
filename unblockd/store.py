@@ -1136,10 +1136,10 @@ class Store:
 
 	def is_agent(self, name: str, tid: str | None = None) -> bool:
 		"""Is this author a worker rather than a person? A name that resolves to a profile, an agent owner, the holder of
-		tid's live claim, or a service (github). Everyone else (Omri, human, anyone typing in the web board) is a person."""
+		tid's live claim, or a service (github, gitlab). Everyone else (Omri, human, anyone typing in the web board) is a person."""
 		agents = {o["name"] for o in self.config["owners"] if o.get("kind") == "agent"}
 		held = self._claims().get(tid, {}).get("agent") if tid else None
-		return bool(self.profile_of(name)) or name in agents or name == held or name == "github"
+		return bool(self.profile_of(name)) or name in agents or name == held or name in ("github", "gitlab")
 
 	@staticmethod
 	def lean_notes(notes: list[dict]) -> tuple[list[dict], int]:

@@ -224,7 +224,11 @@ try {
 			if (rt.owner === 'Me') { await page.evaluate((i) => fetch('/api/tickets/' + i, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ owner: 'Claude' }) }), id); rt.owner = 'Claude'; await refresh(); }
 			await page.focus(card); await page.keyboard.press('o'); await page.waitForFunction((i) => fetch('/api/tickets/' + i).then((r) => r.json()).then((t) => t.owner === 'Me'), id);
 			await page.click('#toasts button:has-text("Undo")'); await page.waitForFunction(([i, o]) => fetch('/api/tickets/' + i).then((r) => r.json()).then((t) => t.owner === o), [id, rt.owner]);
-			await page.focus(card); await page.keyboard.press('e'); await visible('#editForm #f-title', 'edit form from e');
+			for (let i = 0; i < 3; i++) { // Undo's refresh may redraw the card between focus and key: the key then goes nowhere, so focus again
+				await page.focus(card); await page.keyboard.press('e');
+				if (await page.locator('#editForm #f-title').first().waitFor({ timeout: 1500 }).then(() => true, () => false)) break;
+			}
+			await visible('#editForm #f-title', 'edit form from e');
 			ok(await page.locator('#f-title').inputValue() === rt.title, `[${tag}] UI-7: e opens the edit form of the focused card`);
 			await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); // form -> ticket -> closed
 			await page.evaluate((s) => document.querySelector(s).click(), card); await visible('#drawer #dTitle', 'drawer');
@@ -913,6 +917,20 @@ try {
 		await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); // list, then drawer
 		await page.locator('#drawer').waitFor({ state: 'hidden' });
 
+		{ // CORE-159: a GitLab merge request (any host, subgroups) is an MR !N pill with the GitLab icon; files link to its diff by sha1(path)
+			const gid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'merged on gitlab', '--json', '{"owner":"Claude"}')).id;
+			cli('claim', '--agent', 'backend-1', '--id', gid);
+			cli('complete', gid, '--agent', 'backend-1', '--summary', 'Shipped', '--file', 'src/app.py', '--ref', 'https://git.example.com/grp/sub/app/-/merge_requests/7');
+			await refresh();
+			await page.waitForFunction((i) => document.querySelector(`#board .card[data-open="${i}"]`), gid);
+			await page.evaluate((i) => document.querySelector(`#board .card[data-open="${i}"]`).click(), gid);
+			await visible('#drawer .rbox a.prl', 'GitLab MR pill');
+			const g = await page.evaluate(() => { const a = document.querySelector('#drawer .rbox a.prl'), f = document.querySelector('#drawer .rbox a.rfile'); return { href: a.getAttribute('href'), text: a.innerText.trim(), title: a.title, file: f && f.getAttribute('href') }; });
+			ok(g.href === 'https://git.example.com/grp/sub/app/-/merge_requests/7' && /^MR !7\b/.test(g.text) && /merge request/.test(g.title), `[${tag}] CORE-159: GitLab MR pill: ${JSON.stringify(g)}`);
+			ok(g.file === 'https://git.example.com/grp/sub/app/-/merge_requests/7/diffs#' + createHash('sha1').update('src/app.py').digest('hex'), `[${tag}] CORE-159: a changed file links to its diff in the MR: ${g.file}`);
+			await page.keyboard.press('Escape');
+			await page.locator('#drawer').waitFor({ state: 'hidden' });
+		}
 		// Needs you (header badge + side panel, this board only): a review + an agent question here; the question on the other board shows only there
 		const rid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'review me', '--json', '{"owner":"Claude","done_when":["it works"]}')).id;
 		cli('claim', '--agent', 'backend-1', '--id', rid); // result is only written by complete(); the example board has no review gate, so move it to review by hand
