@@ -982,7 +982,7 @@ try {
 			await page.keyboard.press('Escape'); await visible('#drawer .echip.add', 'drawer back in view mode');
 			await page.keyboard.press('Escape'); await page.locator('#drawer').waitFor({ state: 'hidden' });
 			const eid = JSON.parse(cli('create', '--prefix', 'EM', '--title', 'has a description', '--json', '{"owner":"Claude","body":"Says what to do."}')).id;
-			await refresh();
+			await refresh(); await page.waitForFunction((x) => document.querySelector(`#board [data-open="${x}"]`), eid); // refresh() can catch a poll that left before the CLI wrote: wait for the ticket itself
 			await page.keyboard.press('Control+k'); await page.fill('#cmdQ', eid); await page.keyboard.press('Enter');
 			await page.waitForFunction((x) => document.querySelector('#drawer .dhead .tid')?.textContent === x, eid);
 			h = await heads(); c = await chipTx();
@@ -1099,6 +1099,7 @@ try {
 			await page.keyboard.press('Escape'); await page.locator('#npanel').waitFor({ state: 'hidden' });
 			await page.keyboard.press('Control+k'); await page.fill('#cmdQ', qid); await page.keyboard.press('Enter');
 			await page.waitForFunction((x) => document.querySelector('#drawer .dhead .tid')?.textContent === x, qid);
+			await page.waitForFunction(() => [...document.querySelectorAll('#drawer h3')].some((h) => /^Questions\s+1 open/.test(h.innerText)), null, { timeout: 5000 }).catch(() => {}); // the drawer can open on the poll before the one that carries the new question
 			const hs = await page.locator('#drawer h3').allInnerTexts();
 			ok(hs.some((h) => /^Questions\s+1 open · 1 answered/.test(h)) && !hs.includes('Question'), `[${tag}] UI-96: Questions heading with its counts: ${hs}`);
 			ok((await page.locator('#drawer .qmeta').innerText()).startsWith('backend-1 asked') && (await page.locator('#drawer .qmeta + .nd-q').innerText()) === 'And the colour?', `[${tag}] UI-96: the open question, who and when`);
