@@ -1048,7 +1048,20 @@ try {
 		ok((await page.locator('#npList .nr').first().locator('.nb').innerText()) === 'Question', `[${tag}] higher score (P1, blocks a ticket) should sort first`);
 		ok(!(await page.locator('#npanel').innerText()).includes('parked by hand'), `[${tag}] hand-parked ticket must not be in the panel`);
 		ok((await page.locator(".card:has-text(\"parked by hand\") .why.park").first().innerText()) === 'Parked: Omri: later', `[${tag}] hand-parked card should say Parked`);
-		ok((await page.locator(`.card:has-text("question me") .why`).first().innerText()) === 'Question from backend-1', `[${tag}] agent question card should say Question from <agent>, not the first word`);
+		ok((await page.locator(`.card:has-text("question me") .why`).first().innerText()) === 'backend-1 asks', `[${tag}] agent question card should say <agent> asks, not the first word`);
+		{ // UI-96: the question follows the title as a quote, 2 lines (1 in compact), the whole text in the card's tooltip; parked cards get none
+			const qc = page.locator(`#board .card[data-open="${qid}"]`).first();
+			ok((await qc.locator('.askq').innerText()) === 'Which one?' && (await qc.getAttribute('title')) === 'backend-1 asks: Which one?', `[${tag}] UI-96: quote + tooltip on the question card`);
+			ok((await page.locator('.card:has-text("parked by hand") .askq').count()) === 0, `[${tag}] UI-96: a hand-parked card has no quote`);
+			const tab0 = w <= 600 ? await page.locator('#tabs .tab.on').getAttribute('data-tab') : null; if (tab0 && tab0 !== 'pending') await page.evaluate(() => document.querySelector('#tabs [data-tab="pending"]').click()); // phone: one column at a time
+			const lines = () => qc.locator('.askq').evaluate((e) => { const lh = parseFloat(getComputedStyle(e).lineHeight); e.dataset.was = e.dataset.was || e.textContent; e.textContent = 'word '.repeat(300); return Math.round(e.getBoundingClientRect().height / lh); });
+			ok((await lines()) === 2, `[${tag}] UI-96: a long question clamps to 2 lines`);
+			await page.evaluate(() => document.documentElement.classList.add('compact'));
+			ok((await lines()) === 1, `[${tag}] UI-96: 1 line in compact density`);
+			await page.evaluate(() => document.documentElement.classList.remove('compact'));
+			await qc.locator('.askq').evaluate((e) => { e.textContent = e.dataset.was; });
+			if (tab0 && tab0 !== 'pending') await page.evaluate((x) => document.querySelector(`#tabs [data-tab="${x}"]`).click(), tab0);
+		}
 		await noOverflow('needs panel');
 		{ // UI-88: the collapsed review row says what was done (summary's first line, NOT verified, files, PR) before its Approve button
 			const rs = page.locator(`#npList .nr:not(.open):has(.nb.r) .nd-rs`);
@@ -1080,6 +1093,29 @@ try {
 		ok((await badge()) === '1', `[${tag}] badge should drop to 1 after answering`);
 		const answered = await page.evaluate((i) => fetch('/api/tickets/' + i).then((r) => r.json()), qid);
 		ok(answered.notes.some((n) => n.kind === 'answer' && n.q === 'Which one?' && n.text === 'line one\nline two\nline three\nline four') && !answered.waiting_on, `[${tag}] the multi-line answer should be on the ticket: ${answered.body}`);
+		{ // UI-96: re-asked, the drawer's Questions shows the open one + the answered pair; Notes don't repeat them; a draft answer survives the poll
+			cli('claim', '--agent', 'backend-1', '--id', qid); cli('ask', qid, '--agent', 'backend-1', '--question', 'And the colour?');
+			await refresh();
+			await page.keyboard.press('Escape'); await page.locator('#npanel').waitFor({ state: 'hidden' });
+			await page.keyboard.press('Control+k'); await page.fill('#cmdQ', qid); await page.keyboard.press('Enter');
+			await page.waitForFunction((x) => document.querySelector('#drawer .dhead .tid')?.textContent === x, qid);
+			const hs = await page.locator('#drawer h3').allInnerTexts();
+			ok(hs.some((h) => /^Questions\s+1 open · 1 answered/.test(h)) && !hs.includes('Question'), `[${tag}] UI-96: Questions heading with its counts: ${hs}`);
+			ok((await page.locator('#drawer .qmeta').innerText()).startsWith('backend-1 asked') && (await page.locator('#drawer .qmeta + .nd-q').innerText()) === 'And the colour?', `[${tag}] UI-96: the open question, who and when`);
+			const pr = page.locator('#drawer details.qpast[open] .qh > li');
+			ok((await pr.count()) === 1 && (await pr.locator('.qq').innerText()).includes('Which one?') && (await pr.locator('.qa').innerText()).includes('line one'), `[${tag}] UI-96: the answered pair, open (n <= 2)`);
+			const nn = (await page.locator('#drawer ol.nn').count()) ? await page.innerText('#drawer ol.nn') : '';
+			ok(!nn.includes('Which one?') && !nn.includes('And the colour?'), `[${tag}] UI-96: Notes do not repeat the questions: ${nn}`);
+			await page.fill('#drawer form[data-nform="answer"] textarea', 'half an answer');
+			cli('note', qid, 'poll me', '--by', 'backend-1'); await refresh(); // a changed ticket re-renders the drawer
+			await page.waitForFunction(() => document.querySelector('#drawer ol.nn')?.textContent.includes('poll me'));
+			ok((await page.inputValue('#drawer form[data-nform="answer"] textarea')) === 'half an answer', `[${tag}] UI-96: the answer draft survives the re-render`);
+			await noOverflow('drawer questions');
+			await page.fill('#drawer form[data-nform="answer"] textarea', '');
+			cli('answer', qid, 'blue', '--by', 'Me'); await refresh();
+			await page.keyboard.press('Escape'); await page.locator('#drawer').waitFor({ state: 'hidden' });
+			await page.keyboard.press('i'); await visible('#npanel .nr', 'Needs you panel again');
+		}
 		// the review: open the ticket from the panel (the panel gives way to the drawer)
 		await page.click(`#npList .nr:has(.nb.r) .nid`);
 		await visible('#drawer .rbox a[href^="https://github.com/example/demo/pull/1"]', 'review result with link');

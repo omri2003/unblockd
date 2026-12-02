@@ -426,6 +426,11 @@ form.edit .pick .pq{flex:1 1 140px}
 .echip{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:2px 10px;border-radius:999px;font-size:.82rem;background:var(--sunk);color:var(--muted);border:1px solid transparent;overflow-wrap:anywhere} /* UI-95: flat labels, not tags */
 .echip.add{display:inline-block;padding:4px 12px;line-height:1.4;border-radius:14px;background:var(--surface);color:var(--ink);border-color:var(--amber);font:inherit;font-size:.82rem;font-weight:600;text-align:left;cursor:pointer;box-shadow:var(--sh1)} .echip.add:hover{box-shadow:var(--sh2)} .echip.add .wi{color:var(--amber)} .echip.add .wi{margin-right:3px} .echip.add .go{white-space:nowrap} .echip.add u{text-underline-offset:2px}
 .dpicks{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0} .dpicks .dpick{flex:1 1 220px;min-width:0;margin:0}
+.qmeta{font-size:.84rem;color:var(--muted);margin:0 0 2px} .qmeta b{color:var(--ink)} /* UI-96: the drawer's Questions */
+.qpast{margin:10px 0 0} .qpast>summary{cursor:pointer;font-size:.84rem;font-weight:600;color:var(--muted)} .qpast[open]>summary{margin-bottom:6px}
+.qh{list-style:none;margin:0;padding:0;display:grid;gap:8px} .qh li{padding:6px 10px;border-left:2px solid var(--line);font-size:.88rem}
+.qh p{display:flex;gap:8px;margin:0;overflow-wrap:anywhere;min-width:0} .qh p>span:last-child{min-width:0;white-space:pre-wrap} .qh .qa{margin-top:3px} .qh .qa.none{color:var(--muted);font-style:italic}
+.qh .ql{flex:none;font-weight:700;color:var(--muted);width:1em}
 .dpick{margin:6px 0 0} .dpick .pq{flex:1 1 200px;min-width:0;border:1px dashed var(--line);background:transparent;border-radius:var(--r);padding:5px 8px;font:inherit;font-size:.85rem;color:var(--ink)} .dpick .pq:focus{border-style:solid;background:var(--surface)}
 .pl{position:absolute;z-index:30;left:0;top:100%;margin:2px 0 0;padding:4px;list-style:none;width:min(420px,100%);min-width:220px;max-height:240px;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 8px 24px rgba(0,0,0,.2)}
 .bulk .pl{top:auto;bottom:100%;margin:0 0 6px}
@@ -794,6 +799,7 @@ aside{border-left-color:var(--line);box-shadow:var(--sh3)}
 .card.p0 .tid{font-size:.74rem;font-weight:700;color:var(--cinnabar)}
 .card .ttl{font-size:.94rem;font-weight:600;line-height:1.32;letter-spacing:-.006em}
 .compact .card .ttl{font-size:.9rem}
+.card .askq{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;margin:4px 0 2px;padding-left:8px;border-left:2px solid var(--line);color:var(--muted);font-size:.84rem;font-weight:400;line-height:1.35;overflow-wrap:anywhere} .compact .card .askq{-webkit-line-clamp:1;line-clamp:1} /* UI-96: the question, quoted under the title */
 .card.p0{border-color:color-mix(in srgb,var(--cinnabar) 22%,var(--line))}
 .card:has(.wl.stale) .meta .age{display:none}
 .meta,.age{font-variant-numeric:tabular-nums}
@@ -1443,7 +1449,7 @@ function foldUi(t){ // {cls, attrs, badge, bar, html} for a parent card on the c
 function card(t){
   const s=t.effective_status; let why='';
   const onp=BV.mode==='paths'&&!BV.M.has(t.id),dm=BV.mode==='dim'&&!BV.M.has(t.id),fu=foldUi(t);
-  if(s==='pending') why=t.proposed_by?`<span class="why park">Proposal by ${esc(t.proposed_by)}</span>`:t.open_blockers.length?`<span class="why">${LOCK}Blocked by ${esc(t.open_blockers.join(', '))}</span>`:t.waiting_on?(t.asked_by?`<span class="why">Question from ${esc(t.asked_by)}</span>`:`<span class="why park">Parked: ${esc(t.waiting_on)}</span>`):'';
+  if(s==='pending') why=t.proposed_by?`<span class="why park">Proposal by ${esc(t.proposed_by)}</span>`:t.open_blockers.length?`<span class="why">${LOCK}Blocked by ${esc(t.open_blockers.join(', '))}</span>`:t.waiting_on?(t.asked_by?`<span class="why">${esc(t.asked_by)} asks</span>`:`<span class="why park">Parked: ${esc(t.waiting_on)}</span>`):'';
   else if(s==='doing'&&t.open_blockers.length) why=`<span class="why">Needs ${esc(t.open_blockers.join(', '))}</span>`;
   const openBlocks=t.unblocks||0;
   const meta=[t.pillar?`<span>${esc(pname(t.pillar))}${t.pillar_step?` step ${t.pillar_step}`:''}</span>`:'',openBlocks&&s!=='done'?`<span>Unblocks ${openBlocks}</span>`:'',
@@ -1457,8 +1463,9 @@ function card(t){
   const warn=s==='done'?'':[(t.missing_blockers||[]).length?`<span class="wl miss">Missing blocker: ${esc(t.missing_blockers.join(', '))}</span>`:'',t.stale_days!=null&&t.stale_days>=STALE?`<span class="wl stale">No update for ${t.stale_days} days</span>`:'',needMark(t)].join('');
   const pc=PILLARS.includes(t.pillar)?' '+pk(t.pillar):'',fl=flash.get(t.id);
   const cls=(t.priority==='P0'&&s!=='done'?' p0':'')+(s==='pending'?' blocked':'')+(t.claim?' claimed':'');
+  const ask=t.waiting_on&&t.asked_by&&s!=='done'; // UI-96: an agent's question shows on its card (hand-parked cards keep their Parked line)
   if(s==='done') return `<div class="cw dc"><button type="button" class="card dc${pc}${SEL.has(t.id)?' sel':''}${onp?' onpath':''}${dm?' dimmed':''}" draggable="true" data-open="${esc(t.id)}" title="${esc(t.title+(t.result&&doneTip(t.result)?' · '+doneTip(t.result):'')+(t.unreported?' · closed '+t.updated:''))}"><span class="dl1"><span class="tid">${esc(t.id)}</span>${t.unreported?'<span class="unr" title="Finished without a summary: open it to add what changed">no summary</span>':meta[0]}</span><span class="ttl">${inline(t.title)}</span></button>${mvMenu(t)}</div>`; // UI-90: id + age (or the no summary mark) on line 1, the title on its own line (2-line clamp), for every done card
-  return `<div class="cw${fu?.cls||''}"${fu?.attrs||''}><button type="button" class="card${pc}${cls}${fl?' flash':''}${SEL.has(t.id)?' sel':''}${onp?' onpath':''}${dm?' dimmed':''}"${fl?` style="animation-delay:-${Date.now()-fl}ms"`:''} draggable="true" data-open="${esc(t.id)}" title="${s==='todo'?'Score '+t.score+' (priority x tickets unblocked)':s==='done'&&t.result?esc(doneTip(t.result)):''}">${fu?.badge||''}${why}<span class="top"><span class="tid">${esc(t.id)}</span>${t.priority?`<span class="seal ${t.priority.toLowerCase()}">${t.priority}</span>`:''}${ownHtml(t.owner)}</span><span class="ttl" title="${esc(t.title)}">${inline(t.title)}</span>${meta.length?`<span class="meta">${meta.join('')}</span>`:''}${t.claim?`<span class="liv"><span class="who">${glyph('agent')}${esc(t.claim.agent)}${t.claim.principal?' for '+esc(t.claim.principal):''}</span><span class="st"><i class="pulse" aria-hidden="true"></i>${glyph('clock')}<time data-hb="${esc(t.claim.heartbeat_at)}"${t.claim.expires_at?` data-exp="${esc(t.claim.expires_at)}"`:''}${t.claim.until?` data-until="${esc(t.claim.until)}"`:''} data-ag="${esc(t.claim.agent)}"></time></span></span><span class="lbar" role="img"><i></i></span>`:''}${t.claim?.note?`<span class="wk">“${esc(t.claim.note)}”</span>`:''}${!t.claim&&onBr(t).length?brLine(onBr(t)[0]):''}${warn}</button>${mvMenu(t)}${fu?.html||''}</div>`;
+  return `<div class="cw${fu?.cls||''}"${fu?.attrs||''}><button type="button" class="card${pc}${cls}${fl?' flash':''}${SEL.has(t.id)?' sel':''}${onp?' onpath':''}${dm?' dimmed':''}"${fl?` style="animation-delay:-${Date.now()-fl}ms"`:''} draggable="true" data-open="${esc(t.id)}" title="${ask?esc(t.asked_by+' asks: '+t.waiting_on):s==='todo'?'Score '+t.score+' (priority x tickets unblocked)':s==='done'&&t.result?esc(doneTip(t.result)):''}">${fu?.badge||''}${why}<span class="top"><span class="tid">${esc(t.id)}</span>${t.priority?`<span class="seal ${t.priority.toLowerCase()}">${t.priority}</span>`:''}${ownHtml(t.owner)}</span><span class="ttl" title="${esc(t.title)}">${inline(t.title)}</span>${ask?`<span class="askq">${esc(t.waiting_on)}</span>`:''}${meta.length?`<span class="meta">${meta.join('')}</span>`:''}${t.claim?`<span class="liv"><span class="who">${glyph('agent')}${esc(t.claim.agent)}${t.claim.principal?' for '+esc(t.claim.principal):''}</span><span class="st"><i class="pulse" aria-hidden="true"></i>${glyph('clock')}<time data-hb="${esc(t.claim.heartbeat_at)}"${t.claim.expires_at?` data-exp="${esc(t.claim.expires_at)}"`:''}${t.claim.until?` data-until="${esc(t.claim.until)}"`:''} data-ag="${esc(t.claim.agent)}"></time></span></span><span class="lbar" role="img"><i></i></span>`:''}${t.claim?.note?`<span class="wk">“${esc(t.claim.note)}”</span>`:''}${!t.claim&&onBr(t).length?brLine(onBr(t)[0]):''}${warn}</button>${mvMenu(t)}${fu?.html||''}</div>`;
 }
 function renderBulk(){ // rebuilt only when the selection changes or after an edit (never by the poll: it would eat a half-typed tag)
   const el=$('bulk'),n=SEL.size; el.hidden=!n; document.body.classList.toggle('hasbulk',!!n); if(!n){el.innerHTML='';return;}
@@ -1558,8 +1565,30 @@ const revLine=i=>{const r=i.result;if(!r)return '';const [main,nv]=splitNV(r.sum
 const lateBtns=(late,B)=>`<button type="button" class="btn sm" data-reopen ${B} title="Back to To do: the next worker gets the note (a person's note is pinned)">Reopen</button><button type="button" class="btn ghost sm" data-dismissnotes="${late.map(n=>n.n).join(',')}" ${B} title="Nothing to do: stop listing this note">Dismiss</button>`;
 const isAsk=(n,q)=>n.kind==='question'&&n.text===q; // the note an ask() left: the panel already shows the question
 const ntime=at=>at.length>10?new Date(at).toLocaleString([],{dateStyle:'medium',timeStyle:'short'}):at; // old complete() notes carry a date only
-function notesHtml(t){const ns=oneEach((t.notes||[]).filter(n=>!sameAsResult(n,t.result))); if(!ns.length) return '';
-  return `<h3>Notes <span class="hint">${ns.length}</span></h3><ol class="nn">${ns.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(ntime(n.at))}</time>${n.pinned&&!n.superseded_by?' <span class="hint" title="Always sent to the next agent">· pinned</span>':''}${n.superseded_by?` <span class="hint">· replaced by note ${esc(n.superseded_by)}</span>`:''}${repHtml(n)}<p>${esc(noteLine(n))}</p></li>`).join('')}</ol>`;}
+// UI-96: a ticket's questions, apart from its notes. Each answer note carries the question it answered (q): pair it with the newest
+// earlier question note of that text; the open question (waiting_on + asked_by) is the newest unpaired one; any other unpaired question
+// was cleared without an answer. Display only: the notes are not changed.
+const QKIND=new Set(['question','answer']);
+function qHist(t){
+  const ns=t.notes||[],qs=ns.filter(n=>n.kind==='question'),used=new Set(),past=[],key=n=>n.n??ns.indexOf(n);
+  for(const a of ns.filter(n=>n.kind==='answer')){const q=qs.filter(n=>!used.has(n)&&n.text===a.q&&key(n)<key(a)).pop(); if(q)used.add(q); past.push({k:q?key(q):key(a),q:q?.text??a.q??'',qby:q?.by,qat:q?.at,a:a.text,aby:a.by,aat:a.at});}
+  const open=t.waiting_on&&t.asked_by?t.waiting_on:'',on=open&&qs.filter(n=>!used.has(n)&&n.text===open).pop(); if(on)used.add(on);
+  for(const q of qs) if(!used.has(q)) past.push({k:key(q),q:q.text,qby:q.by,qat:q.at,cleared:1});
+  return {open,past:past.sort((x,y)=>x.k-y.k)};
+}
+const qWho=(by,at)=>by||at?` <span class="hint">${[by&&esc(by),at&&`<time datetime="${esc(at)}">${esc(ntime(at))}</time>`].filter(Boolean).join(', ')}</span>`:'';
+const QPAST={}; // ticket id -> the Answered before fold, as the person left it (the 4 s re-render would reset it)
+function qPastHtml(t,past){ if(!past.length) return '';
+  const n=past.length,ans=past.every(x=>!x.cleared),open=QPAST[t.id]??n<=2;
+  return `<details class="qpast" data-qpast="${esc(t.id)}"${open?' open':''}><summary>${ans?'Answered':'Asked'} before (${n})</summary><ol class="qh">${past.map(x=>`<li><p class="qq"><span class="ql" role="img" aria-label="Question">Q</span><span>${esc(x.q)}${qWho(x.qby,x.qat)}</span></p>${x.cleared?'<p class="qa none"><span class="ql" aria-hidden="true">A</span><span>cleared without an answer</span></p>':`<p class="qa"><span class="ql" role="img" aria-label="Answer">A</span><span>${esc(x.a)}${qWho(x.aby,x.aat)}</span></p>`}</li>`).join('')}</ol></details>`;
+}
+function qsHtml(t,DB){ // the drawer's Questions section: the open one (with the answer form) first, then the earlier ones
+  const {open,past}=qHist(t), na=past.filter(x=>!x.cleared).length, nc=past.length-na; if(!open&&!past.length) return '';
+  const hint=[open&&'1 open',na&&`${na} answered`,nc&&`${nc} cleared`].filter(Boolean).join(' · ');
+  return `<h3>Questions <span class="hint">${hint}</span></h3>${open?`<p class="qmeta"><b>${esc(t.asked_by)}</b> asked${t.asked_at?` <time data-since="${esc(t.asked_at)}">${esc(ago(t.asked_at))}</time>`:''} · waiting on you</p><p class="nd-q">${esc(open)}</p><form class="nd-f" data-nform="answer" data-id="${esc(t.id)}">${draftField('da:'+curBoard()+'/'+t.id,'','Your answer…','textarea')}<button class="btn sm" type="submit">Send answer</button></form>`:''}${qPastHtml(t,past)}`;
+}
+function notesHtml(t){const all=(t.notes||[]).filter(n=>!sameAsResult(n,t.result)),ns=oneEach(all.filter(n=>!QKIND.has(n.kind))); if(!ns.length) return '';
+  return `<h3>Notes <span class="hint">${ns.length}${all.some(n=>QKIND.has(n.kind))?' · questions are above':''}</span></h3><ol class="nn">${ns.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(ntime(n.at))}</time>${n.pinned&&!n.superseded_by?' <span class="hint" title="Always sent to the next agent">· pinned</span>':''}${n.superseded_by?` <span class="hint">· replaced by note ${esc(n.superseded_by)}</span>`:''}${repHtml(n)}<p>${esc(noteLine(n))}</p></li>`).join('')}</ol>`;}
 async function loadNeeds(){ // ETag: an idle poll costs headers only; ?board= = this board only (API-18: every board cost ~1 s per call)
   if(!BOARDS.length) return; const tok=++nTok;
   try{ const r=await fetch('/api/needs?board='+encodeURIComponent(curBoard()),{cache:'no-store',headers:nEtag?{'If-None-Match':nEtag}:{}}); if(r.status===304||tok!==nTok) return; if(!r.ok){ nErr='the server answered '+r.status; if(!$('npanel').hidden) renderNeedsPanel(); return; } const j=await r.json(); if(tok!==nTok) return; NEEDS=j; nLoaded=true; nErr=''; nEtag=r.headers.get('ETag'); } // the tag moves WITH the data: a superseded request must not leave a tag whose data was dropped (later polls would 304 forever)
@@ -1640,7 +1669,7 @@ const bLink=(g,i)=>`?board=${encodeURIComponent(g.id)}#${encodeURIComponent(i.id
 const RQ={}; // review forms whose "Request changes…" is open, by draft key (a re-render keeps it open; a typed reason keeps it open too)
 const reviewForm=(dk,B,tag)=>`<form class="nd-f rv" data-nform="reject" ${B}><button type="button" class="btn" data-approve ${B}>Approve</button><details class="rqd" data-rq="${esc(dk)}"${RQ[dk]||DRAFTS[dk]?' open':''}><summary>Request changes…</summary>${draftField(dk,'','What needs to change…',tag)}<button class="btn ghost sm" type="submit">Send back</button></details></form>`; // Approve is the one primary action; sending back is quiet and goes through the same form[data-nform=reject] handler
 document.querySelectorAll('details[data-how]').forEach(d=>{d.open=store.get('how.'+d.dataset.how,false)===true;}); // UI-91: the Docs / Map legend stays as this browser left it (store = try/catch localStorage)
-document.addEventListener('toggle',e=>{const d=e.target; if(d.dataset?.how){store.set('how.'+d.dataset.how,d.open);return;} if(d.dataset?.dsk){d.open?dSecOpen.add(d.dataset.dsk):dSecOpen.delete(d.dataset.dsk);return;} if(d.dataset?.rq){RQ[d.dataset.rq]=d.open; if(d.open)d.querySelector('[data-draft]')?.focus();}},true);
+document.addEventListener('toggle',e=>{const d=e.target; if(d.dataset?.qpast){QPAST[d.dataset.qpast]=d.open;return;} if(d.dataset?.how){store.set('how.'+d.dataset.how,d.open);return;} if(d.dataset?.dsk){d.open?dSecOpen.add(d.dataset.dsk):dSecOpen.delete(d.dataset.dsk);return;} if(d.dataset?.rq){RQ[d.dataset.rq]=d.open; if(d.open)d.querySelector('[data-draft]')?.focus();}},true);
 function needsRow(g,i){
   const k=nkey(g,i),open=NX===k,here=g.id===curBoard(),f=(dk,ph)=>draftField(dk+k,'',ph,open?'textarea':'input'),B=`data-board="${esc(g.id)}" data-id="${esc(i.id)}"`;
   const lab=i.kind==='stuck'?'Open':'Open ticket',openBtn=(cls)=>here?`<button type="button" class="${cls}" data-open="${esc(i.id)}">${lab}</button>`:`<a class="${cls}" href="${esc(bLink(g,i))}">${lab}</a>`;
@@ -2060,7 +2089,7 @@ function showTicket(id,refresh){
   const t=BY.get(id); if(!t) return; openId=id; editing=false; if(SPLIT&&SPLIT!==id) SPLIT=null;
   if(location.hash!=='#'+id) history.replaceState(null,'','#'+id);
   const s=t.effective_status,DB=`data-board="${esc(curBoard())}" data-id="${esc(t.id)}"`;
-  const why=s==='pending'?(t.proposed_by?`Proposal by ${t.proposed_by}`:t.open_blockers.length?`Blocked by ${t.open_blockers.join(', ')}`:t.waiting_on?(t.asked_by?`Question from ${t.asked_by}`:`Parked: ${t.waiting_on}`):''):onBr(t).length?`On branch ${onBr(t)[0].name}, not claimed here`:'';
+  const why=s==='pending'?(t.proposed_by?`Proposal by ${t.proposed_by}`:t.open_blockers.length?`Blocked by ${t.open_blockers.join(', ')}`:t.waiting_on?(t.asked_by?`${t.asked_by} asks`:`Parked: ${t.waiting_on}`):''):onBr(t).length?`On branch ${onBr(t)[0].name}, not claimed here`:'';
   const ms=mentions(t), dw=((t.done_when||[]).length?`<h3>Done when</h3><ul class="dw">${t.done_when.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>`:'')+glHtml(t.guidelines,'h3');
   const par=t.parent&&BY.get(t.parent), noBody=!String(t.body||'').trim(),
   dm=[ // structured Details (UI-51): one label / value row per field that is set
@@ -2086,11 +2115,11 @@ function showTicket(id,refresh){
     ${SPLIT===t.id?splitForm(t):''}
     ${t.proposed_by?`<h3>Proposal</h3><p class="nd-q">${esc(t.proposed_by)} suggested this ticket. It is not ready, and no agent can claim it, until you accept it. Rejecting deletes it.</p><form class="nd-f" data-nform="drop" ${DB}><button type="button" class="btn sm" data-accept ${DB}>Accept</button>${draftField('x:'+curBoard()+'/'+t.id,'','Reject reason (optional)…','textarea')}<button class="btn ghost sm" type="submit">Reject</button></form>`:''}
     ${t.waiting_on&&!t.asked_by?`<h3>Parked</h3><p class="nd-q">${esc(t.waiting_on)}</p><button type="button" class="btn sm" data-resume="${esc(t.id)}">Clear / resume</button>`:''}
-    ${t.waiting_on&&t.asked_by?`<h3>Question</h3><p class="nd-q">${esc(t.waiting_on)}</p><form class="nd-f" data-nform="answer" data-id="${esc(t.id)}">${draftField('da:'+curBoard()+'/'+t.id,'','Your answer…','textarea')}<button class="btn sm" type="submit">Send answer</button></form>`:''}
+    ${t.waiting_on&&t.asked_by?qsHtml(t):''}
     ${t.status==='done'&&lateFor(curBoard(),t.id).length?`${lateHtml(lateFor(curBoard(),t.id),'','h3')}<div class="nd-f">${lateBtns(lateFor(curBoard(),t.id),DB)}</div>`:''}
     ${t.status==='review'?`${lateHtml(lateFor(curBoard(),t.id),t.result?.by||'the agent','h3')}<h3>Result, for review</h3>${resultHtml(t.result,0,NEEDS.find(g=>g.id===curBoard())?.items.find(i=>i.id===t.id)?.pr)||'<p class="none">No result recorded.</p>'}${dw}${reviewForm('r:'+curBoard()+'/'+t.id,DB,'textarea')}`:t.status==='done'&&t.result?`<h3>Result</h3>${resultHtml(t.result,1)}${dw}`:t.status==='done'&&t.unreported?`<h3>Result</h3><div class="rbox unrep"><p class="rnv"><b>Finished without a summary.</b> It was moved to Done by hand, so nothing says what changed or how it was checked. Add that for whoever reads this next.</p><form class="nd-f" data-nform="report" ${DB}>${draftField('rp:'+curBoard()+'/'+t.id,'','What changed, and how it was checked…','textarea')}<button class="btn sm" type="submit">Add summary</button></form></div>${dw}`:dw}
     ${noBody?'':`<h3>Details</h3><div class="body">${bodyHtml(t.body)}</div>`}${emptyRow(t,noBody)}
-    ${notesHtml(t)}
+    ${t.waiting_on&&t.asked_by?'':qsHtml(t)}${notesHtml(t)}
     ${partsHtml(t)}
     <h3>Add note</h3><form class="nd-f" data-nform="notes" data-id="${esc(t.id)}">${draftField('dn:'+curBoard()+'/'+t.id,'','A note for the ticket…','textarea')}<button class="btn ghost sm" type="submit">Add note</button></form>
     ${t.blocked_by.length?`<h3>Blocked by</h3>${linkList(t.blocked_by)}${blkPick(t,'blk')}`:''}
