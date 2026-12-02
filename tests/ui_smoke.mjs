@@ -968,6 +968,28 @@ try {
 		await page.waitForFunction(() => !document.getElementById('drawer').hidden && document.activeElement === document.querySelector('#dBlk .pq'));
 		await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); // list, then drawer
 		await page.locator('#drawer').waitFor({ state: 'hidden' });
+		{ // UI-95: what is empty is one chip row, not empty headings. UI-2 has no description, a blocker and blocks nothing
+			const heads = () => page.locator('#drawer h3').allInnerTexts(), chipTx = () => page.locator('#drawer .echip').allInnerTexts();
+			await page.keyboard.press('Control+k'); await page.fill('#cmdQ', 'UI-2'); await page.keyboard.press('Enter');
+			await page.waitForFunction(() => document.querySelector('#drawer .dhead .tid')?.textContent === 'UI-2');
+			let h = await heads(), c = await chipTx();
+			ok(!h.includes('Details') && h.includes('Blocked by') && !h.includes('Blocks'), `[${tag}] UI-95: no empty Details / Blocks headings, Blocked by kept for its list: ${h}`);
+			ok(c.length === 2 && /No description: agents get only the title/.test(c[0]) && c[1] === 'Blocks nothing', `[${tag}] UI-95: Add chip + Blocks nothing: ${c}`);
+			ok((await page.locator('#drawer .dpicks #dBlks').count()) === 1 && (await page.locator('#drawer .dpicks #dBlk').count()) === 0, `[${tag}] UI-95: the empty side keeps its picker under the row`);
+			await noOverflow('drawer chip row');
+			await page.click('#drawer .echip.add');
+			await visible('#editForm', 'UI-95: the No description chip opens the edit form');
+			await page.keyboard.press('Escape'); await visible('#drawer .echip.add', 'drawer back in view mode');
+			await page.keyboard.press('Escape'); await page.locator('#drawer').waitFor({ state: 'hidden' });
+			const eid = JSON.parse(cli('create', '--prefix', 'EM', '--title', 'has a description', '--json', '{"owner":"Claude","body":"Says what to do."}')).id;
+			await refresh();
+			await page.keyboard.press('Control+k'); await page.fill('#cmdQ', eid); await page.keyboard.press('Enter');
+			await page.waitForFunction((x) => document.querySelector('#drawer .dhead .tid')?.textContent === x, eid);
+			h = await heads(); c = await chipTx();
+			ok(h.includes('Details') && !h.includes('Blocked by') && !h.includes('Blocks') && c.join('|') === 'Not blocked|Blocks nothing' && (await page.locator('#drawer .echip.add').count()) === 0, `[${tag}] UI-95: with a body only the grey chips, under it: ${h} / ${c}`);
+			ok(await page.locator('#drawer .body + .dchips').count() === 1, `[${tag}] UI-95: the chips sit under the body`);
+			await page.keyboard.press('Escape'); await page.locator('#drawer').waitFor({ state: 'hidden' });
+		}
 
 		{ // CORE-159: a GitLab merge request (any host, subgroups) is an MR !N pill with the GitLab icon; files link to its diff by sha1(path)
 			const gid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'merged on gitlab', '--json', '{"owner":"Claude"}')).id;

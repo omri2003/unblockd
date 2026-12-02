@@ -422,6 +422,10 @@ form.edit .fmg{display:grid;gap:10px;grid-template-columns:1fr 1fr;padding-top:1
 .pc{max-width:100%;overflow-wrap:anywhere;display:inline-flex;align-items:center;gap:3px;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:1px 3px 1px 9px;font-size:.82rem;font-weight:600}
 .pc button{border:0;background:none;color:var(--muted);cursor:pointer;font-size:1rem;line-height:1;padding:0 4px} .pc button:hover{color:var(--cinnabar)}
 form.edit .pick .pq{flex:1 1 140px}
+.dchips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:14px 0 0} .body+.dchips{margin-top:4px}
+.echip{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:2px 10px;border-radius:999px;font-size:.82rem;background:var(--sunk);color:var(--muted);border:1px solid transparent;overflow-wrap:anywhere} /* UI-95: flat labels, not tags */
+.echip.add{display:inline-block;padding:4px 12px;line-height:1.4;border-radius:14px;background:var(--surface);color:var(--ink);border-color:var(--amber);font:inherit;font-size:.82rem;font-weight:600;text-align:left;cursor:pointer;box-shadow:var(--sh1)} .echip.add:hover{box-shadow:var(--sh2)} .echip.add .wi{color:var(--amber)} .echip.add .wi{margin-right:3px} .echip.add .go{white-space:nowrap} .echip.add u{text-underline-offset:2px}
+.dpicks{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0} .dpicks .dpick{flex:1 1 220px;min-width:0;margin:0}
 .dpick{margin:6px 0 0} .dpick .pq{flex:1 1 200px;min-width:0;border:1px dashed var(--line);background:transparent;border-radius:var(--r);padding:5px 8px;font:inherit;font-size:.85rem;color:var(--ink)} .dpick .pq:focus{border-style:solid;background:var(--surface)}
 .pl{position:absolute;z-index:30;left:0;top:100%;margin:2px 0 0;padding:4px;list-style:none;width:min(420px,100%);min-width:220px;max-height:240px;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 8px 24px rgba(0,0,0,.2)}
 .bulk .pl{top:auto;bottom:100%;margin:0 0 6px}
@@ -743,7 +747,7 @@ i.c-done{background:var(--jade)} i.c-review{background:var(--plum)} i.c-doing{ba
   .mcon li{display:grid;grid-template-columns:2.2em minmax(0,1fr);gap:0 4px} .mcon .dir{color:var(--muted);font-size:.74rem;padding-top:2px} .mcon .ctr{grid-column:2}
 }
 /* touch: 44px targets (UX-5); desktop and the compact density keep their sizes */
-@media (pointer:coarse){.dpick .pq{min-height:44px} .dpick .pl li{line-height:34px} .rqd>summary{min-height:44px;display:inline-flex;align-items:center} .btn,.chip,.vico,#bsum,.tab,.nbadge,.npanel button,aside .chip,.dchev,.dsr,.dsb,.dg-sx,#pills .pill{min-height:44px;min-width:44px} .dsec>summary{min-height:44px;display:inline-flex;align-items:center} .btn.sm{min-height:44px} .chip{display:inline-flex;align-items:center;justify-content:center} #bpanel summary{display:inline-flex;align-items:center} .npanel button{display:inline-flex;align-items:center;justify-content:center}}
+@media (pointer:coarse){.echip.add{min-height:44px} .dpick .pq{min-height:44px} .dpick .pl li{line-height:34px} .rqd>summary{min-height:44px;display:inline-flex;align-items:center} .btn,.chip,.vico,#bsum,.tab,.nbadge,.npanel button,aside .chip,.dchev,.dsr,.dsb,.dg-sx,#pills .pill{min-height:44px;min-width:44px} .dsec>summary{min-height:44px;display:inline-flex;align-items:center} .btn.sm{min-height:44px} .chip{display:inline-flex;align-items:center;justify-content:center} #bpanel summary{display:inline-flex;align-items:center} .npanel button{display:inline-flex;align-items:center;justify-content:center}}
 /* Elevated surfaces (dev/premium-look trial): white raised cards and controls on a quiet page, hairline borders, soft shadows,
    rounder corners; segmented controls are a grey track with a raised white pill. Overrides only, so the trial reverts as one block. */
 .bar{border-block:0;padding:10px 0;background:color-mix(in srgb,var(--paper) 88%,transparent);backdrop-filter:blur(10px)}
@@ -2044,6 +2048,13 @@ function brList(bs){ // the drawer's Branches row: every unmerged branch linked 
   const why=b=>b.active?'':(b.via.includes('name')||b.via.includes('file')?` · not counted: no commit for ${BRDAYS} days, or moved back to To do`:' · a mention only: not counted as work on it');
   return `<ul class="brl">${bs.map(b=>`<li${b.active?'':' class="off"'}><span class="bn">${glyph('branch')}<code>${esc(b.name)}</code></span><span class="hint">${b.commits} commit${b.commits===1?'':'s'} · last <time data-since="${esc(b.at)}">${esc(ago(b.at))}</time>${b.author?' by '+esc(b.author):''} · linked by ${esc(brVia(b.via))}${why(b)}</span>${b.edit?`<span class="bre">On that branch this ticket is ${esc(NAME[b.edit.status]||b.edit.status||'changed')}${b.edit.notes?` with ${b.edit.notes} new note${b.edit.notes===1?'':'s'}`:''}. You see that here once the branch is merged and this checkout pulls.</span>`:''}</li>`).join('')}</ul>`;
 }
+// UI-95: what is empty (no description, not blocked, blocks nothing) is one row of chips, not three headings with grey text.
+// No description = the one pressable chip (data-edit opens the editor: an agent would get only the title); the dependency chips are flat
+// labels. An empty side keeps its "+ Add" picker under the row (b still focuses #dBlk); a side with links keeps its heading and list.
+function emptyRow(t,noBody){
+  const nb=!t.blocked_by.length, nk=!t.blocks.length; if(!noBody&&!nb&&!nk) return '';
+  return `<div class="dchips">${noBody?`<button type="button" class="echip add" data-edit title="Open the editor to add a description (e)"><span class="wi" aria-hidden="true">⚠</span>No description: agents get only the title <span class="go">· <u>Add</u></span></button>`:''}${nb?'<span class="echip">Not blocked</span>':''}${nk?'<span class="echip">Blocks nothing</span>':''}</div>${nb||nk?`<div class="dpicks">${nb?blkPick(t,'blk'):''}${nk?blkPick(t,'blks'):''}</div>`:''}`;
+}
 function glHtml(g,h='h4'){ return (g||[]).length?`<${h}>While working</${h}><ul class="dw gl">${g.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>`:''; } // a ticket's guidelines (AI-52): how to work it, apart from Done when
 function showTicket(id,refresh){
   const t=BY.get(id); if(!t) return; openId=id; editing=false; if(SPLIT&&SPLIT!==id) SPLIT=null;
@@ -2051,7 +2062,7 @@ function showTicket(id,refresh){
   const s=t.effective_status,DB=`data-board="${esc(curBoard())}" data-id="${esc(t.id)}"`;
   const why=s==='pending'?(t.proposed_by?`Proposal by ${t.proposed_by}`:t.open_blockers.length?`Blocked by ${t.open_blockers.join(', ')}`:t.waiting_on?(t.asked_by?`Question from ${t.asked_by}`:`Parked: ${t.waiting_on}`):''):onBr(t).length?`On branch ${onBr(t)[0].name}, not claimed here`:'';
   const ms=mentions(t), dw=((t.done_when||[]).length?`<h3>Done when</h3><ul class="dw">${t.done_when.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>`:'')+glHtml(t.guidelines,'h3');
-  const par=t.parent&&BY.get(t.parent),
+  const par=t.parent&&BY.get(t.parent), noBody=!String(t.body||'').trim(),
   dm=[ // structured Details (UI-51): one label / value row per field that is set
     msOf(t)&&['Milestone',`<button type="button" class="idlink" data-msgo="${esc(t.milestone)}" title="Show this milestone's tickets on the board">${esc(mtitle(t.milestone))}</button>`],
     par&&['Part of',`<button type="button" class="idlink" data-open="${esc(par.id)}">${esc(par.id)}</button> ${inline(par.title)}`],
@@ -2078,12 +2089,12 @@ function showTicket(id,refresh){
     ${t.waiting_on&&t.asked_by?`<h3>Question</h3><p class="nd-q">${esc(t.waiting_on)}</p><form class="nd-f" data-nform="answer" data-id="${esc(t.id)}">${draftField('da:'+curBoard()+'/'+t.id,'','Your answer…','textarea')}<button class="btn sm" type="submit">Send answer</button></form>`:''}
     ${t.status==='done'&&lateFor(curBoard(),t.id).length?`${lateHtml(lateFor(curBoard(),t.id),'','h3')}<div class="nd-f">${lateBtns(lateFor(curBoard(),t.id),DB)}</div>`:''}
     ${t.status==='review'?`${lateHtml(lateFor(curBoard(),t.id),t.result?.by||'the agent','h3')}<h3>Result, for review</h3>${resultHtml(t.result,0,NEEDS.find(g=>g.id===curBoard())?.items.find(i=>i.id===t.id)?.pr)||'<p class="none">No result recorded.</p>'}${dw}${reviewForm('r:'+curBoard()+'/'+t.id,DB,'textarea')}`:t.status==='done'&&t.result?`<h3>Result</h3>${resultHtml(t.result,1)}${dw}`:t.status==='done'&&t.unreported?`<h3>Result</h3><div class="rbox unrep"><p class="rnv"><b>Finished without a summary.</b> It was moved to Done by hand, so nothing says what changed or how it was checked. Add that for whoever reads this next.</p><form class="nd-f" data-nform="report" ${DB}>${draftField('rp:'+curBoard()+'/'+t.id,'','What changed, and how it was checked…','textarea')}<button class="btn sm" type="submit">Add summary</button></form></div>${dw}`:dw}
-    <h3>Details</h3><div class="body">${bodyHtml(t.body)}</div>
+    ${noBody?'':`<h3>Details</h3><div class="body">${bodyHtml(t.body)}</div>`}${emptyRow(t,noBody)}
     ${notesHtml(t)}
     ${partsHtml(t)}
     <h3>Add note</h3><form class="nd-f" data-nform="notes" data-id="${esc(t.id)}">${draftField('dn:'+curBoard()+'/'+t.id,'','A note for the ticket…','textarea')}<button class="btn ghost sm" type="submit">Add note</button></form>
-    <h3>Blocked by</h3>${linkList(t.blocked_by)}${blkPick(t,'blk')}
-    <h3>Blocks</h3>${linkList(t.blocks)}${blkPick(t,'blks')}
+    ${t.blocked_by.length?`<h3>Blocked by</h3>${linkList(t.blocked_by)}${blkPick(t,'blk')}`:''}
+    ${t.blocks.length?`<h3>Blocks</h3>${linkList(t.blocks)}${blkPick(t,'blks')}`:''}
     ${ms.length?`<h3>Mentioned</h3>${linkList(ms)}`:''}
     <details class="kn" id="kn"${t.status==='review'||store.get('knOpen',false)?' open':''}><summary>Knowledge and agent activity</summary>
     <h3>Knowledge <span class="hint">what an agent reads before working this</span></h3><ul class="know" id="know" data-for="${esc(t.id)}">${ldHtml('Reading what an agent gets',2,'li')}</ul>
