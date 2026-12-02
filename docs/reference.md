@@ -534,7 +534,7 @@ choice the protocol leaves open such as the branch name). One that widens it (fi
 changing the protocol or board policy) is a question for a human (`ask_human`). Precedence: protocol > board and profile policy > guidelines > body.
 The lean claim keeps them; split and a `complete(followup=)` ticket copy them; `schema.required` may name them. Set them with MCP
 `create_ticket(guidelines=[...])` / `update_ticket`, CLI `create|update --guideline TEXT` (repeatable; on update it replaces the list), REST like any
-field; the web board shows them in the drawer under While working and edits them one per line in the edit and New ticket forms.
+field; the web board shows them in the drawer under Guidelines and edits them one per line in the edit and New ticket forms.
 
 Every ticket comes back with derived fields: `effective_status`,
 `open_blockers`, `blocks`, `unblocks` (open tickets downstream, transitive),

@@ -1428,8 +1428,8 @@ try {
 		ok(made && made.docs.join() === 'docs/guide.md,docs/new/**/*.md,AGENT_POLICY.md' && made.touches.join() === 'src/not-yet.py,docs/guide.md' && made.tags.join() === 'chore,fresh,tag', `[${tag}] saved lists: ${JSON.stringify(made)}`);
 		const madeG = await page.evaluate(() => fetch('/api/b/zsecond/tickets/' + document.querySelector('#drawer .tid').textContent).then((r) => r.json()).then((t) => t.guidelines)); // this pass's ticket (the 390px pass makes a second one)
 		ok(JSON.stringify(madeG) === '["Work in branch feat/x","Run lint before each push"]', `[${tag}] saved guidelines: ${JSON.stringify(madeG)}`);
-		await page.waitForFunction(() => document.querySelectorAll('#drawer .dw.gl li').length === 2, null, { timeout: 5000 }); // the drawer lists them under While working
-		ok((await page.locator('#drawer h3:has(+ .dw.gl)').innerText()) === 'While working', `[${tag}] drawer heading for guidelines`);
+		await page.waitForFunction(() => document.querySelectorAll('#drawer .dw.gl li').length === 2, null, { timeout: 5000 }); // the drawer lists them under Guidelines
+		ok((await page.locator('#drawer h3:has(+ .dw.gl)').innerText()) === 'Guidelines', `[${tag}] drawer heading for guidelines`);
 		await noOverflow('drawer with guidelines');
 		await page.$eval('#drawer [data-edit]', (b) => b.click()); // (the created toast may sit over it at 390px) the edit form shows them one per line and saves a change
 		ok((await page.inputValue('#f-guide')) === 'Work in branch feat/x\nRun lint before each push', `[${tag}] edit form guidelines`);
