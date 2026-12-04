@@ -845,7 +845,20 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 @keyframes ripple{from{transform:scale(1);opacity:.5}to{transform:scale(2.6);opacity:0}}
 .card.claimed{outline-width:1.5px;outline-offset:-1.5px;background-image:linear-gradient(to bottom,color-mix(in srgb,var(--amber) 6%,transparent),transparent 55%)}
 /* 7d phone: search gets row 1, the rest share row 2 */
-@media (max-width:600px){.bar .qw{flex:1 1 100%} .bar>#nextBtn{margin-left:auto} header .hdr>#newBtn{flex:1 1 0} header .hdr>#chatBtn,header .hdr>#apanel{flex:0 0 auto}} /* UI-92: Ask and Agents take their own width, so 'Agents · N live' stays whole; New ticket takes the rest */
+@media (max-width:600px){.bar .qw{flex:1 1 100%} .bar>#nextBtn{margin-left:auto} header .hdr>#newBtn{flex:1 1 0} header .hdr>#chatBtn,header .hdr>#apanel{flex:0 0 auto}}
+#mpanel,.fpanel .ficon{display:none} #mbody{display:grid;gap:4px;padding:8px} #mbody .mi{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:44px;padding:0 12px;border:0;border-radius:var(--r);background:none;font:inherit;font-weight:650;color:var(--ink);text-align:left;cursor:pointer} #mbody .mi:hover,#mbody .mi:focus-visible{background:var(--sunk)} #mbody .mi kbd{font-weight:500} #mbody .mh{margin:6px 12px 0;font-size:.75rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)} #mbody .mseg{margin:2px 8px 4px;justify-content:flex-start}
+@media (max-width:600px){ /* UI-12: on a phone the tickets start near the top: title, Needs you, + and ⋯ on one row, the views on the next, search + Filters + Next up on one bar row; Ask AI, Agents, Settings and Columns / List live in ⋯ */
+  header{gap:8px} header .trow,header .hdr{display:contents} header .logo{order:1;font-size:0;gap:0;margin:0}
+  header #bpanel{order:2;flex:1 1 0;min-width:0;position:static} header #bsum{max-width:100%} header #appTitle{font-size:1.2rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  header #needsBadge{order:3;margin-left:0} header .hdr>#newBtn{order:4;flex:0 0 auto;min-width:44px;padding:0 12px;font-size:0} header #newBtn::before{content:'+';font-size:1.4rem;font-weight:700;line-height:1}
+  header #mpanel{display:block;order:5;position:static} header #mSum{min-width:44px;padding:0 12px;font-size:1.1rem;font-weight:800}
+  header #viewSeg{order:6;flex:1 1 100%} header #viewSeg .vico{flex:1 1 auto;justify-content:center} header #viewSeg .vico[aria-pressed="true"]{flex:0 0 auto}
+  header #chatBtn,header #kbBtn,header #apanel>summary,header #spanel>summary{display:none} header #apanel,header #spanel{order:7;position:static;flex:0 0 0;width:0;height:0;overflow:visible}
+  header :is(#apanel,#spanel,#mpanel) .sbody{left:0;right:0;width:auto}
+  .bar{padding-top:2px} .bar .qw{flex:1 1 0} .bar>#nextBtn{margin-left:0} #layoutSeg{display:none!important} .bar #pills:empty{display:none} .bar #pills{flex:1 1 100%}
+  .fpanel .ficon{display:block} .fpanel .fl{display:none} .bar .fpanel summary{min-width:44px;padding:8px 12px;display:inline-flex;align-items:center;gap:6px}
+  #board .col.active:not(.done) .colhead{display:none} /* the tab above already says the column and its count */
+} /* UI-92: Ask and Agents take their own width, so 'Agents · N live' stays whole; New ticket takes the rest */
 /* motion (UI-REFERENCE.md "Motion"): slidePill() puts one .ind behind the pressed button of a segmented control; labels in #viewSeg open with 0fr -> 1fr */
 .sl{position:relative}
 .sl>:not(.ind){position:relative;z-index:1;transition:color .18s ease-out}
@@ -861,7 +874,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 <body>
 <div class="wrap">
   <header>
-    <div class="trow"><div class="logo"><i class="mark" aria-hidden="true"></i>unblockd</div><details class="spanel" id="bpanel"><summary id="bsum" title="Switch board (B)"><h1 id="appTitle">Tickets</h1><i class="chev" aria-hidden="true"></i></summary><div class="fbody sbody" id="bbody"></div></details><div class="vico-g" id="viewSeg" role="group" aria-label="View"></div><button type="button" class="nbadge" id="needsBadge" hidden title="Needs you (i)" aria-label="Needs you"></button></div>
+    <div class="trow"><div class="logo"><i class="mark" aria-hidden="true"></i>unblockd</div><details class="spanel" id="bpanel"><summary id="bsum" title="Switch board (B)"><h1 id="appTitle">Tickets</h1><i class="chev" aria-hidden="true"></i></summary><div class="fbody sbody" id="bbody"></div></details><div class="vico-g" id="viewSeg" role="group" aria-label="View"></div><button type="button" class="nbadge" id="needsBadge" hidden title="Needs you (i)" aria-label="Needs you"></button><details class="spanel" id="mpanel"><summary class="btn ghost" id="mSum" aria-label="More: Ask AI, Agents, Settings, layout" title="More">⋯</summary><div class="fbody sbody" id="mbody"></div></details></div>
     <div class="hdr"><button class="btn ghost" id="chatBtn" type="button" title="Ask AI about this board (c)" aria-label="Ask AI about this board">Ask AI</button><button class="btn" id="newBtn" type="button" title="New ticket (n)">New ticket</button><details class="spanel" id="apanel"><summary class="btn ghost" id="agBtn" title="Agent stats: per-profile cycle times from the activity log">Agents</summary><div class="fbody sbody" id="abody"></div></details><details class="spanel" id="spanel"><summary class="btn ghost q" aria-label="Settings" title="Settings (this browser). t cycles the theme">⚙</summary><div class="fbody sbody" id="sbody">
       <div class="seg" id="setTheme" data-l="Theme" role="group" aria-label="Theme"></div>
       <div class="seg" id="setDensity" data-l="Density" role="group" aria-label="Density"></div>
@@ -872,7 +885,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
   </header>
   <div class="bar" id="bar" role="search">
     <div class="qw"><input type="search" id="q" placeholder="Search, an ID, or /regex/" title="Search (/). Words, an ID like BUG-10 (Enter opens it), or a regex like /^CMB-|BUG-10/" data-tip="Search (/). Words, an ID like BUG-10 (Enter opens it), or a regex like /^CMB-|BUG-10/" aria-label="Search tickets" aria-describedby="qn" enterkeyhint="go"><span class="qn" id="qn" aria-live="polite" hidden></span></div>
-    <details class="fpanel" id="fpanel"><summary class="btn ghost">Filters <b class="fcount" id="fcount" hidden></b></summary>
+    <details class="fpanel" id="fpanel"><summary class="btn ghost" aria-label="Filters"><svg class="ficon" viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M4.5 8h7M7 12h2"/></svg><span class="fl">Filters</span> <b class="fcount" id="fcount" hidden></b></summary>
       <div class="fbody" id="fbody">
         <div class="seg" id="pillarSeg" data-l="Pillar" title="Pillar: the kind of work (one per ticket: prefix, colour, which agent)"></div>
         <div class="seg" id="compSeg" data-l="Component" title="Component: the parts of the system it changes (can be several)" hidden></div>
@@ -1234,7 +1247,7 @@ function paintBeats(){ // the liveness line (time + lease bar) of every card, an
   tickAges(); if(openId&&!editing&&!$('drawer').hidden&&BY.has(openId)&&!paint) showTicket(openId,true);
 }
 let DATA=false, live=false, DROP=null; // DATA: true only while paint() renders fresh ticket data (not the first paint: `live`). Only those renders animate (cards slide, Needs rows fade); a filter, search, group, view or board change just redraws. DROP: where the last drag ended, so that card slides from the pointer
-const MENUS='.mv[open],.ovf[open],#fpanel[open],#spanel[open],#apanel[open],#bpanel[open],#gmore[open]'; // the popovers: at most one is open at a time
+const MENUS='.mv[open],.ovf[open],#fpanel[open],#spanel[open],#apanel[open],#bpanel[open],#gmore[open],#mpanel[open]'; // the popovers: at most one is open at a time
 const menuBusy=()=>!!document.querySelector(MENUS);
 const closeMenus=keep=>document.querySelectorAll(MENUS).forEach(d=>d.contains(keep)||(d.open=false)); // all of them, except the one holding `keep`
 const flushPaint=()=>setTimeout(()=>{ if(paint&&!menuBusy()) paint(); });
@@ -2019,7 +2032,7 @@ function renderBoard(){
 
 // ---------- drawer ----------
 let lastFocus=null;
-function openDrawer(html,keepScroll){document.body.classList.remove('peek');const d=$('drawer'),np=!$('npanel').hidden,ch=!$('chat').hidden&&$('chat').contains(document.activeElement);if(np)closeNeeds(true);if(!$('chat').hidden)closeChat(true);if(d.hidden)lastFocus=np?$('needsBadge'):ch?$('chatBtn'):document.activeElement;const y=d.scrollTop;keepFocus(()=>{d.innerHTML=html;});d.hidden=false;$('scrim').hidden=false;slideAll(d);d.scrollTop=keepScroll?y:0;if(!keepScroll)d.querySelector('[data-close]')?.focus();}
+function openDrawer(html,keepScroll){document.body.classList.remove('peek');const d=$('drawer'),np=!$('npanel').hidden,ch=!$('chat').hidden&&$('chat').contains(document.activeElement);if(np)closeNeeds(true);if(!$('chat').hidden)closeChat(true);if(d.hidden)lastFocus=np?$('needsBadge'):ch?askBtn():document.activeElement;const y=d.scrollTop;keepFocus(()=>{d.innerHTML=html;});d.hidden=false;$('scrim').hidden=false;slideAll(d);d.scrollTop=keepScroll?y:0;if(!keepScroll)d.querySelector('[data-close]')?.focus();}
 function closeDrawer(){if(MV.pan&&openId==null)mapClear(true);SPLIT=null;$('drawer').hidden=true;$('scrim').hidden=true;document.body.classList.remove('peek');openId=null;markCur();editing=false;if(location.hash)history.replaceState(null,'',location.pathname+location.search);lastFocus?.focus?.();}
 function linkList(ids){
   if(!ids.length) return '<p class="none">None</p>';
@@ -2249,6 +2262,7 @@ document.addEventListener('click',async e=>{
   const g=s=>e.target.closest(s); let b;
   closeMenus(e.target);
   if(b=g('#board [data-fold]')){toggleFold(b.dataset.fold);return;} // UI-100
+  if(b=g('#mbody [data-more]')){moreAct(b.dataset.more);return;} // UI-12
   if(b=g('[data-aptab]')){AP.tab=b.dataset.aptab;store.set('agentTab',AP.tab);if(AP.tab==='tools'&&!AP.tl)loadTools();renderAgents();return;}
   if(b=g('[data-tb]')){const d=tdraft(),t=b.dataset.t;d.base=d.base.includes(t)?d.base.filter(x=>x!==t):[...d.base,t];for(const c of Object.values(d.profiles)){c.tools=c.tools.filter(x=>!d.base.includes(x));c.tools_off=c.tools_off.filter(x=>d.base.includes(x));}renderAgents();return;}
   if(b=g('[data-tp]')){const c=tdraft().profiles[b.dataset.tp],t=b.dataset.t,inBase=AP.draft.base.includes(t);if(inBase)c.tools_off=c.tools_off.includes(t)?c.tools_off.filter(x=>x!==t):[...c.tools_off,t];else c.tools=c.tools.includes(t)?c.tools.filter(x=>x!==t):[...c.tools,t];renderAgents();return;}
@@ -2368,6 +2382,12 @@ async function moveTo(id,to,undoable=true){
   }catch(er){ toast('Move failed: '+er.message,{err:1}); load(true); }
 }
 document.addEventListener('keydown',e=>{ if(e.key==='Enter'&&e.target.matches?.('.qa-t,.qa-p')){e.preventDefault();quickAdd(e.target.form,e.shiftKey);} }); // two fields = no implicit submit, so Enter is handled here
+function renderMore(){ // UI-12: the phone's ⋯ menu, filled when it opens (Agents carries the live count, like its desktop button)
+  const lay=state.view==='board'?`<div class="mh">Board layout</div><div class="seg mseg" role="group" aria-label="Layout">${[['cols','Columns'],['list','List']].map(([v,l])=>`<button type="button" class="chip" data-more="${v}" aria-pressed="${state.layout===v}">${l}</button>`).join('')}</div>`:'';
+  $('mbody').innerHTML=`<button type="button" class="mi" data-more="chat">Ask AI <kbd>c</kbd></button><button type="button" class="mi" data-more="agents">${esc($('agBtn').textContent)}</button><button type="button" class="mi" data-more="settings">Settings</button>${lay}`;
+}
+function moreAct(k){ $('mpanel').open=false; if(k==='chat') $('chatBtn').click(); else if(k==='agents') $('apanel').open=true; else if(k==='settings') $('spanel').open=true; else document.querySelector(`#layoutSeg [data-layout="${k}"]`)?.click(); }
+document.addEventListener('toggle',e=>{ if(e.target.id==='mpanel'&&e.target.open) renderMore(); },true);
 document.addEventListener('toggle',e=>{ // toggle doesn't bubble: capture. Remember the knowledge fold; keep the panels inside the viewport; flush a deferred paint
   const d=e.target;
   if(d.id==='kn'&&BY.get(openId)?.status!=='review') store.set('knOpen',d.open);
@@ -3773,9 +3793,10 @@ async function openChat(prefill){ // one right-hand panel at a time (UI-58): the
   renderChat();
   const i=$('cin');if(prefill){i.value=prefill+(i.value?' '+i.value:'');}i.focus();i.setSelectionRange(i.value.length,i.value.length);
 }
+const askBtn=()=>$('chatBtn').offsetParent!==null?$('chatBtn'):$('mSum'); // UI-12: on a phone Ask AI lives in ⋯, so focus goes back there
 function closeChat(quiet){ // quiet: the drawer or Needs you is taking over and places the focus itself
   const had=$('chat').contains(document.activeElement);$('chat').hidden=true;document.body.classList.remove('chat-open');store.set('chatOpen',false);hideAc();
-  if(!quiet&&had) (chatFocus?.isConnected&&chatFocus.offsetParent!==null&&!$('chat').contains(chatFocus)?chatFocus:$('chatBtn')).focus?.();
+  if(!quiet&&had) (chatFocus?.isConnected&&chatFocus.offsetParent!==null&&!$('chat').contains(chatFocus)?chatFocus:askBtn()).focus?.();
 }
 async function sendChat(){
   const text=$('cin').value.trim();if(!text||CH.busy)return;
