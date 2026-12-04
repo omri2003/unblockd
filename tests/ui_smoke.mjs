@@ -169,9 +169,9 @@ try {
 			const ow = await page.evaluate(() => [...document.querySelectorAll('#board .card .own')].map((o) => o.textContent.trim()));
 			ok(!ow.includes('Claude') && ow.includes('Me'), `[${tag}] UI-120: cards hide the default AI owner, show people: ${JSON.stringify([...new Set(ow)])}`);
 		}
-		{ // UI-119: a claimed card shows its profile's initial in a tinted badge before the agent's name
-			const ag = await page.evaluate(() => [...document.querySelectorAll('#board .card .liv .who')].map((w) => [w.querySelector('.agi')?.textContent, w.textContent.trim(), w.querySelector('.agi')?.style.getPropertyValue('--agb')]));
-			ok(ag.length && ag.every(([i, n, c]) => i && n.slice(1).toLowerCase().startsWith(i.toLowerCase()) && /^var\(--ag[0-5]b\)$/.test(c)), `[${tag}] UI-119: every live claim has its profile badge: ${JSON.stringify(ag)}`);
+		{ // UI-119 + UI-122: a claimed card shows the robot glyph on its profile's tint before the agent's name (robot = agent, tint = profile)
+			const ag = await page.evaluate(() => [...document.querySelectorAll('#board .card .liv .who')].map((w) => { const b = w.querySelector('.agi'); return [!!b?.querySelector('svg.gl'), (b?.textContent || '').trim(), w.textContent.trim(), b?.style.getPropertyValue('--agb'), b?.title]; }));
+			ok(ag.length && ag.every(([svg, txt, n, c, t]) => svg && !txt && n && /^var\(--ag[0-5]b\)$/.test(c) && /^AI agent · profile /.test(t)), `[${tag}] UI-122: every live claim has its robot badge on the profile tint: ${JSON.stringify(ag)}`);
 		}
 		ok(!(await page.locator('#strip, #working, #sub, #kbHint').count()), `[${tag}] strip, Working now, subtitle and the shortcuts link are gone`);
 		ok(/^Agents · \d+ live$/.test(await page.locator('#agBtn').innerText()), `[${tag}] Agents button counts live agents`);

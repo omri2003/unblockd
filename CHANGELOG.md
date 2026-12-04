@@ -4,7 +4,7 @@
 
 ### Added
 - On a phone the tickets start near the top: one header row (board, Needs you, +, ⋯), the views on the next, and search, Filters and Next up on one bar row. Ask AI, Agents (with its live count), Settings and Columns / List live in ⋯ (UI-12).
-- A card that an agent works on shows a small tinted badge with its profile's initial before the agent's name, the same colour for every worker of one profile (UI-119).
+- A card that an agent works on shows the robot icon on a small tint before the agent's name, the tint picked by its profile, the same colour for every worker of one profile (UI-119).
 - A ticket that just finished gets a short jade tick on its Done card (at most 3 at once; none with reduced motion) (UI-121).
 - Fold an epic: the chip under a parent's card (or `z`) folds its parts off the board into the card. The folded card shows one sheet per part peeking out on the right, coloured by state (at most 8: a big epic's sheets split by each state's share), a state bar with the percentages, the counts, and a "needs you" badge when a part waits on a person. A search or filter still shows the parts; each browser remembers what you folded per board (UI-100).
 - GitLab merge requests work like GitHub PRs: a ticket's result shows an `MR !N` pill (GitLab icon) whose changed files link to their diff in the MR, and with `GITLAB_TOKEN` set the server shows the MR's state and pipeline jobs and moves a ticket in review to done when its MR merges. `UNBLOCKD_GITLAB_URL` points at a self-managed GitLab (default gitlab.com); the token is only sent there.
