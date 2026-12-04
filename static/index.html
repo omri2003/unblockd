@@ -849,7 +849,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 .card.claimed{outline-width:1.5px;outline-offset:-1.5px;background-image:linear-gradient(to bottom,color-mix(in srgb,var(--amber) 6%,transparent),transparent 55%)}
 /* 7d phone: search gets row 1, the rest share row 2 */
 @media (max-width:600px){.bar .qw{flex:1 1 100%} .bar>#nextBtn{margin-left:auto} header .hdr>#newBtn{flex:1 1 0} header .hdr>#chatBtn,header .hdr>#apanel{flex:0 0 auto}}
-.agi{display:inline-grid;place-items:center;flex:none;width:18px;height:18px;border-radius:6px;font-size:.68rem;font-weight:800;line-height:1;background:var(--agb);color:var(--agf);margin-right:5px} /* UI-119: the profile's initial, its hue from the profile name; the name itself always follows */
+.agi{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;border-radius:6px;line-height:1;background:var(--agb);color:var(--agf);margin-right:5px} .agi .gl{width:13px;height:13px;margin:0} /* UI-119 + UI-122: the robot glyph on the profile's tint, its hue from the profile name; the name itself always follows */
 /* UI-121: a card that a poll brought to Done: a jade ring and tick, 0.2 s in, held, 0.2 s out (1.4 s in all; --jd = time already spent, so a re-render never restarts it) */
 .card.justdone{animation:jd-ring 1.4s ease-out var(--jd,0s) both} .card.justdone .dl1>:not(.tid){animation:jd-hide 1.4s linear var(--jd,0s) both}
 .dtk{position:absolute;right:10px;top:50%;width:30px;height:30px;border-radius:50%;background:var(--jade);color:var(--surface);display:grid;place-items:center;box-shadow:0 0 0 6px color-mix(in srgb,var(--jade) 22%,transparent);animation:jd-tick 1.4s ease-out var(--jd,0s) both;pointer-events:none}
@@ -1473,7 +1473,7 @@ function foldUi(t){ // {cls, attrs, badge, bar, html} for a parent card on the c
 const quietOwner=t=>!!t.owner&&t.owner===CFG.default_owner&&!HUMAN.has(t.owner); // UI-120: a card leaves out the board's default AI owner (the drawer and List view keep it); a person always shows
 const agProf=c=>c.profile||String(c.agent||'').replace(/-\d+$/,''); // backend-1 and backend-2 share backend's badge
 const agHue=n=>{let h=0;for(const ch of n)h=(h*31+ch.charCodeAt(0))>>>0;return h%6;};
-const agBadge=c=>{const n=agProf(c);return n?`<span class="agi" style="--agb:var(--ag${agHue(n)}b);--agf:var(--ag${agHue(n)}f)" title="Profile ${esc(n)}" aria-hidden="true">${esc(n[0].toUpperCase())}</span>`:glyph('agent');};
+const agBadge=c=>{const n=agProf(c);return n?`<span class="agi" style="--agb:var(--ag${agHue(n)}b);--agf:var(--ag${agHue(n)}f)" title="AI agent · profile ${esc(n)}" aria-hidden="true">${glyph('agent')}</span>`:glyph('agent');}; // UI-122: the robot says it is an agent, the tint which profile
 function card(t){
   const s=t.effective_status; let why='';
   const onp=BV.mode==='paths'&&!BV.M.has(t.id),dm=BV.mode==='dim'&&!BV.M.has(t.id),fu=foldUi(t);
