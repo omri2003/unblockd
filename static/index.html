@@ -19,6 +19,9 @@
   --jade:light-dark(#2A7864,#64B79E); --jade-soft:light-dark(#D2E5DC,#1D372F); --cinnabar:light-dark(#B1402E,#E27A66);
   --amber:light-dark(#8F6410,#D8A645); --amber-soft:light-dark(#F1E5C8,#352B17);
   --slate:light-dark(#4F5F7A,#9DB0D3); --slate-soft:light-dark(#DDE3EE,#232C3B);
+  --ag0b:light-dark(#DCEAF7,#1D3349); --ag0f:light-dark(#1F4F82,#9CC6F0); --ag1b:light-dark(#EEE2F5,#33243D); --ag1f:light-dark(#6A3D80,#D7B3EA); /* UI-119: agent badges, one hue per profile */
+  --ag2b:light-dark(#D9F0EA,#16352E); --ag2f:light-dark(#1D6150,#8FD6C1); --ag3b:light-dark(#F8E6D6,#3D2A1A); --ag3f:light-dark(#8A4A16,#EDB88A);
+  --ag4b:light-dark(#F7DFE6,#3C1F29); --ag4f:light-dark(#8E2F4E,#EFA6BF); --ag5b:light-dark(#E8EBD3,#2E3218); --ag5f:light-dark(#545C17,#CBD58C);
   --plum:light-dark(#7B4A8C,#C39AD3); --plum-soft:light-dark(#E8DCEE,#2D2037); /* Review column (boards with review=true) */
   /* pillar colours (--p-<key>) are generated from the config in applyConfig(); --p-other = no pillar */
   --p-other:var(--line);
@@ -845,7 +848,26 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 @keyframes ripple{from{transform:scale(1);opacity:.5}to{transform:scale(2.6);opacity:0}}
 .card.claimed{outline-width:1.5px;outline-offset:-1.5px;background-image:linear-gradient(to bottom,color-mix(in srgb,var(--amber) 6%,transparent),transparent 55%)}
 /* 7d phone: search gets row 1, the rest share row 2 */
-@media (max-width:600px){.bar .qw{flex:1 1 100%} .bar>#nextBtn{margin-left:auto} header .hdr>#newBtn{flex:1 1 0} header .hdr>#chatBtn,header .hdr>#apanel{flex:0 0 auto}} /* UI-92: Ask and Agents take their own width, so 'Agents · N live' stays whole; New ticket takes the rest */
+@media (max-width:600px){.bar .qw{flex:1 1 100%} .bar>#nextBtn{margin-left:auto} header .hdr>#newBtn{flex:1 1 0} header .hdr>#chatBtn,header .hdr>#apanel{flex:0 0 auto}}
+.agi{display:inline-grid;place-items:center;flex:none;width:18px;height:18px;border-radius:6px;font-size:.68rem;font-weight:800;line-height:1;background:var(--agb);color:var(--agf);margin-right:5px} /* UI-119: the profile's initial, its hue from the profile name; the name itself always follows */
+/* UI-121: a card that a poll brought to Done: a jade ring and tick, 0.2 s in, held, 0.2 s out (1.4 s in all; --jd = time already spent, so a re-render never restarts it) */
+.card.justdone{animation:jd-ring 1.4s ease-out var(--jd,0s) both} .card.justdone .dl1>:not(.tid){animation:jd-hide 1.4s linear var(--jd,0s) both}
+.dtk{position:absolute;right:10px;top:50%;width:30px;height:30px;border-radius:50%;background:var(--jade);color:var(--surface);display:grid;place-items:center;box-shadow:0 0 0 6px color-mix(in srgb,var(--jade) 22%,transparent);animation:jd-tick 1.4s ease-out var(--jd,0s) both;pointer-events:none}
+@keyframes jd-ring{0%,86%{box-shadow:0 0 0 2px var(--jade),var(--sh2)}100%{box-shadow:var(--sh1)}} @keyframes jd-hide{0%,86%{opacity:0}100%{opacity:1}}
+@keyframes jd-tick{0%{opacity:0;transform:translateY(-50%) scale(.6)}14%,86%{opacity:1;transform:translateY(-50%) scale(1)}100%{opacity:0;transform:translateY(-50%) scale(1)}}
+#mpanel,.fpanel .ficon{display:none} #mbody{display:grid;gap:4px;padding:8px} #mbody .mi{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:44px;padding:0 12px;border:0;border-radius:var(--r);background:none;font:inherit;font-weight:650;color:var(--ink);text-align:left;cursor:pointer} #mbody .mi:hover,#mbody .mi:focus-visible{background:var(--sunk)} #mbody .mi kbd{font-weight:500} #mbody .mh{margin:6px 12px 0;font-size:.75rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)} #mbody .mseg{margin:2px 8px 4px;justify-content:flex-start}
+@media (max-width:600px){ /* UI-12: on a phone the tickets start near the top: title, Needs you, + and ⋯ on one row, the views on the next, search + Filters + Next up on one bar row; Ask AI, Agents, Settings and Columns / List live in ⋯ */
+  header{gap:8px} header .trow,header .hdr{display:contents} header .logo{order:1;font-size:0;gap:0;margin:0}
+  header #bpanel{order:2;flex:1 1 0;min-width:0;position:static} header #bsum{max-width:100%} header #appTitle{font-size:1.2rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  header #needsBadge{order:3;margin-left:0} header .hdr>#newBtn{order:4;flex:0 0 auto;min-width:44px;padding:0 12px;font-size:0} header #newBtn::before{content:'+';font-size:1.4rem;font-weight:700;line-height:1}
+  header #mpanel{display:block;order:5;position:static} header #mSum{min-width:44px;padding:0 12px;font-size:1.1rem;font-weight:800}
+  header #viewSeg{order:6;flex:1 1 100%} header #viewSeg .vico{flex:1 1 auto;justify-content:center} header #viewSeg .vico[aria-pressed="true"]{flex:0 0 auto}
+  header #chatBtn,header #kbBtn,header #apanel>summary,header #spanel>summary{display:none} header #apanel,header #spanel{order:7;position:static;flex:0 0 0;width:0;height:0;overflow:visible}
+  header :is(#apanel,#spanel,#mpanel) .sbody{left:0;right:0;width:auto}
+  .bar{padding-top:2px} .bar .qw{flex:1 1 0} .bar>#nextBtn{margin-left:0} #layoutSeg{display:none!important} .bar #pills:empty{display:none} .bar #pills{flex:1 1 100%}
+  .fpanel .ficon{display:block} .fpanel .fl{display:none} .bar .fpanel summary{min-width:44px;padding:8px 12px;display:inline-flex;align-items:center;gap:6px}
+  #board .col.active:not(.done) .colhead{display:none} /* the tab above already says the column and its count */
+} /* UI-92: Ask and Agents take their own width, so 'Agents · N live' stays whole; New ticket takes the rest */
 /* motion (UI-REFERENCE.md "Motion"): slidePill() puts one .ind behind the pressed button of a segmented control; labels in #viewSeg open with 0fr -> 1fr */
 .sl{position:relative}
 .sl>:not(.ind){position:relative;z-index:1;transition:color .18s ease-out}
@@ -855,13 +877,13 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 .vl{display:grid;grid-template-columns:0fr;opacity:0;transition:grid-template-columns .2s ease-out,margin-left .2s ease-out,opacity .15s ease-out} .vl>span{overflow:hidden;white-space:nowrap}
 .vico[aria-pressed="true"] .vl{grid-template-columns:1fr;margin-left:6px;opacity:1}
 @media (prefers-reduced-motion:no-preference){::view-transition-old(root),::view-transition-new(root){animation-duration:.15s;animation-timing-function:ease-out}}
-@media (prefers-reduced-motion:reduce){.dhow>summary::before{transition:none} .ld i,.topbar::before{animation:none} .topbar::before{width:100%;opacity:.55} .dcard{transition:none} body.peek .wrap{transition:none} .rmrow .chev{transition:none} .dg-sx .chev{transition:none} .pulse,.card.flash,.toast,.dots::after{animation:none} .eg,.mc,.mapin,.mapin.anim,.mapin.rs .mc,.btn,.card,.rmi,.nbadge,.vico,.links button,.qa input{transition:none} .card:hover,.btn:active,.nbadge:active,.vico:active,.card:active,.rmi:active,.links button:active{transform:none} aside,.fbody,.ovm,.mvm,.cmdk{animation:none} .liv .pulse::after{display:none} .ind,.ind.go,.vl,.sl>*,.nx-body,.nx-more,.nexttog .chev,.dg-body,.digest .chev,.dchev .chev{transition:none}}
+@media (prefers-reduced-motion:reduce){.card.justdone,.card.justdone .dl1>*,.dtk{animation:none} .dtk{display:none} .dhow>summary::before{transition:none} .ld i,.topbar::before{animation:none} .topbar::before{width:100%;opacity:.55} .dcard{transition:none} body.peek .wrap{transition:none} .rmrow .chev{transition:none} .dg-sx .chev{transition:none} .pulse,.card.flash,.toast,.dots::after{animation:none} .eg,.mc,.mapin,.mapin.anim,.mapin.rs .mc,.btn,.card,.rmi,.nbadge,.vico,.links button,.qa input{transition:none} .card:hover,.btn:active,.nbadge:active,.vico:active,.card:active,.rmi:active,.links button:active{transform:none} aside,.fbody,.ovm,.mvm,.cmdk{animation:none} .liv .pulse::after{display:none} .ind,.ind.go,.vl,.sl>*,.nx-body,.nx-more,.nexttog .chev,.dg-body,.digest .chev,.dchev .chev{transition:none}}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <div class="trow"><div class="logo"><i class="mark" aria-hidden="true"></i>unblockd</div><details class="spanel" id="bpanel"><summary id="bsum" title="Switch board (B)"><h1 id="appTitle">Tickets</h1><i class="chev" aria-hidden="true"></i></summary><div class="fbody sbody" id="bbody"></div></details><div class="vico-g" id="viewSeg" role="group" aria-label="View"></div><button type="button" class="nbadge" id="needsBadge" hidden title="Needs you (i)" aria-label="Needs you"></button></div>
+    <div class="trow"><div class="logo"><i class="mark" aria-hidden="true"></i>unblockd</div><details class="spanel" id="bpanel"><summary id="bsum" title="Switch board (B)"><h1 id="appTitle">Tickets</h1><i class="chev" aria-hidden="true"></i></summary><div class="fbody sbody" id="bbody"></div></details><div class="vico-g" id="viewSeg" role="group" aria-label="View"></div><button type="button" class="nbadge" id="needsBadge" hidden title="Needs you (i)" aria-label="Needs you"></button><details class="spanel" id="mpanel"><summary class="btn ghost" id="mSum" aria-label="More: Ask AI, Agents, Settings, layout" title="More">⋯</summary><div class="fbody sbody" id="mbody"></div></details></div>
     <div class="hdr"><button class="btn ghost" id="chatBtn" type="button" title="Ask AI about this board (c)" aria-label="Ask AI about this board">Ask AI</button><button class="btn" id="newBtn" type="button" title="New ticket (n)">New ticket</button><details class="spanel" id="apanel"><summary class="btn ghost" id="agBtn" title="Agent stats: per-profile cycle times from the activity log">Agents</summary><div class="fbody sbody" id="abody"></div></details><details class="spanel" id="spanel"><summary class="btn ghost q" aria-label="Settings" title="Settings (this browser). t cycles the theme">⚙</summary><div class="fbody sbody" id="sbody">
       <div class="seg" id="setTheme" data-l="Theme" role="group" aria-label="Theme"></div>
       <div class="seg" id="setDensity" data-l="Density" role="group" aria-label="Density"></div>
@@ -872,7 +894,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
   </header>
   <div class="bar" id="bar" role="search">
     <div class="qw"><input type="search" id="q" placeholder="Search, an ID, or /regex/" title="Search (/). Words, an ID like BUG-10 (Enter opens it), or a regex like /^CMB-|BUG-10/" data-tip="Search (/). Words, an ID like BUG-10 (Enter opens it), or a regex like /^CMB-|BUG-10/" aria-label="Search tickets" aria-describedby="qn" enterkeyhint="go"><span class="qn" id="qn" aria-live="polite" hidden></span></div>
-    <details class="fpanel" id="fpanel"><summary class="btn ghost">Filters <b class="fcount" id="fcount" hidden></b></summary>
+    <details class="fpanel" id="fpanel"><summary class="btn ghost" aria-label="Filters"><svg class="ficon" viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M4.5 8h7M7 12h2"/></svg><span class="fl">Filters</span> <b class="fcount" id="fcount" hidden></b></summary>
       <div class="fbody" id="fbody">
         <div class="seg" id="pillarSeg" data-l="Pillar" title="Pillar: the kind of work (one per ticket: prefix, colour, which agent)"></div>
         <div class="seg" id="compSeg" data-l="Component" title="Component: the parts of the system it changes (can be several)" hidden></div>
@@ -1107,6 +1129,7 @@ function toast(msg,{err,undo}={}){ // one aria-live region (#toasts); ~4s, error
   setTimeout(()=>el.remove(),err||msg.nodeType?6000:4000);
 }
 const flash=new Map(); // ticket id -> when it became ready, for the board's one-time highlight
+const justDone=new Map(); // UI-121: ticket id -> when a poll brought it to done (at most 3 per poll), for its Done card's tick
 // Ticket picker (blocked_by in the edit form, Parent in the bulk bar): only tickets on this board can be chosen, so no free-text id is ever submitted.
 // multi: chips (.pc) are the value, read with pickIds(). single: choosing calls bulk('parent', id|'-') and keeps no chips.
 const pickChip=(id,l=id)=>`<span class="pc" data-id="${esc(id)}">${esc(l)}<button type="button" data-pkrm aria-label="Remove ${esc(l)}">×</button></span>`;
@@ -1234,7 +1257,7 @@ function paintBeats(){ // the liveness line (time + lease bar) of every card, an
   tickAges(); if(openId&&!editing&&!$('drawer').hidden&&BY.has(openId)&&!paint) showTicket(openId,true);
 }
 let DATA=false, live=false, DROP=null; // DATA: true only while paint() renders fresh ticket data (not the first paint: `live`). Only those renders animate (cards slide, Needs rows fade); a filter, search, group, view or board change just redraws. DROP: where the last drag ended, so that card slides from the pointer
-const MENUS='.mv[open],.ovf[open],#fpanel[open],#spanel[open],#apanel[open],#bpanel[open],#gmore[open]'; // the popovers: at most one is open at a time
+const MENUS='.mv[open],.ovf[open],#fpanel[open],#spanel[open],#apanel[open],#bpanel[open],#gmore[open],#mpanel[open]'; // the popovers: at most one is open at a time
 const menuBusy=()=>!!document.querySelector(MENUS);
 const closeMenus=keep=>document.querySelectorAll(MENUS).forEach(d=>d.contains(keep)||(d.open=false)); // all of them, except the one holding `keep`
 const flushPaint=()=>setTimeout(()=>{ if(paint&&!menuBusy()) paint(); });
@@ -1242,6 +1265,7 @@ const flushPaint=()=>setTimeout(()=>{ if(paint&&!menuBusy()) paint(); });
 // A ticket just turned done: its outgoing edges fade solid -> dashed, and whatever it unblocked pulses once.
 function noteFinished(prev){
   const done=new Set(T.filter(t=>t.status==='done'&&prev.get(t.id)&&prev.get(t.id).status!=='done').map(t=>t.id)); if(!done.size) return;
+  for(const id of [...done].slice(0,3)) justDone.set(id,Date.now()); setTimeout(()=>{for(const [id,t0] of justDone) if(Date.now()-t0>1500) justDone.delete(id);},1600); // UI-121: noteFinished runs only on a poll's data (never first paint) and not under reduced motion
   const now=performance.now();
   for(const id of done) G.anims.push({type:'fade',id,t0:now,dur:600});
   for(const t of T){const p=prev.get(t.id); if(p&&p.effective_status==='pending'&&t.effective_status==='todo'&&t.blocked_by.some(b=>done.has(b))){
@@ -1446,6 +1470,10 @@ function foldUi(t){ // {cls, attrs, badge, bar, html} for a parent card on the c
   const bar=`<span class="prog pst" title="${esc(f.n+' parts: '+f.words)}"><i>${f.ks.map(k=>`<b class="b-${k}" style="width:${100*f.c[k]/f.n}%${k==='todo'?';background:transparent':''}"></b>`).join('')}</i>${f.c.done||0}/${f.n}</span>`;
   return {cls:' fold',attrs:` style="--fr:${R}px"`,badge,bar,html:sh+chip};
 }
+const quietOwner=t=>!!t.owner&&t.owner===CFG.default_owner&&!HUMAN.has(t.owner); // UI-120: a card leaves out the board's default AI owner (the drawer and List view keep it); a person always shows
+const agProf=c=>c.profile||String(c.agent||'').replace(/-\d+$/,''); // backend-1 and backend-2 share backend's badge
+const agHue=n=>{let h=0;for(const ch of n)h=(h*31+ch.charCodeAt(0))>>>0;return h%6;};
+const agBadge=c=>{const n=agProf(c);return n?`<span class="agi" style="--agb:var(--ag${agHue(n)}b);--agf:var(--ag${agHue(n)}f)" title="Profile ${esc(n)}" aria-hidden="true">${esc(n[0].toUpperCase())}</span>`:glyph('agent');};
 function card(t){
   const s=t.effective_status; let why='';
   const onp=BV.mode==='paths'&&!BV.M.has(t.id),dm=BV.mode==='dim'&&!BV.M.has(t.id),fu=foldUi(t);
@@ -1464,8 +1492,9 @@ function card(t){
   const pc=PILLARS.includes(t.pillar)?' '+pk(t.pillar):'',fl=flash.get(t.id);
   const cls=(t.priority==='P0'&&s!=='done'?' p0':'')+(s==='pending'?' blocked':'')+(t.claim?' claimed':'');
   const ask=t.waiting_on&&t.asked_by&&s!=='done'; // UI-96: an agent's question shows on its card (hand-parked cards keep their Parked line)
-  if(s==='done') return `<div class="cw dc"><button type="button" class="card dc${pc}${SEL.has(t.id)?' sel':''}${onp?' onpath':''}${dm?' dimmed':''}" draggable="true" data-open="${esc(t.id)}" title="${esc(t.title+(t.result&&doneTip(t.result)?' · '+doneTip(t.result):'')+(t.unreported?' · closed '+t.updated:''))}"><span class="dl1"><span class="tid">${esc(t.id)}</span>${t.unreported?'<span class="unr" title="Finished without a summary: open it to add what changed">no summary</span>':meta[0]}</span><span class="ttl">${inline(t.title)}</span></button>${mvMenu(t)}</div>`; // UI-90: id + age (or the no summary mark) on line 1, the title on its own line (2-line clamp), for every done card
-  return `<div class="cw${fu?.cls||''}"${fu?.attrs||''}><button type="button" class="card${pc}${cls}${fl?' flash':''}${SEL.has(t.id)?' sel':''}${onp?' onpath':''}${dm?' dimmed':''}"${fl?` style="animation-delay:-${Date.now()-fl}ms"`:''} draggable="true" data-open="${esc(t.id)}" title="${ask?esc(t.asked_by+' asks: '+t.waiting_on):s==='todo'?'Score '+t.score+' (priority x tickets unblocked)':s==='done'&&t.result?esc(doneTip(t.result)):''}">${fu?.badge||''}${why}<span class="top"><span class="tid">${esc(t.id)}</span>${t.priority?`<span class="seal ${t.priority.toLowerCase()}">${t.priority}</span>`:''}${ownHtml(t.owner)}</span><span class="ttl" title="${esc(t.title)}">${inline(t.title)}</span>${ask?`<span class="askq">${esc(t.waiting_on)}</span>`:''}${meta.length?`<span class="meta">${meta.join('')}</span>`:''}${t.claim?`<span class="liv"><span class="who">${glyph('agent')}${esc(t.claim.agent)}${t.claim.principal?' for '+esc(t.claim.principal):''}</span><span class="st"><i class="pulse" aria-hidden="true"></i>${glyph('clock')}<time data-hb="${esc(t.claim.heartbeat_at)}"${t.claim.expires_at?` data-exp="${esc(t.claim.expires_at)}"`:''}${t.claim.until?` data-until="${esc(t.claim.until)}"`:''} data-ag="${esc(t.claim.agent)}"></time></span></span><span class="lbar" role="img"><i></i></span>`:''}${t.claim?.note?`<span class="wk">“${esc(t.claim.note)}”</span>`:''}${!t.claim&&onBr(t).length?brLine(onBr(t)[0]):''}${warn}</button>${mvMenu(t)}${fu?.html||''}</div>`;
+  const jd=s==='done'&&justDone.get(t.id);
+  if(s==='done') return `<div class="cw dc"><button type="button" class="card dc${pc}${SEL.has(t.id)?' sel':''}${onp?' onpath':''}${dm?' dimmed':''}${jd?' justdone':''}"${jd?` style="--jd:-${Date.now()-jd}ms"`:''} draggable="true" data-open="${esc(t.id)}" title="${esc(t.title+(t.result&&doneTip(t.result)?' · '+doneTip(t.result):'')+(t.unreported?' · closed '+t.updated:''))}"><span class="dl1"><span class="tid">${esc(t.id)}</span>${t.unreported?'<span class="unr" title="Finished without a summary: open it to add what changed">no summary</span>':meta[0]}</span><span class="ttl">${inline(t.title)}</span>${jd?'<span class="dtk" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg></span>':''}</button>${mvMenu(t)}</div>`; // UI-90: id + age (or the no summary mark) on line 1, the title on its own line (2-line clamp), for every done card
+  return `<div class="cw${fu?.cls||''}"${fu?.attrs||''}><button type="button" class="card${pc}${cls}${fl?' flash':''}${SEL.has(t.id)?' sel':''}${onp?' onpath':''}${dm?' dimmed':''}"${fl?` style="animation-delay:-${Date.now()-fl}ms"`:''} draggable="true" data-open="${esc(t.id)}" title="${ask?esc(t.asked_by+' asks: '+t.waiting_on):s==='todo'?'Score '+t.score+' (priority x tickets unblocked)':s==='done'&&t.result?esc(doneTip(t.result)):''}">${fu?.badge||''}${why}<span class="top"><span class="tid">${esc(t.id)}</span>${t.priority?`<span class="seal ${t.priority.toLowerCase()}">${t.priority}</span>`:''}${(quietOwner(t)?'':ownHtml(t.owner))}</span><span class="ttl" title="${esc(t.title)}">${inline(t.title)}</span>${ask?`<span class="askq">${esc(t.waiting_on)}</span>`:''}${meta.length?`<span class="meta">${meta.join('')}</span>`:''}${t.claim?`<span class="liv"><span class="who">${agBadge(t.claim)}${esc(t.claim.agent)}${t.claim.principal?' for '+esc(t.claim.principal):''}</span><span class="st"><i class="pulse" aria-hidden="true"></i>${glyph('clock')}<time data-hb="${esc(t.claim.heartbeat_at)}"${t.claim.expires_at?` data-exp="${esc(t.claim.expires_at)}"`:''}${t.claim.until?` data-until="${esc(t.claim.until)}"`:''} data-ag="${esc(t.claim.agent)}"></time></span></span><span class="lbar" role="img"><i></i></span>`:''}${t.claim?.note?`<span class="wk">“${esc(t.claim.note)}”</span>`:''}${!t.claim&&onBr(t).length?brLine(onBr(t)[0]):''}${warn}</button>${mvMenu(t)}${fu?.html||''}</div>`;
 }
 function renderBulk(){ // rebuilt only when the selection changes or after an edit (never by the poll: it would eat a half-typed tag)
   const el=$('bulk'),n=SEL.size; el.hidden=!n; document.body.classList.toggle('hasbulk',!!n); if(!n){el.innerHTML='';return;}
@@ -2019,7 +2048,7 @@ function renderBoard(){
 
 // ---------- drawer ----------
 let lastFocus=null;
-function openDrawer(html,keepScroll){document.body.classList.remove('peek');const d=$('drawer'),np=!$('npanel').hidden,ch=!$('chat').hidden&&$('chat').contains(document.activeElement);if(np)closeNeeds(true);if(!$('chat').hidden)closeChat(true);if(d.hidden)lastFocus=np?$('needsBadge'):ch?$('chatBtn'):document.activeElement;const y=d.scrollTop;keepFocus(()=>{d.innerHTML=html;});d.hidden=false;$('scrim').hidden=false;slideAll(d);d.scrollTop=keepScroll?y:0;if(!keepScroll)d.querySelector('[data-close]')?.focus();}
+function openDrawer(html,keepScroll){document.body.classList.remove('peek');const d=$('drawer'),np=!$('npanel').hidden,ch=!$('chat').hidden&&$('chat').contains(document.activeElement);if(np)closeNeeds(true);if(!$('chat').hidden)closeChat(true);if(d.hidden)lastFocus=np?$('needsBadge'):ch?askBtn():document.activeElement;const y=d.scrollTop;keepFocus(()=>{d.innerHTML=html;});d.hidden=false;$('scrim').hidden=false;slideAll(d);d.scrollTop=keepScroll?y:0;if(!keepScroll)d.querySelector('[data-close]')?.focus();}
 function closeDrawer(){if(MV.pan&&openId==null)mapClear(true);SPLIT=null;$('drawer').hidden=true;$('scrim').hidden=true;document.body.classList.remove('peek');openId=null;markCur();editing=false;if(location.hash)history.replaceState(null,'',location.pathname+location.search);lastFocus?.focus?.();}
 function linkList(ids){
   if(!ids.length) return '<p class="none">None</p>';
@@ -2111,7 +2140,7 @@ function showTicket(id,refresh){
     <div class="srow"><div class="segc" role="group" aria-label="Status" data-pk="${esc(t.id)}">${chipsHtml(COLS.filter(c=>c[0]!=='pending'),t.status,'setstatus')}</div>${ownHtml(t.owner)}${s!==t.status?`<span class="status ${s}">shows as ${NAME[s]}</span>`:''}${why?`<span class="why">${esc(why)}</span>`:''}</div>
     <dl class="props">${dm.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>
     ${(t.status!=='done'&&((t.missing_blockers||[]).length||(t.stale_days!=null&&t.stale_days>=STALE)))?`<div class="dwarn">${(t.missing_blockers||[]).length?`<span class="miss">Missing blocker: ${esc(t.missing_blockers.join(', '))}</span>`:''}${t.stale_days>=STALE?`<span class="stale">No update for ${t.stale_days} days</span>`:''}</div>`:''}
-    ${t.claim?`<div class="wk" style="font-size:.9rem"><i class="pulse" aria-hidden="true"></i><span>${esc(t.claim.agent)}${t.claim.principal?' for '+esc(t.claim.principal):''} is working on this (since ${esc(ago(t.claim.claimed_at))}, last heard ${esc(ago(t.claim.heartbeat_at))})${t.claim.until?` <span class="bz" data-bz="${esc(t.id)}" hidden>${glyph('clock')}<span></span></span>`:''}${t.claim.note?`: “${esc(t.claim.note)}”`:''}</span></div>`:''}
+    ${t.claim?`<div class="wk" style="font-size:.9rem"><i class="pulse" aria-hidden="true"></i><span>${agBadge(t.claim)}${esc(t.claim.agent)}${t.claim.principal?' for '+esc(t.claim.principal):''} is working on this (since ${esc(ago(t.claim.claimed_at))}, last heard ${esc(ago(t.claim.heartbeat_at))})${t.claim.until?` <span class="bz" data-bz="${esc(t.id)}" hidden>${glyph('clock')}<span></span></span>`:''}${t.claim.note?`: “${esc(t.claim.note)}”`:''}</span></div>`:''}
     ${SPLIT===t.id?splitForm(t):''}
     ${t.proposed_by?`<h3>Proposal</h3><p class="nd-q">${esc(t.proposed_by)} suggested this ticket. It is not ready, and no agent can claim it, until you accept it. Rejecting deletes it.</p><form class="nd-f" data-nform="drop" ${DB}><button type="button" class="btn sm" data-accept ${DB}>Accept</button>${draftField('x:'+curBoard()+'/'+t.id,'','Reject reason (optional)…','textarea')}<button class="btn ghost sm" type="submit">Reject</button></form>`:''}
     ${t.waiting_on&&!t.asked_by?`<h3>Parked</h3><p class="nd-q">${esc(t.waiting_on)}</p><button type="button" class="btn sm" data-resume="${esc(t.id)}">Clear / resume</button>`:''}
@@ -2249,6 +2278,7 @@ document.addEventListener('click',async e=>{
   const g=s=>e.target.closest(s); let b;
   closeMenus(e.target);
   if(b=g('#board [data-fold]')){toggleFold(b.dataset.fold);return;} // UI-100
+  if(b=g('#mbody [data-more]')){moreAct(b.dataset.more);return;} // UI-12
   if(b=g('[data-aptab]')){AP.tab=b.dataset.aptab;store.set('agentTab',AP.tab);if(AP.tab==='tools'&&!AP.tl)loadTools();renderAgents();return;}
   if(b=g('[data-tb]')){const d=tdraft(),t=b.dataset.t;d.base=d.base.includes(t)?d.base.filter(x=>x!==t):[...d.base,t];for(const c of Object.values(d.profiles)){c.tools=c.tools.filter(x=>!d.base.includes(x));c.tools_off=c.tools_off.filter(x=>d.base.includes(x));}renderAgents();return;}
   if(b=g('[data-tp]')){const c=tdraft().profiles[b.dataset.tp],t=b.dataset.t,inBase=AP.draft.base.includes(t);if(inBase)c.tools_off=c.tools_off.includes(t)?c.tools_off.filter(x=>x!==t):[...c.tools_off,t];else c.tools=c.tools.includes(t)?c.tools.filter(x=>x!==t):[...c.tools,t];renderAgents();return;}
@@ -2368,6 +2398,12 @@ async function moveTo(id,to,undoable=true){
   }catch(er){ toast('Move failed: '+er.message,{err:1}); load(true); }
 }
 document.addEventListener('keydown',e=>{ if(e.key==='Enter'&&e.target.matches?.('.qa-t,.qa-p')){e.preventDefault();quickAdd(e.target.form,e.shiftKey);} }); // two fields = no implicit submit, so Enter is handled here
+function renderMore(){ // UI-12: the phone's ⋯ menu, filled when it opens (Agents carries the live count, like its desktop button)
+  const lay=state.view==='board'?`<div class="mh">Board layout</div><div class="seg mseg" role="group" aria-label="Layout">${[['cols','Columns'],['list','List']].map(([v,l])=>`<button type="button" class="chip" data-more="${v}" aria-pressed="${state.layout===v}">${l}</button>`).join('')}</div>`:'';
+  $('mbody').innerHTML=`<button type="button" class="mi" data-more="chat">Ask AI <kbd>c</kbd></button><button type="button" class="mi" data-more="agents">${esc($('agBtn').textContent)}</button><button type="button" class="mi" data-more="settings">Settings</button>${lay}`;
+}
+function moreAct(k){ $('mpanel').open=false; if(k==='chat') $('chatBtn').click(); else if(k==='agents') $('apanel').open=true; else if(k==='settings') $('spanel').open=true; else document.querySelector(`#layoutSeg [data-layout="${k}"]`)?.click(); }
+document.addEventListener('toggle',e=>{ if(e.target.id==='mpanel'&&e.target.open) renderMore(); },true);
 document.addEventListener('toggle',e=>{ // toggle doesn't bubble: capture. Remember the knowledge fold; keep the panels inside the viewport; flush a deferred paint
   const d=e.target;
   if(d.id==='kn'&&BY.get(openId)?.status!=='review') store.set('knOpen',d.open);
@@ -3773,9 +3809,10 @@ async function openChat(prefill){ // one right-hand panel at a time (UI-58): the
   renderChat();
   const i=$('cin');if(prefill){i.value=prefill+(i.value?' '+i.value:'');}i.focus();i.setSelectionRange(i.value.length,i.value.length);
 }
+const askBtn=()=>$('chatBtn').offsetParent!==null?$('chatBtn'):$('mSum'); // UI-12: on a phone Ask AI lives in ⋯, so focus goes back there
 function closeChat(quiet){ // quiet: the drawer or Needs you is taking over and places the focus itself
   const had=$('chat').contains(document.activeElement);$('chat').hidden=true;document.body.classList.remove('chat-open');store.set('chatOpen',false);hideAc();
-  if(!quiet&&had) (chatFocus?.isConnected&&chatFocus.offsetParent!==null&&!$('chat').contains(chatFocus)?chatFocus:$('chatBtn')).focus?.();
+  if(!quiet&&had) (chatFocus?.isConnected&&chatFocus.offsetParent!==null&&!$('chat').contains(chatFocus)?chatFocus:askBtn()).focus?.();
 }
 async function sendChat(){
   const text=$('cin').value.trim();if(!text||CH.busy)return;

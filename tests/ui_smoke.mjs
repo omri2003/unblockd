@@ -100,17 +100,23 @@ try {
 		const ok = (c, msg) => { if (!c) throw new Error(msg + (errs.length ? '\n  browser errors so far:\n  ' + errs.join('\n  ') : '')); };
 		page.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
 		page.on('console', (m) => m.type() === 'error' && errs.push('console.error: ' + m.text()));
+		const pill = async (sel) => { if (w <= 600 && await page.evaluate(() => document.getElementById('fpanel').open)) await page.click('#fpanel > summary'); await page.click(sel); }; // UI-12: on a phone the pills have their own row, which the open Filters panel covers by design (UI-25)
 		const visible = async (sel, what) => ok(await page.locator(sel).first().waitFor({ timeout: 3000 }).then(() => true, () => false), `[${tag}] ${what} (${sel}) not visible`);
 		const noOverflow = async (view) => { // panels animate in, so give it a moment to settle
 			await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth, null, { timeout: 1500 }).catch(() => {});
 			const sw = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
 			ok(sw[0] <= sw[1], `[${tag}] ${view}: horizontal overflow, scrollWidth ${sw[0]} > innerWidth ${sw[1]}`);
 		};
+		const sum = async (sel) => { // a header panel's summary; on a phone Settings and Agents open from the ⋯ menu (UI-12) and Esc closes them
+			if (w > 600 || !['#spanel', '#apanel'].includes(sel)) return page.click(`${sel} > summary`);
+			if (await page.evaluate((x) => document.querySelector(x).open, sel)) { await page.keyboard.press('Escape'); return page.waitForFunction((x) => !document.querySelector(x).open, sel); }
+			await page.click('#mSum'); await page.click(`#mbody [data-more="${sel === '#spanel' ? 'settings' : 'agents'}"]`); await page.waitForFunction((x) => document.querySelector(x).open, sel);
+		};
 		const toggle = async (sel, what) => { // open a <details> panel, check it, close it again
-			await page.click(`${sel} > summary`);
+			await sum(sel);
 			await visible(`${sel} .fbody`, what);
 			await noOverflow(what);
-			await page.click(`${sel} > summary`);
+			await sum(sel);
 		};
 		const settle = () => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)); // view cross-fade, map zoom: done (the endless live-dot pulse aside), instead of a fixed pause
 		const refresh = () => backOnTab(page); // what the 4 s poll does, without waiting for it
@@ -158,13 +164,26 @@ try {
 		ok(await page.locator('.col.doing .liv').count(), `[${tag}] claimed card liveness line missing (claim made via CLI)`);
 		ok(/^live · /.test(await page.locator('.col.doing .liv:not(.quiet) [data-hb]').first().innerText()), `[${tag}] a fresh claim should read "live ·"`);
 		ok(/ of \d+ min lease used/.test(await page.locator('.col.doing .lbar').first().getAttribute('aria-label')), `[${tag}] lease bar needs a label`);
-		ok(await page.locator('.col.doing .own svg').count() > 0, `[${tag}] owner shows a glyph`);
+		ok(await page.locator('#board .card .own svg').count() > 0, `[${tag}] owner shows a glyph`);
+		{ // UI-120: a card leaves out the board's default AI owner (here Claude: no default_owner = the first agent owner); a person owner always shows; the drawer keeps it
+			const ow = await page.evaluate(() => [...document.querySelectorAll('#board .card .own')].map((o) => o.textContent.trim()));
+			ok(!ow.includes('Claude') && ow.includes('Me'), `[${tag}] UI-120: cards hide the default AI owner, show people: ${JSON.stringify([...new Set(ow)])}`);
+		}
+		{ // UI-119: a claimed card shows its profile's initial in a tinted badge before the agent's name
+			const ag = await page.evaluate(() => [...document.querySelectorAll('#board .card .liv .who')].map((w) => [w.querySelector('.agi')?.textContent, w.textContent.trim(), w.querySelector('.agi')?.style.getPropertyValue('--agb')]));
+			ok(ag.length && ag.every(([i, n, c]) => i && n.slice(1).toLowerCase().startsWith(i.toLowerCase()) && /^var\(--ag[0-5]b\)$/.test(c)), `[${tag}] UI-119: every live claim has its profile badge: ${JSON.stringify(ag)}`);
+		}
 		ok(!(await page.locator('#strip, #working, #sub, #kbHint').count()), `[${tag}] strip, Working now, subtitle and the shortcuts link are gone`);
 		ok(/^Agents · \d+ live$/.test(await page.locator('#agBtn').innerText()), `[${tag}] Agents button counts live agents`);
 		{ // UI-92: the chat button reads Ask AI at every width (the tooltip and the name say what about); at 390px Agents keeps its whole live count and the count tabs sit on one line
 			ok((await page.locator('#chatBtn').innerText()) === 'Ask AI' && (await page.getAttribute('#chatBtn', 'title')) === 'Ask AI about this board (c)' && (await page.getAttribute('#chatBtn', 'aria-label')) === 'Ask AI about this board', `[${tag}] UI-92: the chat button reads Ask AI`);
-			if (w <= 600) {
-				ok(await page.locator('#agBtn').evaluate((e) => e.scrollWidth <= e.clientWidth), `[${tag}] UI-92: Agents · N live is cut at ${w}px`);
+			if (w <= 600) { // UI-12: on a phone Ask AI, Agents (with its live count), Settings and Columns / List sit in the ⋯ menu
+				ok(await page.locator('#chatBtn').isHidden() && await page.locator('#agBtn').isHidden() && await page.locator('#mSum').isVisible(), `[${tag}] UI-12: phone header keeps Ask AI and Agents in ⋯`);
+				await page.click('#mSum'); await page.waitForSelector('#mbody [data-more="agents"]');
+				const mi = await page.locator('#mbody .mi').allInnerTexts();
+				ok(mi[0].startsWith('Ask AI') && /^Agents · \d+ live$/.test(mi[1]) && mi[2] === 'Settings' && await page.locator('#mbody [data-more="list"]').count() === 1, `[${tag}] UI-12: ⋯ lists Ask AI, Agents · N live, Settings, layout: ${JSON.stringify(mi)}`);
+				await page.click('#mbody [data-more="agents"]'); await page.waitForFunction(() => document.getElementById('apanel').open && !document.getElementById('mpanel').open);
+				await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.getElementById('apanel').open);
 				const hs = await page.locator('#tabs .tab').evaluateAll((ts) => ts.map((t) => [t.textContent, Math.round(t.getBoundingClientRect().height)]));
 				ok(hs.length >= 4 && hs.every(([, h]) => h === hs[0][1]) && hs.some(([t]) => t.startsWith('Doing')) && await page.getAttribute('#tabs [data-tab="doing"]', 'aria-label') === 'In progress', `[${tag}] UI-92: count tabs on one line, In progress reads Doing: ${JSON.stringify(hs)}`);
 			}
@@ -246,6 +265,14 @@ try {
 			await page.keyboard.press('1'); await page.waitForFunction(() => document.querySelector('#drawer [data-setstatus="todo"]')?.getAttribute('aria-pressed') === 'true');
 			await page.keyboard.press('Escape');
 			await page.keyboard.press('?'); ok(/Assign it to me/.test(await page.locator('#kb').innerText()) && /Done; in Review, Approve/.test(await page.locator('#kb').innerText()), `[${tag}] UI-7: the ? sheet lists the verbs`); await page.keyboard.press('Escape');
+		}
+		if (w > 600) { // UI-121: a ticket a poll brings to Done gets a jade tick on its Done card (once; a reload shows none)
+			const tk = (await page.evaluate(() => fetch('/api/tickets').then((r) => r.json()))).find((t) => t.effective_status === 'todo' && !t.claim && !(t.children || []).length);
+			await page.evaluate((i) => fetch('/api/tickets/' + i, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'done' }) }), tk.id); await refresh();
+			await page.waitForSelector(`#board [data-col="done"] .card.justdone[data-open="${tk.id}"] .dtk`, { state: 'attached' });
+			ok(await page.locator('#board .card.justdone').count() === 1, `[${tag}] UI-121: only the ticket that just finished ticks`);
+			await page.evaluate((i) => fetch('/api/tickets/' + i, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'todo' }) }), tk.id); await refresh();
+			await page.waitForFunction((i) => document.querySelector(`#board [data-col="todo"] .card[data-open="${i}"]`), tk.id);
 		}
 		{ // UI-100: a parent folds its parts into its card: one sheet per part, at most 8 (split by share), a state bar, search shows parts, remembered per board, z toggles
 			const post = (u, b, m = 'POST') => page.evaluate(([u, b, m]) => fetch(u, { method: m, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json()), [u, b, m]);
@@ -687,7 +714,7 @@ try {
 			const shown = await page.evaluate(() => [...new Set([...document.querySelectorAll('#board .card')].map((c) => c.dataset.open))]);
 			ok(shown.length && shown.every((id) => v01.includes(id)), `[${tag}] milestone filter: ${shown} should all be in v0.1 (${v01})`);
 			ok(new URL(page.url()).searchParams.get('milestone') === 'v0.1', `[${tag}] the milestone filter should be in the URL`);
-			await page.click('#pills [data-ms]');
+			await pill('#pills [data-ms]');
 			await page.waitForFunction(() => !new URL(location.href).searchParams.has('milestone'));
 		}
 		await page.click('[data-view="board"]');
@@ -784,8 +811,8 @@ try {
 		await page.click('[data-group="none"]');
 		await page.click('#parentSeg [data-parent]:not([data-parent="ALL"])');
 		ok((await page.locator('.card').count()) === 2, `[${tag}] Parent filter should leave the 2 parts`);
-		await page.click('#pills [data-parent]');
-		await page.click('#fpanel > summary');
+		await pill('#pills [data-parent]');
+		if (await page.evaluate(() => document.getElementById('fpanel').open)) await page.click('#fpanel > summary');
 		{ // the parent's drawer lists its parts with the progress bar; a part's "Part of" link opens the parent
 			await page.evaluate(() => document.querySelector('[data-open="DOC-1"]').click()); await visible('#drawer #dTitle', 'parent drawer');
 			const parts = '#drawer h3:has(.prog) + ul.links';
@@ -810,7 +837,7 @@ try {
 			await page.click('#compSeg [data-comp="web-ui"]');
 			ok((await ids()).includes('UI-1') && (await ids()).includes('UI-2'), `[${tag}] Component web-ui: UI-1 (explicit) and UI-2 (derived)`);
 			ok((await page.locator('#pills .pill').innerText()).includes('Component: Web UI'), `[${tag}] active Component filter should be a removable pill`);
-			await page.click('#pills [data-comp]');
+			await pill('#pills [data-comp]');
 			ok((await ids()).length === all.length, `[${tag}] removing the pill should show everything again`);
 			await fp(); await page.click('[data-group="component"]');
 			ok((await page.locator('#board .card[data-open="UI-2"]').count()) === 2, `[${tag}] a ticket on 2 components should be in both lanes`);
@@ -868,11 +895,11 @@ try {
 			await page.waitForFunction(() => document.querySelector('#viewSeg [data-view="board"]')?.getAttribute('aria-pressed') === 'true');
 			await page.waitForFunction(() => document.querySelector('#compSeg [data-comp="api"]')?.getAttribute('aria-pressed') === 'true');
 			ok((await ids()).length === n && n >= 2, `[${tag}] Show N tickets on the board: expected ${n} cards, got ${(await ids()).length}`);
-			await page.click('#pills [data-comp]');
+			await pill('#pills [data-comp]');
 		}
 		await toggle('#spanel', 'Settings panel');
 		await toggle('#apanel', 'Agents panel');
-		await page.click('#apanel > summary'); await visible('#apanel .fbody', 'Agents panel');
+		await sum('#apanel'); await visible('#apanel .fbody', 'Agents panel');
 		ok(!/\bother\b/i.test(await page.locator('#apanel .fbody').innerText()), `[${tag}] Agents panel should not have an "other" row`);
 		{ // Profiles and tools: off for every worker, back on for one profile; Undo changes drops the draft (nothing saved: the board is shared by later steps)
 			await page.click('#apanel [data-aptab="tools"]'); await visible('#apanel .tlbox', 'tools tab');
@@ -886,7 +913,7 @@ try {
 			ok((await page.locator('#apanel [data-tb][data-t="read_doc"]').getAttribute('aria-pressed')) === 'true', `[${tag}] tools: Undo changes`);
 			await page.click('#apanel [data-aptab="stats"]');
 		}
-		await page.click('#apanel > summary');
+		await sum('#apanel');
 
 		await page.locator('.card >> visible=true').nth(0).click({ modifiers: ['Shift'] }); // bulk edit: select 2, set priority, Undo
 		await page.locator('.card >> visible=true').nth(1).click({ modifiers: ['Shift'] });
@@ -1527,11 +1554,11 @@ try {
 		const small = (await heights(page)).filter(([, w, h]) => h < 44 || w < 44);
 		ok0(!small.length, 'targets under 44px on touch: ' + JSON.stringify(small.slice(0, 5)));
 		ok0(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'horizontal overflow on touch');
-		{ const top = (pg) => pg.evaluate(() => Math.round(document.querySelector('#board .card').getBoundingClientRect().top + scrollY)), M = await browser.newContext({ viewport: { width: 390, height: 844 } }), mp = await M.newPage(); // first card: <= 483px with a mouse, <= 523px on touch (UI-REFERENCE.md "Phone chrome")
+		{ const top = (pg) => pg.evaluate(() => Math.round(document.querySelector('#board .card').getBoundingClientRect().top + scrollY)), M = await browser.newContext({ viewport: { width: 390, height: 844 } }), mp = await M.newPage(); // first card: <= 330px with a mouse and on touch (UI-12; UI-REFERENCE.md "Phone chrome")
 			await mp.goto(base); await mp.waitForSelector('#board .card'); const mt = await top(mp); await M.close();
-			ok0(mt <= 483, `first card at 390 with a mouse starts ${mt}px down (max 483)`);
+			ok0(mt <= 330, `first card at 390 with a mouse starts ${mt}px down (max 330)`);
 			const T2 = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), tp = await T2.newPage(); await tp.goto(base); await tp.waitForSelector('#board .card'); const ct = await top(tp); await T2.close(); // fresh storage: this page above stored Next up open
-			ok0(ct <= 523, `first card at 390 on touch starts ${ct}px down (max 523)`); }
+			ok0(ct <= 330, `first card at 390 on touch starts ${ct}px down (max 330)`); }
 		ok0(!errs.length, errs.join('; '));
 		await ctx.close();
 	}
@@ -1598,12 +1625,13 @@ try {
 		ok(!(await vis('drawer')), `[chat/${w}] Esc should close the chat and open nothing else`);
 		ok(await page.evaluate(() => { const a = document.activeElement; return a && a !== document.body && !a.closest('#chat') && a.offsetParent !== null; }), `[chat/${w}] focus should come back to the page after Esc`);
 		// chat first, then a ticket (a #ID link in the reply)
-		await page.click('#chatBtn'); await page.fill('#cin', 'what first?'); await page.keyboard.press('Enter');
+		if (w > 600) await page.click('#chatBtn'); else { await page.click('#mSum'); await page.click('#mbody [data-more="chat"]'); } // UI-12: Ask AI is in ⋯ on a phone
+		await page.fill('#cin', 'what first?'); await page.keyboard.press('Enter');
 		await page.waitForSelector('#clog .idlink[data-open="API-1"]'); await page.click('#clog .idlink[data-open="API-1"]'); await page.waitForSelector('#drawer:not([hidden])');
 		ok(!(await vis('chat')), `[chat/${w}] opening a ticket should close the chat`);
 		ok(await page.evaluate(() => !document.body.classList.contains('chat-open')), `[chat/${w}] the board should not keep room for a closed chat`);
 		await page.keyboard.press('Escape'); await page.waitForSelector('#drawer', { state: 'hidden' });
-		ok(await page.evaluate(() => document.activeElement.id === 'chatBtn'), `[chat/${w}] focus should return to Ask after the drawer it opened closes: ${await page.evaluate(() => document.activeElement.id || document.activeElement.tagName)}`);
+		ok(await page.evaluate((x) => document.activeElement.id === x, w > 600 ? 'chatBtn' : 'mSum'), `[chat/${w}] focus should return to Ask (on a phone: its ⋯ menu) after the drawer it opened closes: ${await page.evaluate(() => document.activeElement.id || document.activeElement.tagName)}`);
 		ok(!(await vis('chat')) && !(await vis('drawer')), `[chat/${w}] nothing should be left open`);
 		ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), `[chat/${w}] horizontal overflow`);
 		ok(!errs.length, `[chat/${w}] page errors: ${errs.join('; ')}`);
@@ -1629,20 +1657,21 @@ try {
 		const noOver = async (what) => { const sw = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]); ok(sw[0] <= sw[1], `${what}: horizontal overflow ${sw[0]} > ${sw[1]}`); };
 		const cards = () => page.evaluate(() => [...document.querySelectorAll('#board .card')].map((e) => e.dataset.open).sort());
 		await page.goto(base); await page.waitForSelector('.card', { state: 'attached' }); // the example board: one human, nothing to choose
-		await page.click('#spanel > summary');
+		const setSum = async () => { if (w > 600) return page.click('#spanel > summary'); if (await page.evaluate(() => document.getElementById('spanel').open)) { await page.keyboard.press('Escape'); return; } await page.click('#mSum'); await page.click('#mbody [data-more="settings"]'); }; // UI-12: Settings is in ⋯ on a phone
+		await setSum();
 		ok(await page.locator('#setMe').isHidden(), 'the I am setting should be hidden with one human owner');
-		await page.click('#spanel > summary');
+		await setSum();
 		const qid = JSON.parse(cliT('create', '--prefix', 'ZT', '--title', 'question for the team', '--json', '{"owner":"Claude"}')).id;
 		cliT('claim', '--agent', 'backend-1', '--id', qid); cliT('ask', qid, '--agent', 'backend-1', '--question', 'Which way?');
 		const rvid = JSON.parse(cliT('create', '--prefix', 'ZT', '--title', 'agent work to review', '--json', '{"owner":"Claude"}')).id; // finished by an agent for Omri: Dana will approve it
 		cliT('claim', '--agent', 'backend-1', '--id', rvid, '--principal', 'Omri'); cliT('complete', rvid, '--agent', 'backend-1', '--summary', 'did it', '--principal', 'Omri');
 		await page.goto(base + '?board=zteam'); await page.waitForSelector('.card', { state: 'attached' });
 		ok(await page.locator('#mineSeg').isHidden(), 'Mine should be hidden until I am is set');
-		await page.click('#spanel > summary');
+		await setSum();
 		await page.waitForSelector('#setMe:not([hidden])');
 		await noOver('settings with I am');
 		await page.click('#setMe [data-pref="me:Dana"]');
-		await page.click('#spanel > summary');
+		await setSum();
 		const all = await cards(); ok(all.length >= 4, `expected all tickets, got ${all}`);
 		await page.click('#fpanel > summary'); await page.click('#mineSeg [data-mine="1"]');
 		await page.waitForSelector('#pills [data-mine="0"]');
