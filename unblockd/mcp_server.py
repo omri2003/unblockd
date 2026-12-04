@@ -490,7 +490,8 @@ def heartbeat(id: str, agent: str | None = None, note: str = "", principal: str 
 def ask_human(id: str, agent: str | None = None, question: str = "", request_id: str | None = None, next: bool = False, principal: str | None = None,
               branch: str | None = None, board: str | None = None, by: str | None = None) -> dict:
 	"""Ask a human a question you can't decide yourself: ends your claim, sets waiting_on to the question (the ticket
-	is not claimable until a human clears waiting_on), and notifies. agent = your worker name (by= is accepted too). Move on to the next ticket:
+	is not claimable until a human clears waiting_on), and notifies. First sentence of question = the decision you need (the board card
+	shows it), background after. agent = your worker name (by= is accepted too). Move on to the next ticket:
 	next=true also claims it in the same call and returns {done: <this reply>, next: <what claim_next answers>} (principal, branch = the ones
 	you claim with). An unclaimed todo ticket needs no claim first (ask straight away); one someone else holds is refused. request_id: see complete."""
 	agent = _who(agent, by)

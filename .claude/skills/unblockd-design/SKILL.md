@@ -106,16 +106,17 @@ Check AGENTS.md, UI-REFERENCE.md and the `?` sheet first. Already built: Board, 
 ### 5.1 Needs you (badge + panel)
 - Source is `GET /api/needs`. Kinds in this precedence: late_note (a person's note on a done ticket: Reopen / Dismiss), review (with `late` notes that came after complete), proposal, question, stuck.
 - Parked (`waiting_on` with no `asked_by`) is never listed and never counted. Cards and drawer say `Parked: <waiting_on>`.
-- A question is free text. Never split `waiting_on` into a person. Say `Question from <asked_by>`. [AGENTS: "Traps that already bit"]
+- A question is free text. Never split `waiting_on` into a person. Say `<asked_by> asks` and quote the question itself (card: 2-line clamp, drawer: Questions section; UI-96). [AGENTS: "Traps that already bit"]
 - Collapsed row: ID, title, kind badge, `blocks N`, age, one line, a one-line input. Click expands ONE row at a time.
 - Rows fade in and slide out through `needsMotion`. The badge pulses once for a new item, never while the panel is open.
 - The stuck row says in plain words what is wrong and what Release does.
 
 ### 5.2 Drawer
 - Order: title, status/owner, details, blockers, then a collapsed Knowledge and activity `<details>`. Ask / Show in graph / Delete live in `.ovf`.
+- Empty is said once, not as headings with grey "None": no description / not blocked / blocks nothing = one chip row (UI-95). Only the No description chip is pressable.
 - A ticket's drawer is a peek (no scrim, the board stays usable, `j`/`k` step through tickets); the edit form stays modal. Details are label / value rows (`.props`), not a run-on line.
 - In review, the drawer leads with the result and Done when, and opens Knowledge and activity without touching the remembered `knOpen`.
-- A ticket with `waiting_on` has an Answer box. Every ticket has an Add note box.
+- A ticket with an agent question has a Questions section (open question + Answer box, then earlier Q -> A pairs); Notes do not repeat questions or answers (UI-96). A hand-parked ticket has its Parked block. Every ticket has an Add note box.
 - The 4 s refresh must not re-animate or reset the drawer.
 
 ### 5.3 Board, cards, columns
