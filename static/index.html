@@ -290,21 +290,21 @@ a.btn{display:inline-block;text-decoration:none}
 /* move menu: a native <details> beside each card (a button can't hold a button) */
 .cw{position:relative;min-width:0}
 .mv{position:absolute;right:6px;bottom:6px;z-index:2}
-/* UI-100 (owner pick: design 3): a parent folds its parts into its card. One sheet per part peeks out on the right, nearest = most urgent,
-   at most FOLD_MAX sheets (past that they split by each state's share); state = colour AND edge (solid / filled / dashed / hatched), and the chip spells it out */
-.cw.fold,.cw.unf{isolation:isolate} .cw.fold{padding-right:var(--fr)} .cw.fold .mv{right:calc(var(--fr) + 6px)}
-.cw.fold>.card,.cw.unf>.card{padding-bottom:42px}
-.fsh{position:absolute;z-index:-1;border:1px solid var(--line);border-radius:var(--rc);background:var(--surface);box-shadow:var(--sh1);pointer-events:none}
-.fsh.s-done{background:var(--jade-soft);border-color:color-mix(in srgb,var(--jade) 45%,var(--line))} .fsh.s-doing{background:var(--amber-soft);border-color:var(--amber)}
-.fsh.s-ask{background:var(--plum);border-color:var(--plum)} .fsh.s-todo{border-style:dashed;border-color:color-mix(in srgb,var(--ink) 30%,var(--line))}
-.fsh.s-blocked{background:repeating-linear-gradient(135deg,var(--surface) 0 3px,var(--sunk) 3px 6px)}
+/* UI-100: a parent folds its parts into its card (unfolded: a quiet '▾ N parts · fold' chip under it); its folded look is UI-124 below */
+.cw.fold,.cw.unf{isolation:isolate} .cw.fold{margin-bottom:14px} .cw.unf>.card{padding-bottom:42px}
+/* UI-124 (owner pick: design B, same size): a folded card stays the size of a normal one; two card backs peek out under it; its last row = % done, a 6 px bar by state, and the 'N parts ▸' button */
+.fpile{position:absolute;z-index:-1;border:1px solid color-mix(in srgb,var(--ink) 22%,var(--line));border-bottom-width:3px;border-radius:var(--rc);background:color-mix(in srgb,var(--ink) 3%,var(--surface));box-shadow:0 1px 2px rgba(0,0,0,.12);pointer-events:none}
+.fpile.p1{left:7px;right:7px;top:10px;bottom:-7px} .fpile.p2{left:15px;right:15px;top:20px;bottom:-14px;z-index:-2}
+.cw.fold>.card .meta{padding-right:var(--fcw,96px)} .cw.fold>.card .prog.pst{flex:1 1 100%;order:9;gap:8px} .prog.pst .pct{font-weight:700;color:var(--jade);font-variant-numeric:tabular-nums}
+.prog.pst i{flex:1;width:auto;height:6px;gap:2px;background:none} .prog.pst b{min-width:3px;border-radius:2px} .prog.pst .b-done{background:var(--jade)} .prog.pst .b-todo{background:color-mix(in srgb,var(--ink) 16%,transparent)}
+.cw.fold .fctl{left:auto;right:12px;bottom:8px;flex-direction:row} .cw.fold .mv{bottom:auto;top:6px}
 .fctl{position:absolute;left:12px;bottom:8px;z-index:2;display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:0 10px 0 8px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:99px;font:inherit;font-size:.78rem;font-weight:700;cursor:pointer;box-shadow:var(--sh1);font-variant-numeric:tabular-nums}
 .fctl:hover{box-shadow:var(--sh2)} .fctl[aria-expanded="true"]{background:var(--sunk);box-shadow:none;color:var(--muted)} .fctl svg{flex:none;color:var(--muted)}
 .fst{display:inline-flex;gap:8px} .fst span{display:inline-flex;gap:2px} .g-done{color:var(--jade)} .g-doing{color:var(--amber)} .g-ask{color:var(--plum)} .g-todo{color:var(--muted)} .g-blocked{color:var(--cinnabar)}
 .fneed{display:flex;width:max-content;align-items:center;gap:5px;margin:0 0 5px;border:1px solid var(--plum);background:var(--plum-soft);color:var(--plum);border-radius:99px;padding:0 8px 0 3px;font-size:.72rem;font-weight:800;line-height:18px}
 .fneed b{display:inline-grid;place-items:center;width:14px;height:14px;border-radius:50%;background:var(--plum);color:var(--surface);font-size:.66rem}
-.prog.pst i{display:flex} .prog.pst b{flex:none} .prog.pst .b-doing{background:var(--amber)} .prog.pst .b-ask{background:var(--plum)} .prog.pst .b-blocked{background:var(--cinnabar)}
-@media (pointer:coarse){.fctl{min-height:44px;padding:0 14px 0 10px;bottom:6px} .cw.fold>.card,.cw.unf>.card{padding-bottom:58px}}
+.prog.pst i{display:flex} .prog.pst .b-doing{background:var(--amber)} .prog.pst .b-ask{background:var(--plum)} .prog.pst .b-blocked{background:var(--cinnabar)}
+@media (pointer:coarse){.fctl{min-height:44px;padding:0 14px 0 10px;bottom:6px} .cw.unf>.card{padding-bottom:58px} .cw.fold>.card{padding-bottom:18px} .cw.fold>.card .meta{padding-right:110px}}
 .mv summary{cursor:pointer;font-size:.72rem;font-weight:700;color:var(--muted);background:var(--surface);border:1px solid var(--line);border-radius:99px;padding:0 8px;opacity:0}
 .cw:hover .mv summary,.cw:has(:focus-visible) .mv summary,.mv[open] summary{opacity:1} /* keyboard focus only (UI-83): a clicked card does not keep Move to up */
 @media (hover:none){.mv summary{opacity:1}.cw .card{padding-bottom:30px}}
@@ -1437,18 +1437,16 @@ const ownHtml=n=>{if(!n)return '';const h=HUMAN.has(n);return `<span class="own 
 const doneTip=r=>{const w=whoLine(r,1);return w.main+(w.muted?` (${w.muted})`:'');};
 const brLine=b=>`<span class="liv br" title="${esc(`Work on branch ${b.name}, not claimed on this board: ${b.commits} commit${b.commits===1?'':'s'}, last ${b.at}${b.author?' by '+b.author:''}. Linked by ${brVia(b.via)}.`)}"><span class="who">${glyph('branch')}${esc(b.name)}</span><span class="st"><time data-since="${esc(b.at)}">${esc(ago(b.at))}</time></span></span>`;
 // ---------- UI-100: fold a parent's parts into its card (view only, remembered per board in this browser) ----------
-const FOLD_MAX=8; let FOLD=null; // the folded parent ids of the current board
+let FOLD=null; // the folded parent ids of the current board
 const folds=()=>{const k='fold.'+curBoard();if(FOLD?.k!==k){FOLD=new Set(store.get(k,[]).filter(x=>typeof x==='string'));FOLD.k=k;}return FOLD;};
 const PST=[['ask','?','needs you'],['doing','●','in progress'],['todo','○','to do'],['blocked','⊘','blocked'],['done','✓','done']]; // nearest the card first
 const needIds=()=>new Set((NEEDS.find(g=>g.id===curBoard())?.items||[]).map(i=>i.id));
 const pst=(t,nd)=>{const s=t.effective_status;return s==='done'?'done':nd.has(t.id)||(t.waiting_on&&t.asked_by)||s==='review'?'ask':s==='doing'?'doing':s==='pending'?'blocked':'todo';};
-function foldInfo(t){ // counts per state of the direct parts, and the sheets to draw (one per part, or FOLD_MAX split by share)
+function foldInfo(t){ // counts per state of the direct parts (the bar, the button's words) and which parts need a person
   const nd=needIds(),kids=(t.children||[]).map(id=>BY.get(id)).filter(Boolean),c={};for(const k of kids){const s=pst(k,nd);c[s]=(c[s]||0)+1;}
-  const n=kids.length,ks=PST.map(x=>x[0]).filter(k=>c[k]); let a=Object.fromEntries(ks.map(k=>[k,c[k]]));
-  if(n>FOLD_MAX){a=Object.fromEntries(ks.map(k=>[k,Math.max(1,Math.round(FOLD_MAX*c[k]/n))]));const sum=()=>ks.reduce((x,k)=>x+a[k],0),big=()=>ks.reduce((m,k)=>a[k]>a[m]?k:m,ks[0]);
-    while(sum()>FOLD_MAX){const k=ks.filter(k=>a[k]>1).reduce((m,k)=>a[k]>a[m]?k:m);a[k]--;} while(sum()<FOLD_MAX)a[big()]++;}
+  const n=kids.length,ks=PST.map(x=>x[0]).filter(k=>c[k]);
   const pct=k=>Math.round(100*c[k]/n), words=ks.map(k=>`${c[k]} ${PST.find(x=>x[0]===k)[2]} (${pct(k)}%)`).join(', ');
-  return {n,c,ks,sheets:ks.flatMap(k=>Array(a[k]).fill(k)),words,need:kids.filter(k=>pst(k,nd)==='ask').map(k=>k.id)};
+  return {n,c,ks,words,need:kids.filter(k=>pst(k,nd)==='ask').map(k=>k.id)};
 }
 const foldOn=()=>state.layout!=='list'&&!state.q&&!activeFilters().length; // a search or a filter always shows the parts it matches
 function foldOut(ts){ // hide the parts (and their parts) of folded parents
@@ -1462,13 +1460,13 @@ function foldUi(t){ // {cls, attrs, badge, bar, html} for a parent card on the c
   if(!t.children?.length||t.effective_status==='done'||state.layout==='list') return null;
   const f=foldInfo(t); if(!f.n) return null; const on=folds().has(t.id)&&foldOn();
   const lab=on?`Unfold: show the ${f.n} part${f.n>1?'s':''} of ${t.id} on the board (${f.words})`:`Fold the ${f.n} part${f.n>1?'s':''} of ${t.id} into its card`;
-  const chip=`<button type="button" class="fctl" data-fold="${esc(t.id)}" aria-expanded="${!on}" aria-label="${esc(lab)}" title="${esc(lab)} (${KEYS.fold})">${on?CHEV(0)+`<span class="fst">${f.ks.map(k=>{const g=PST.find(x=>x[0]===k);return `<span class="g-${k}"><b aria-hidden="true">${g[1]}</b>${f.c[k]}</span>`;}).join('')}</span>`:CHEV(1)+`${f.n} part${f.n>1?'s':''} · fold`}</button>`;
+  const chip=`<button type="button" class="fctl" data-fold="${esc(t.id)}" aria-expanded="${!on}" aria-label="${esc(lab)}" title="${esc(lab)} (${KEYS.fold})">${on?`${f.n} part${f.n>1?'s':''}`+CHEV(0):CHEV(1)+`${f.n} part${f.n>1?'s':''} · fold`}</button>`;
   if(!on) return {cls:' unf',attrs:'',badge:'',bar:'',html:chip};
-  const w=5,m=f.sheets.length,R=m*w+2,ord=[...f.sheets].reverse(); // drawn far to near, so the most urgent sheet sits on top, next to the card
-  const sh=ord.map((k,i)=>{const j=m-i;return `<span class="fsh s-${k}" style="left:${w*j}px;right:${R-w*j}px;top:${3+j*1.5}px;bottom:${3+j*1.5}px"></span>`;}).join('');
+  const pile='<span class="fpile p2" aria-hidden="true"></span><span class="fpile p1" aria-hidden="true"></span>'; // UI-124: two card backs peek out under it: a pile, not a taller card
   const badge=f.need.length?`<span class="fneed" title="${esc(f.need.join(', '))} (also in Needs you)"><b aria-hidden="true">!</b>${f.need.length} need${f.need.length>1?'':'s'} you</span>`:'';
-  const bar=`<span class="prog pst" title="${esc(f.n+' parts: '+f.words)}"><i>${f.ks.map(k=>`<b class="b-${k}" style="width:${100*f.c[k]/f.n}%${k==='todo'?';background:transparent':''}"></b>`).join('')}</i>${f.c.done||0}/${f.n}</span>`;
-  return {cls:' fold',attrs:` style="--fr:${R}px"`,badge,bar,html:sh+chip};
+  const pct=Math.round(100*(f.c.done||0)/f.n);
+  const bar=`<span class="prog pst" title="${esc(f.n+' parts: '+f.words)}"><span class="pct">${pct}%</span><i>${f.ks.map(k=>`<b class="b-${k}" style="flex:${f.c[k]}"></b>`).join('')}</i></span>`; // UI-124: one row: % done + the state bar; the unfold button sits at its right
+  return {cls:' fold',attrs:'',badge,bar,html:pile+chip};
 }
 const quietOwner=t=>!!t.owner&&t.owner===CFG.default_owner&&!HUMAN.has(t.owner); // UI-120: a card leaves out the board's default AI owner (the drawer and List view keep it); a person always shows
 const agProf=c=>c.profile||String(c.agent||'').replace(/-\d+$/,''); // backend-1 and backend-2 share backend's badge
