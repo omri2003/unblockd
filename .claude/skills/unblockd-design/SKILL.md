@@ -5,8 +5,8 @@ description: Use before designing or reviewing any change to static/index.html (
 
 # unblockd design skill (one-file vanilla web UI)
 
-Source of truth: `AGENTS.md` plus `UI-REFERENCE.md` in this folder (the UI conventions moved there from AGENTS.md "Conventions" on 2026-11-16, same bullet names). Load UI-REFERENCE.md before designing or reviewing any change to static/index.html. This skill points at their bullets by name. If this skill and either file disagree, the file wins, and you fix this skill in the same commit.
-Tags: **[AGENTS]** a rule written in AGENTS.md or UI-REFERENCE.md (bullet name in quotes; search both). **[GENERAL]** a basic accessibility rule that AGENTS.md does not spell out. Use it, but do not cite AGENTS.md for it.
+Source of truth: `AGENTS.md` (rules, traps, decisions), `docs/internals.md` (how each part works: data model, server side of features) plus `UI-REFERENCE.md` in this folder (the UI conventions moved there from AGENTS.md "Conventions" on 2026-11-16, same bullet names). Load UI-REFERENCE.md before designing or reviewing any change to static/index.html. This skill points at their bullets by name. If this skill and either file disagree, the file wins, and you fix this skill in the same commit.
+Tags: **[AGENTS]** a rule written in AGENTS.md, docs/internals.md or UI-REFERENCE.md (bullet name in quotes; search all three). **[GENERAL]** a basic accessibility rule that AGENTS.md does not spell out. Use it, but do not cite AGENTS.md for it.
 
 ## 1. How to use this skill
 
@@ -140,7 +140,7 @@ Check AGENTS.md, UI-REFERENCE.md and the `?` sheet first. Already built: Board, 
 ### 5.6 Copy
 - Plain words. Say what happens next ("Release it so someone can pick it up").
 - Do not show derived field names like `effective_status` in the UI.
-- Every empty, loading and error state gets a sentence and a next step. Never show an empty state before the first answer arrived: until then it is `ldHtml(...)` (AGENTS.md "Loading").
+- Every empty, loading and error state gets a sentence and a next step. Never show an empty state before the first answer arrived: until then it is `ldHtml(...)` (UI-REFERENCE.md "Loading").
 
 ### 5.7 Front doors
 - A UI change that needs a new Store operation also needs the REST route AND a `Remote` method, or remote workers lose it. Add the MCP tool and CLI command when agents need it. [AGENTS: "Remote CLI"]

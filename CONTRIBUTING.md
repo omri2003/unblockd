@@ -1,6 +1,6 @@
 # Contributing
 
-[AGENTS.md](AGENTS.md) is the real guide: architecture, conventions, traps. Read it first.
+[AGENTS.md](AGENTS.md) is the real guide: conventions, traps, decisions. Read it first; [docs/internals.md](docs/internals.md) holds how each part works and why.
 
 - Python stdlib only (the MCP server's `mcp` package is the one exception). The UI is one file, no build step, no CDN libraries.
 - Before a PR: `python -m unittest`, then `NODE_PATH=$(npm root -g) node tests/ui_smoke.mjs` for UI changes. Say in the PR what you did not verify.
