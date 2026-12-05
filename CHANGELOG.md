@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **Done means merged**: with `"done_on_merge": true` in a board's `unblockd.json`, a ticket an agent completes with a pull request or merge request link waits in review until that PR / MR merges, then moves to done by itself (with a GitHub or GitLab token on the server); it asks nobody while the PR is open and green. Off by default.
 - **Fold all** in the board's bar (or Shift+Z) folds every epic's parts into its card at once, or shows them all again; a single epic's button still works after it (UI-118).
 - When the last part of an epic is done, a board with review moves the epic to review with a result listing its parts, for a person to approve or reject; other boards show "All N parts done · close it?" on the epic and a **Close it** button in its ticket panel (UI-101).
 - On a phone the tickets start near the top: one header row (board, Needs you, +, ⋯), the views on the next, and search, Filters and Next up on one bar row. Ask AI, Agents (with its live count), Settings and Columns / List live in ⋯ (UI-12).

@@ -59,6 +59,8 @@ DEFAULT_CONFIG = {
 	"strict_sessions": False,  # True: a heartbeat / complete / release from ANOTHER session of the claim's worker name is refused, not just warned (CORE-88)
 	"require_evidence": False,  # CORE-23: true (or {"exempt_tags": [...]}, default ["no-evidence"]) = complete() needs tests or images + not_verified
 	"review": False,  # True: complete() lands the ticket in status "review" (still open, blocks dependents) until a human sets done
+	# True (CORE-81): on a board without review, complete() with a PR / MR URL in refs lands in review until the merge is seen (github.py)
+	"done_on_merge": False,
 	"context_budget": 60_000,  # characters of docs inlined into a ticket's context; the rest is listed
 	# What a new ticket must look like. None = anything goes. Agents are refused (every problem listed), humans get `warnings`.
 	"schema": None,  # {"prefixes": {"FOG": "fog + explored map"}, "required": ["done_when"], "tags": ["bug"], "body_template": "## Why\n"}
@@ -174,7 +176,10 @@ FIELDS = {
 }
 
 
-RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified"}  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
+# A pull / merge request URL (github.py and gitlab.py read the merge state of these): complete() with one waits for its merge on a
+# done_on_merge board (CORE-81). Any host: a forge the syncer does not read leaves the ticket in review for a person (needs()).
+MERGE_REF = re.compile(r"^https?://[^/\s]+/\S+/(?:pull/\d+|-/merge_requests/\d+)/?$")
+RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified", "merge_wait"}  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
 CLOSES_MAX = 20  # tickets one complete(closes=) may close (AI-57)
 USAGE_KEYS = {"input", "output", "cache_read", "cache_write", "model", "source", "from", "to"}  # complete(usage=) (AI-65)
 USAGE_COUNTERS = ("input", "output", "cache_read", "cache_write")
@@ -352,6 +357,8 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 		raise TicketError(f"{CONFIG_FILE}: strict_sessions must be true or false")
 	if not isinstance(cfg["review"], bool):
 		raise TicketError(f"{CONFIG_FILE}: review must be true or false")
+	if not isinstance(cfg["done_on_merge"], bool):
+		raise TicketError(f"{CONFIG_FILE}: done_on_merge must be true or false")
 	ev = cfg["require_evidence"]
 	if not (isinstance(ev, bool) or (isinstance(ev, dict) and set(ev) <= {"exempt_tags"} and isinstance(ev.get("exempt_tags", []), list)
 	                                 and all(isinstance(x, str) and TAG_RE.match(x) for x in ev.get("exempt_tags", [])))):
@@ -699,7 +706,7 @@ class Store:
 		"""The board's ticket rules a worker needs before it writes: schema, agent_tickets, review, the human owners and the
 		field / note limits. board_info returns the same, and claim context carries it (`context.rules`), so a worker needs no extra call."""
 		c = self.config
-		return {"schema": c.get("schema"), "agent_tickets": c.get("agent_tickets", "open"), "review": bool(c.get("review")),
+		return {"schema": c.get("schema"), "agent_tickets": c.get("agent_tickets", "open"), "review": bool(c.get("review")), "done_on_merge": bool(c.get("done_on_merge")),
 		        "claim_gate": c.get("claim_gate"),
 		        "require_evidence": (None if (ex := self.evidence_exempt()) is None else {"exempt_tags": ex}),
 		        "humans": [o["name"] for o in c["owners"] if o.get("kind") == "human"],
@@ -2613,6 +2620,13 @@ class Store:
 				out.setdefault(tid, []).append({"agent": e["agent"], "outcome": OUTCOMES[e["event"]], "at": e["ts"], "note": e["note"]})
 		return {t: a for t, a in out.items() if len(a) >= n}
 
+	@staticmethod
+	def _merge_pending(t: dict, prs: dict) -> bool:
+		"""CORE-81: a done_on_merge ticket whose PR the syncer sees open with no failed check. Not one it does not see (no token, web
+		server not running, a forge it does not read), closed unmerged, or failing: those go to a person as before."""
+		e = prs.get(t["id"]) if (t.get("result") or {}).get("merge_wait") else None
+		return bool(e) and e.get("state") == "open" and not (e.get("checks") or {}).get("failed")
+
 	def needs(self, prs: dict | None = None) -> list[dict]:
 		"""The open tickets that wait on a person, the Needs you panel's items (REST GET /api/needs via Boards.needs, MCP needs_you):
 		an agent's question, work in review, a proposal, work stuck (a doing ticket with an open blocker, untouched for stale_days, a
@@ -2631,6 +2645,8 @@ class Store:
 					continue
 				kind, at = "late_note", late[-1].get("at")  # a person wrote on finished work: reopen it or dismiss the note
 			elif t["status"] == "review":
+				if not late and self._merge_pending(t, prs):
+					continue  # CORE-81: waits for its PR to merge, not for a person
 				kind, at = "review", (t.get("result") or {}).get("at")
 			elif t.get("proposed_by"):
 				kind, at = "proposal", None
@@ -3123,7 +3139,9 @@ class Store:
 			late[:] = self._unseen(tid, raw.get("notes", []), c, agent)
 			if late:  # the reviewer is shown them next to the result: the worker finished without reading them
 				result["unread"] = [n["n"] for n in late if isinstance(n.get("n"), int)]
-			status = "review" if self.config["review"] else "done"
+			if not self.config["review"] and self.config["done_on_merge"] and any(MERGE_REF.match(r) for r in result["refs"]):
+				result["merge_wait"] = True  # CORE-81: done when the PR / MR merges (github.py), not when the worker says so
+			status = "review" if self.config["review"] or result.get("merge_wait") else "done"
 			bar = {"done_when": raw["done_when"]} if raw.get("done_when") else {}  # the bar it was finished against, next to the summary
 			_append_note(raw, agent, summary.strip(), kind="complete", status=status, **bar)  # refuses before the claim is touched
 			claims = self._claims()
