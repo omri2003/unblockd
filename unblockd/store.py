@@ -94,6 +94,7 @@ OVERLAPS_MAX = 200  # (ticket, holder) pairs kept in the runtime doc `overlaps` 
 REQUESTS_MAX = 500  # request_ids remembered per board (runtime doc `requests`), oldest dropped first (CORE-74)
 REQUEST_RE = re.compile(r"^[\w.:-]{1,100}$")
 TRANSITIONS = ("claim", "release", "complete", "question", "expired", "dropped", "rejected", "done", "answered", "deleted", "split")
+PARTS_BY = "unblockd"  # UI-101: who a parent's generated "All N parts done" result is by (never a person, so a person can approve it)
 SUMMARY_MAX = 10_000  # chars in a complete() summary (stored in body and result)
 # CORE-68: a ticket done on or after this day (done_at, UTC) with no result summary reads `unreported` (UI: Finished without a summary);
 # the day it shipped, so the ~100 older hand-closed tickets never flood the board
@@ -1745,6 +1746,10 @@ class Store:
 			t["done_at"] = _now() if t["status"] == "done" else ""
 			if t["status"] != "done" and t.get("result"):  # leaving done (Undo of an approval, a reopen): nobody has approved this any more
 				t["result"] = {k: v for k, v in t["result"].items() if k not in ("approved_by", "approved_at")}
+			if t["status"] not in ("done", "review") and (t.get("result") or {}).get("by") == PARTS_BY:
+				t.pop("result")  # UI-101: Undo of a close / reopen of a parent: the generated parts summary is made again on the next close
+			if t["status"] == "done" and not (t.get("result") or {}).get("summary") and (res := self._parts_result(tid, {tid})):
+				t["result"] = res  # UI-101: a parent closed by hand once all its parts are done says so (no "finished without a summary")
 		t["updated"] = date.today().isoformat()
 		return t, was, clean
 
@@ -1759,6 +1764,7 @@ class Store:
 			self._write(t)
 		if t["status"] == "done" and was != "done":  # by hand; an agent's complete() logs its own event
 			self._log("done", t["id"], agent or (str(by).strip() if by and str(by).strip() else "human"))  # who moved it (CORE-68)
+			self._roll_up(t["id"])
 			if not (t.get("result") or {}).get("summary"):
 				return {**self.get(t["id"]), "warnings": [_NO_REPORT.format(id=t["id"])]}
 		got = self.get(t["id"])
@@ -3001,8 +3007,41 @@ class Store:
 			raw["status"], raw["done_at"], raw["updated"] = "done", _now(), date.today().isoformat()
 			self._write(raw)
 			self._log("approved", tid, by, res.get("summary", ""), res.get("principal"))
+			self._roll_up(tid)
 		self._locked(run)
 		return self.get(tid)
+
+	def _parts_result(self, pid: str, done: set) -> dict | None:
+		"""UI-101: the result a parent gets when every one of its parts is done (done = ids this step closes), else None:
+		summary "All N parts done:" + one line per part, refs = the parts' refs (first 50), by = PARTS_BY."""
+		kids = [t for t in self._raw().values() if t.get("parent") == pid]
+		if not kids or any(k.get("status") != "done" and k["id"] not in done for k in kids):
+			return None
+		kids.sort(key=lambda k: (k["id"].rsplit("-", 1)[0], int(k["id"].rsplit("-", 1)[1]) if k["id"].rsplit("-", 1)[1].isdigit() else 0))
+		refs = list(dict.fromkeys(r for k in kids for r in (k.get("result") or {}).get("refs") or []))[:50]
+		summary = f"All {len(kids)} parts done:\n" + "\n".join(f"- {k['id']} {k.get('title', '')}" for k in kids)
+		return {"summary": summary[:SUMMARY_MAX], "files": [], "refs": refs, "handoff": "", "by": PARTS_BY, "at": _now()}
+
+	def _roll_up(self, tid: str) -> None:
+		"""UI-101 (review boards; caller holds the lock): tid just became done. If it was its parent's last open part and that parent is
+		an unclaimed todo (no question, not a proposal), the parent moves to review with the generated parts result, a complete note and
+		ONE `complete` event by PARTS_BY ("all parts done"), so Needs you lists it and a person approves (= closes) or rejects it.
+		Never straight to done: a parent can have work of its own beyond its parts."""
+		if not self.config.get("review"):
+			return
+		pid = (self._raw().get(tid) or {}).get("parent")
+		if not pid or not self._exists(pid) or pid in self._live_claims():
+			return
+		par = self._fresh(pid)
+		if par.get("status") != "todo" or par.get("waiting_on") or par.get("proposed_by"):
+			return
+		res = self._parts_result(pid, {tid})
+		if not res:
+			return
+		_append_note(par, PARTS_BY, res["summary"], strict=False, kind="complete", status="review")
+		par["result"], par["status"], par["updated"] = res, "review", date.today().isoformat()
+		self._write(par)
+		self._log("complete", pid, PARTS_BY, res["summary"].splitlines()[0])
 
 	def reject(self, tid: str, by: str, reason: str) -> dict:
 		"""A human sends a ticket in review back: status todo, "Rejected: <reason>" appended as a note, logs `rejected`."""
