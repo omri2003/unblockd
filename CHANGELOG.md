@@ -3,10 +3,12 @@
 ## Unreleased
 
 ### Added
+- **Fold all** in the board's bar (or Shift+Z) folds every epic's parts into its card at once, or shows them all again; a single epic's button still works after it (UI-118).
+- When the last part of an epic is done, a board with review moves the epic to review with a result listing its parts, for a person to approve or reject; other boards show "All N parts done · close it?" on the epic and a **Close it** button in its ticket panel (UI-101).
 - On a phone the tickets start near the top: one header row (board, Needs you, +, ⋯), the views on the next, and search, Filters and Next up on one bar row. Ask AI, Agents (with its live count), Settings and Columns / List live in ⋯ (UI-12).
 - A card that an agent works on shows the robot icon on a small tint before the agent's name, the tint picked by its profile, the same colour for every worker of one profile (UI-119).
 - A ticket that just finished gets a short jade tick on its Done card (at most 3 at once; none with reduced motion) (UI-121).
-- Fold an epic: the chip under a parent's card (or `z`) folds its parts off the board into the card. The folded card shows one sheet per part peeking out on the right, coloured by state (at most 8: a big epic's sheets split by each state's share), a state bar with the percentages, the counts, and a "needs you" badge when a part waits on a person. A search or filter still shows the parts; each browser remembers what you folded per board (UI-100).
+- Fold an epic: the button on a parent's card (or `z`) folds its parts off the board into the card. The folded card stays the size of a normal card and shows a small pile of cards under it, the % done, a bar coloured by state and an `N parts ›` button; a "needs you" badge appears when a part waits on a person. A search or filter still shows the parts; each browser remembers what you folded per board (UI-100, UI-124).
 - GitLab merge requests work like GitHub PRs: a ticket's result shows an `MR !N` pill (GitLab icon) whose changed files link to their diff in the MR, and with `GITLAB_TOKEN` set the server shows the MR's state and pipeline jobs and moves a ticket in review to done when its MR merges. `UNBLOCKD_GITLAB_URL` points at a self-managed GitLab (default gitlab.com); the token is only sent there.
 - `plan_from_spec` challenges its draft before showing it: a separate pass writes per ticket a steelman, the top premortem risk, overlapping tickets and keep / edit / drop, shown as a Challenge column in the plan table.
 - `list_tickets(fields=[...], limit=)` adds only the asked keys per row (body and notes only when named), so a planner checks overlap without `full=true`; REST `GET tickets?fields=&limit=`, CLI `list --fields --limit`.
@@ -42,6 +44,9 @@
 - The command palette shows each command's shortcut key at the right of its row (n, g, d, m, r, l, i, c, 1-4, p then a digit), read from the same table as the ? sheet, so the two never disagree (UI-93).
 
 ### Changed
+- A card that others wait on shows a jade "N waiting on it" chip with an open lock instead of grey "Unblocks N" text (UI-110).
+- A board that fails to open reads "Can't open" in the board menu, with the server's reason under it, instead of "(config error)" (a down database or a missing folder is not a config error) (UI-102).
+- On a board with ID prefixes in its schema, the prefix picker next to "Add a ticket" has the same dashed look as the field beside it (UI-104).
 - Cards leave out the owner when it is the board's default AI owner; people always show, and the drawer and List view keep it (UI-120).
 - Map: hovering a component (or tabbing to it) shows its lines: what it uses as solid dark lines, what uses it as grey dashed lines, two-way links with a head at each end; the components they reach get a matching border, the rest dims, and a legend in the corner says which is which (UI-109).
 - Big boards write fast: a write re-derives only the tickets it reaches instead of the whole board, and a files board reads its folder once per locked step. At 20,000 tickets a write holds the board lock 2-80 ms instead of 0.4-0.9 s, so 200 agents at once no longer give up waiting for it.
@@ -58,6 +63,7 @@
 - The chat button reads "Ask AI" (was "Ask Claude"; teams may use another model), with "Ask AI about this board" as its tooltip and name. On a phone the Agents button keeps its "· N live" count and the In progress tab reads "Doing", so the count tabs fit one line (UI-92).
 
 ### Fixed
+- The age on an in-progress card that has gone stale no longer draws a red bar and pushes the card's row apart.
 - Map: a component card with many ticket counts no longer spills out of its box; its tooltip names the whole title and every count (UI-108).
 - Files board on Windows: a write no longer fails with `PermissionError` when another agent or program is reading the same file at that moment; it retries for up to 5 s, then says which file is held open (CORE-86).
 - Files board on Windows: `unblockd.json` is written with LF line endings like the ticket files, so `migrate` back to a folder gives it byte for byte and saving tools in the Agents panel no longer turns a committed config CRLF (CORE-87).

@@ -274,7 +274,7 @@ try {
 			await page.evaluate((i) => fetch('/api/tickets/' + i, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'todo' }) }), tk.id); await refresh();
 			await page.waitForFunction((i) => document.querySelector(`#board [data-col="todo"] .card[data-open="${i}"]`), tk.id);
 		}
-		{ // UI-100: a parent folds its parts into its card: one sheet per part, at most 8 (split by share), a state bar, search shows parts, remembered per board, z toggles
+		{ // UI-100 + UI-124: a parent folds its parts into its card (a card pile, one row: % done, state bar, 'N parts'), search shows parts, remembered per board, z toggles
 			const post = (u, b, m = 'POST') => page.evaluate(([u, b, m]) => fetch(u, { method: m, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json()), [u, b, m]);
 			const kids = Array.from({ length: 10 }, (_, i) => ({ prefix: 'UI', title: `Fold part ${i + 1}`, parent: '#1', ...(i < 3 ? { status: 'done' } : i === 3 ? { status: 'doing' } : {}) }));
 			const made = await post('/api/tickets/batch', { tickets: [{ prefix: 'UI', title: 'Fold epic' }, ...kids] });
@@ -285,8 +285,8 @@ try {
 			ok(await page.getAttribute(chip, 'aria-expanded') === 'true' && /10 parts · fold/.test(await page.innerText(chip)) && await page.locator(part(parts[5])).count() === 1, `[${tag}] UI-100: an unfolded parent has a '10 parts · fold' chip and its parts are on the board`);
 			await page.evaluate((c) => document.querySelector(c).click(), chip);
 			await page.waitForFunction((c) => document.querySelector(c)?.getAttribute('aria-expanded') === 'false', chip);
-			const f = await page.evaluate(([e, ps]) => { const w = document.querySelector(`#board .card[data-open="${e}"]`).closest('.cw'); return { fold: w.classList.contains('fold'), sheets: w.querySelectorAll('.fsh').length, kinds: [...new Set([...w.querySelectorAll('.fsh')].map((x) => x.className.split(' ')[1]))], bar: w.querySelectorAll('.prog.pst b').length, chip: w.querySelector('.fctl').innerText.replace(/\s+/g, ''), shown: ps.filter((i) => document.querySelector(`#board .card[data-open="${i}"]`)).length, sw: document.documentElement.scrollWidth, iw: innerWidth }; }, [E, parts]);
-			ok(f.fold && f.sheets === 8 && f.kinds.join() === 's-done,s-todo,s-doing' && f.bar === 3 && f.chip === '●1○6✓3' && f.shown === 0 && f.sw <= f.iw, `[${tag}] UI-100: folded = 8 sheets (10 parts, split by share) drawn done / to do / in progress, so in progress sits nearest, a 3-part state bar, the counts chip, parts gone, no overflow: ${JSON.stringify(f)}`);
+			const f = await page.evaluate(([e, ps]) => { const w = document.querySelector(`#board .card[data-open="${e}"]`).closest('.cw'), c = w.querySelector('.card'), cs = [...document.querySelectorAll('#board .col.active .card, #board [data-col="todo"] .card')].filter((x) => !x.closest('.cw.fold,.cw.unf')).map((x) => x.getBoundingClientRect().height); return { fold: w.classList.contains('fold'), sheets: w.querySelectorAll('.fsh').length, pile: w.querySelectorAll('.fpile').length, bar: w.querySelectorAll('.prog.pst b').length, pct: w.querySelector('.prog.pst .pct')?.textContent, chip: w.querySelector('.fctl').innerText.replace(/\s+/g, ' ').trim(), label: w.querySelector('.fctl').getAttribute('aria-label'), h: Math.round(c.getBoundingClientRect().height), hmax: Math.round(Math.max(...cs)), shown: ps.filter((i) => document.querySelector(`#board .card[data-open="${i}"]`)).length, sw: document.documentElement.scrollWidth, iw: innerWidth }; }, [E, parts]);
+			ok(f.fold && !f.sheets && f.pile === 2 && f.bar === 3 && f.pct === '30%' && f.chip === '10 parts' && /1 in progress .* 6 to do .* 3 done/.test(f.label) && f.h <= f.hmax + 8 && f.shown === 0 && f.sw <= f.iw, `[${tag}] UI-124: folded = a pile of 2 card backs, one row (30%, a 3-part state bar, '10 parts'), counts in its label, no taller than the column's other cards, parts gone, no overflow: ${JSON.stringify(f)}`);
 			await page.fill('#q', parts[9]); await page.waitForSelector(part(parts[9]));
 			ok(await page.locator(`#board .cw.fold`).count() === 0, `[${tag}] UI-100: a search shows the folded part it matches (and the parent shows unfolded)`);
 			await page.fill('#q', ''); await page.waitForFunction((c) => !document.querySelector(c), part(parts[9]));
@@ -296,8 +296,39 @@ try {
 			await page.waitForFunction((c) => document.querySelector(c)?.getAttribute('aria-expanded') === 'true', chip);
 			ok(await page.locator(part(parts[5])).count() === 1 && await page.evaluate(() => document.activeElement?.dataset.fold) !== undefined, `[${tag}] UI-100: z on the focused parent unfolds it and keeps focus on its chip`);
 			ok((await page.locator('#kb kbd[data-k="fold"]').textContent()) === 'z', `[${tag}] UI-100: z is in the ? sheet`);
+			if (w <= 600) ok(!(await page.locator('#foldAllBtn').isVisible()), `[${tag}] UI-118: no Fold all next to search on a phone`);
+			else { // UI-118: Fold all / Unfold all in the bar (same per-board set as the chips), Shift+Z, remembered after a reload, the ? sheet
+				const fa = '#foldAllBtn', nf = () => page.locator('#board .cw.fold').count(), n = await page.evaluate(() => document.querySelectorAll('#board [data-fold]').length);
+				await page.waitForSelector(fa); ok(/^Fold all/.test((await page.getAttribute(fa, 'aria-label'))), `[${tag}] UI-118: with a parent unfolded the bar offers Fold all`);
+				await page.click(fa); await page.waitForFunction((k) => document.querySelectorAll('#board .cw.fold').length === k, n);
+				ok(/^Unfold all/.test((await page.getAttribute(fa, 'aria-label'))) && await page.locator(part(parts[5])).count() === 0, `[${tag}] UI-118: Fold all folds every parent (${n}) and the button turns into Unfold all`);
+				await page.reload(); if (tab) await page.click('#tabs [data-tab="todo"]'); await page.waitForSelector(chip);
+				ok(await nf() === n && /^Unfold all/.test((await page.getAttribute(fa, 'aria-label'))), `[${tag}] UI-118: folded after a reload`);
+				await page.evaluate((c) => document.querySelector(c).click(), chip); await page.waitForFunction((c) => document.querySelector(c)?.getAttribute('aria-expanded') === 'true', chip);
+				ok(await nf() === n - 1 && /^Fold all/.test((await page.getAttribute(fa, 'aria-label'))), `[${tag}] UI-118: a chip still toggles one epic after Fold all`);
+				await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('Shift+Z'); await page.waitForFunction((k) => document.querySelectorAll('#board .cw.fold').length === k, n);
+				await page.keyboard.press('Shift+Z'); await page.waitForFunction(() => !document.querySelector('#board .cw.fold'));
+				ok(await page.locator(part(parts[5])).count() === 1, `[${tag}] UI-118: Shift+Z folds all, then shows them all again`);
+				ok((await page.locator('#kb kbd[data-k="foldall"]').textContent()) === 'Z', `[${tag}] UI-118: Z is in the ? sheet`);
+				await noOverflow('fold all');
+			}
+			{ // UI-101 (a board without review): every part done = the parent stays todo, says so, and its drawer closes it with a generated result
+				for (const id of parts) await page.evaluate((i) => fetch('/api/tickets/' + i, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'done' }) }), id);
+				await refresh(); if (tab) await page.click('#tabs [data-tab="todo"]');
+				await page.waitForFunction((e) => /All 10 parts done/.test(document.querySelector(`#board .card[data-open="${e}"] .why.pdn`)?.textContent || ''), E);
+				await page.click(`#board .card[data-open="${E}"]`); await page.waitForSelector('#drawer .pcue [data-closeparent]');
+				await page.click('#drawer .pcue [data-closeparent]');
+				await page.waitForFunction((e) => fetch('/api/tickets/' + e).then((r) => r.json()).then((t) => t.status === 'done'), E);
+				const res = await page.evaluate((e) => fetch('/api/tickets/' + e).then((r) => r.json()).then((t) => t.result), E);
+				ok(/^All 10 parts done:/.test(res?.summary || '') && res.by === 'unblockd', `[${tag}] UI-101: Close it moves the parent to done with the 'All 10 parts done' result: ${JSON.stringify(res)?.slice(0, 120)}`);
+				await page.keyboard.press('Escape');
+			}
 			for (const id of [...parts, E]) await page.evaluate((i) => fetch('/api/tickets/' + i, { method: 'DELETE' }), id);
 			await refresh(); if (tab) await page.click('#tabs [data-tab="todo"]');
+		}
+		{ // UI-110: what a card unblocks is a chip with words ('N waiting on it'), never a bare icon
+			const u = await page.evaluate(() => [...document.querySelectorAll('#board .card .meta')].map((m) => ({ chip: m.querySelector('.unb')?.textContent.trim() || '', svg: !!m.querySelector('.unb svg'), old: /Unblocks \d/.test(m.textContent) })));
+			ok(u.some((x) => /^\d+ waiting on it$/.test(x.chip) && x.svg) && !u.some((x) => x.old), `[${tag}] UI-110: unblocks shows as 'N waiting on it' with an open lock: ${JSON.stringify(u.filter((x) => x.chip || x.old).slice(0, 3))}`);
 		}
 		ok(await page.evaluate(() => /unblockd/.test(document.title) && !!document.querySelector('link[rel=icon]')), `[${tag}] title / favicon missing`);
 		await noOverflow('board');
@@ -389,6 +420,14 @@ try {
 		await page.keyboard.press('Escape');
 		ok(!(await page.locator('#bpanel').evaluate((e) => e.open)), `[${tag}] Escape should close the board list`);
 		if (w > 600) { await page.keyboard.press('Shift+B'); ok(await page.locator('#bpanel').evaluate((e) => e.open), `[${tag}] Shift+B should open the board list`); await page.keyboard.press('Escape'); }
+		{ // UI-102: a board that fails to open says "Can't open" with the server's reason (a down database is not a config error)
+			await page.route('**/api/boards', async (r) => { const res = await r.fetch(), j = await res.json(); j.push({ id: 'zdown', title: 'Payments', error: 'database unreachable: connection refused (postgres://db:5432)', open: 0, ready: 0 }); await r.fulfill({ response: res, json: j }); });
+			await page.reload(); await page.waitForSelector('#board .card'); await page.click('#bsum'); await visible('#bbody .bi', 'board list');
+			const b = await page.evaluate(() => { const x = [...document.querySelectorAll('#bbody .bi')].find((e) => e.dataset.bd === 'zdown'); return x && { tag: x.querySelector('.bx')?.textContent, hint: x.querySelector('.hint')?.textContent, old: /config error/.test(x.textContent) }; });
+			ok(b && b.tag === 'Can’t open' && /database unreachable/.test(b.hint) && !b.old, `[${tag}] UI-102: a broken board reads "Can't open" with the reason: ${JSON.stringify(b)}`);
+			await noOverflow('board list with a broken board');
+			await page.keyboard.press('Escape'); await page.unroute('**/api/boards'); await page.reload(); await page.waitForSelector('#board .card');
+		}
 		// UI-74: the switch happens in the page: no reload, no /api/boards; filters drop as a reload did (search and URL params gone); Back returns
 		const boardsReq = []; const onB = (r) => /\/api\/boards$/.test(r.url()) && boardsReq.push(r.url()); page.on('request', onB);
 		const needsReq = []; const onN = (r) => /\/api\/needs/.test(r.url()) && needsReq.push(r.url()); // API-18 after a switch: the new board's needs
