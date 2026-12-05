@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Upgrading
+- Python 3.11 or newer is needed (3.10 reached end of life in October 2026). The Docker image runs Python 3.14.
+
 ### Added
 - **Fold all** in the board's bar (or Shift+Z) folds every epic's parts into its card at once, or shows them all again; a single epic's button still works after it (UI-118).
 - When the last part of an epic is done, a board with review moves the epic to review with a result listing its parts, for a person to approve or reject; other boards show "All N parts done · close it?" on the epic and a **Close it** button in its ticket panel (UI-101).
@@ -63,6 +66,7 @@
 - The chat button reads "Ask AI" (was "Ask Claude"; teams may use another model), with "Ask AI about this board" as its tooltip and name. On a phone the Agents button keeps its "· N live" count and the In progress tab reads "Doing", so the count tabs fit one line (UI-92).
 
 ### Fixed
+- `docker compose` now passes `GITHUB_TOKEN`, `GITLAB_TOKEN`, `UNBLOCKD_GITLAB_URL`, `UNBLOCKD_GIT_TOKEN` and `UNBLOCKD_SECRET_KEY` from `.env` into the containers; before, PR / MR sync and private-repo branch evidence stayed off under compose even with a token in `.env`.
 - The age on an in-progress card that has gone stale no longer draws a red bar and pushes the card's row apart.
 - Map: a component card with many ticket counts no longer spills out of its box; its tooltip names the whole title and every count (UI-108).
 - Files board on Windows: a write no longer fails with `PermissionError` when another agent or program is reading the same file at that moment; it retries for up to 5 s, then says which file is held open (CORE-86).

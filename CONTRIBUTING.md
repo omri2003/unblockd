@@ -1,6 +1,6 @@
 # Contributing
 
-[AGENTS.md](AGENTS.md) is the real guide: conventions, traps, decisions. Read it first; [docs/internals.md](docs/internals.md) holds how each part works and why.
+[AGENTS.md](AGENTS.md) is the real guide: architecture, conventions, traps. Read it first.
 
 - Python stdlib only (the MCP server's `mcp` package is the one exception). The UI is one file, no build step, no CDN libraries.
 - Before a PR: `python -m unittest`, then `NODE_PATH=$(npm root -g) node tests/ui_smoke.mjs` for UI changes. Say in the PR what you did not verify.
@@ -13,7 +13,7 @@
 
 - No direct pushes, no force pushes, no deletion: every change goes in through a pull request.
 - Merge commits only (squash and rebase merges are off): `scripts/release_notes.py` reads PRs from their "Merge pull request #N" commits.
-- The CI jobs `test` and `ui` must pass. The branch does not have to be up to date with `main`. `image` is not required (it runs only on `main` and `v*` tags), nor `py310`.
+- The CI jobs `test` and `ui` must pass. The branch does not have to be up to date with `main`. `image` is not required (it runs only on `main` and `v*` tags), nor `py311`.
 - No approval needed (a sole maintainer can't approve their own PR). Repository admins may merge a PR before its checks finish; they still can't push to `main` directly.
 
 Renaming or removing a required CI job (`test`, `ui`) blocks every merge until the ruleset names the new job: change both in the same PR, or edit the ruleset first.

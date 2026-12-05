@@ -123,7 +123,7 @@ class KnowledgeTest(unittest.TestCase):
 		g = kn.graph(s)
 		self.assertEqual(next(d for d in g["docs"] if d["path"] == "docs/MAP.md")["kind"], "tag")
 		self.assertIn({"ticket": "CMB-5", "doc": "docs/MAP.md", "via": "tag", "from": "map"}, g["reads"])
-		for bad, msg in (({"Map": ["x.md"]}, "is not a tag"), ({"map": []}, "non-empty list"), ({"map": ["../x.md"]}, "no \.\."), (["x"], "object of tag")):
+		for bad, msg in (({"Map": ["x.md"]}, "is not a tag"), ({"map": []}, "non-empty list"), ({"map": ["../x.md"]}, r"no \.\."), (["x"], "object of tag")):
 			cfg["docs_by_tag"] = bad
 			(self.s.dir / "unblockd.json").write_text(json.dumps(cfg), encoding="utf-8")
 			with self.assertRaisesRegex(TicketError, msg):

@@ -30,6 +30,12 @@ x-unblockd: &unblockd   # shared by both services
     UNBLOCKD_PUBLIC_URL: ${UNBLOCKD_PUBLIC_URL:-}
     # Extra boards: folders or database locations, e.g. postgres://unblockd:unblockd@postgres:5432/unblockd#pay (see the postgres / mongo profiles below)
     UNBLOCKD_BOARDS: ${UNBLOCKD_BOARDS:-}
+    # PR / MR sync and branch evidence (docs/reference.md). A value in .env alone never reaches the container: each is named here.
+    GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+    GITLAB_TOKEN: ${GITLAB_TOKEN:-}
+    UNBLOCKD_GITLAB_URL: ${UNBLOCKD_GITLAB_URL:-https://gitlab.com}
+    UNBLOCKD_GIT_TOKEN: ${UNBLOCKD_GIT_TOKEN:-}
+    UNBLOCKD_SECRET_KEY: ${UNBLOCKD_SECRET_KEY:-}   # encrypts connector passwords; default = a key file next to /data/system.db
   restart: unless-stopped
 
 services:

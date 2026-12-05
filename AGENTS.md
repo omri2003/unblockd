@@ -56,7 +56,7 @@ docs/internals.md       How each part works and why: the long reference moved ou
 docs/reference.md       Everything long for users: env vars, boards, profiles, claims, config, ticket format, UI, MCP, CLI, REST API.
 docs/screenshots/       README images; how to regenerate: docs/internals.md "Files".
 example/tickets/        Demo board + config; what `docker compose up` shows with no .env.
-.github/workflows/ci.yml  Jobs `test`, `py310`, `ui`, `image-db`, `image` (detail: docs/internals.md "Files").
+.github/workflows/ci.yml  Jobs `test`, `py311`, `ui`, `image-db`, `image` (detail: docs/internals.md "Files").
 ```
 
 ## Decisions
@@ -80,7 +80,7 @@ Owner decisions: do not re-argue them. Date, ticket, decision, one-line reason; 
 
 ## Conventions
 
-- **Stdlib only** in Python (except `mcp` for MCP server). Tabs. Python 3.10+.
+- **Stdlib only** in Python (except `mcp` for MCP server). Tabs. Python 3.11+ (CI: 3.11 and 3.14; image 3.14).
 - **One-file UI**: vanilla JS in `static/index.html`, no build step, no CDN libraries. **UI work: load `.claude/skills/unblockd-design` (SKILL.md + UI-REFERENCE.md) first.** UI-REFERENCE.md holds the UI conventions that used to be in this file (tokens and look, settings, views, filters, cards, drawer, Needs you, pickers, Docs / Map views, digest, palette, loading, helpers, motion), under the same bullet names; it is their source of truth (moved 2026-11-16, DOCS-17).
 - **UI rules a non-UI change can break** (details in UI-REFERENCE.md):
   - The UI polls `/tickets` every 4 s with `ETag` / 304 (`web.Handler._send` adds an md5 ETag to every 200 GET) and re-renders only when the JSON text changes. Server side (CORE-65): unfiltered GET tickets keeps body + ETag in `web._BODY` keyed by `Store.board_sig()` (`_board()` cache key: `backend.version()`, date, config, files board's branch stamps, so database board is cached too); `/api/needs` in `web._NEEDS[board]` (the `?board=` asked for, None = every board, so one board's body never answers another's) keyed by each listed board's signature + `backend.events_after(None)` cursor (files: activity.jsonl's size; databases: event counter) + `prs` doc; unchanged poll does no `json.dumps` / md5, only board read (`/architecture` not cached: its notes are not in signature; UI fetches it only when tickets changed), so ticket JSON must be stable while nothing happens: store timestamps, never "seconds ago" (ages are computed in the browser). A heartbeat may change only `claim.heartbeat_at` / `seen` (the UI's no-render path). Runtime caches (PR state, branch scans) stay out of ticket JSON.
