@@ -868,7 +868,7 @@ docker compose --profile postgres --profile mongo up -d    # both
 UNBLOCKD_BOARDS=postgres://unblockd:unblockd@postgres:5432/unblockd#pay:mongodb://mongo:27017/unblockd?replicaSet=rs0#ops
 ```
 
-**Load**: `python -m tests.load` (20,000 tickets, 200 agents; numbers in AGENTS.md).
+**Load**: `python -m tests.load` (20,000 tickets, 200 agents; numbers in docs/internals.md "Why files, not a database").
 
 ## The system database
 

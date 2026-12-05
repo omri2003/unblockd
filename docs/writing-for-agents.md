@@ -37,4 +37,4 @@ Docs agents load every session (AGENTS.md, WORK_LOOP.md, board / profile docs, l
 
 ## Know the floor
 
-Dense reference docs are near their information floor: rewriting cut AGENTS.md ~7%. Loading less cuts more: split by audience and link. The UI conventions moved verbatim to `.claude/skills/unblockd-design/UI-REFERENCE.md` (owner 2026-11-16), so AGENTS.md is ~45% smaller for non-UI agents; it keeps only the UI rules a backend change can break, plus a pointer.
+Dense reference docs are near their information floor: rewriting cut AGENTS.md ~7%. Loading less cuts more: split by audience and link. The UI conventions moved verbatim to `.claude/skills/unblockd-design/UI-REFERENCE.md` (owner 2026-11-16), so AGENTS.md is ~45% smaller for non-UI agents; it keeps only the UI rules a backend change can break, plus a pointer. DOCS-18 did the same for the rest: data model, config, how the pieces work, the cache and measured numbers moved verbatim to `docs/internals.md` (same headings), cross-file contracts to the `docs/arch` Connections lines, and AGENTS.md kept the rules, a one-line Files map and a Decisions list (137 KB -> under 30 KB).
