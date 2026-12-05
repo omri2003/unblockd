@@ -7,6 +7,17 @@
 - Docs move with the code, in the same commit.
 - Report bugs and ideas as GitHub issues. The maintainer's own ticket board is a separate private repo, so there is no `tickets/` folder here; `example/tickets/` is only the demo board.
 
+## The main branch
+
+`main` is protected by the repository ruleset **Protect main** (Settings > Rules > Rulesets; `gh api repos/omri2003/unblockd/rulesets/28115781`):
+
+- No direct pushes, no force pushes, no deletion: every change goes in through a pull request.
+- Merge commits only (squash and rebase merges are off): `scripts/release_notes.py` reads PRs from their "Merge pull request #N" commits.
+- The CI jobs `test` and `ui` must pass. The branch does not have to be up to date with `main`. `image` is not required (it runs only on `main` and `v*` tags), nor `py310`.
+- No approval needed (a sole maintainer can't approve their own PR). Repository admins may merge a PR before its checks finish; they still can't push to `main` directly.
+
+Renaming or removing a required CI job (`test`, `ui`) blocks every merge until the ruleset names the new job: change both in the same PR, or edit the ruleset first.
+
 ## Versions
 
 The version lives in one place: `__version__` in `unblockd/__init__.py`. The package (`pyproject.toml`), `GET /healthz`, `GET /api/meta`, MCP `board_info` and server info, and `unblockd --version` all read it. Change it only in a release PR.
