@@ -103,7 +103,7 @@ Wait for CI:
 gh pr checks --watch
 ```
 
-Merge with a **merge commit** (not squash: `release_notes.py` reads PRs from their "Merge pull request #N" commits and only flags squash merges):
+Merge with a **merge commit** (not squash: `release_notes.py` reads PRs from their "Merge pull request #N" commits and only flags squash merges). The **Protect main** ruleset enforces this: it allows merge commits only and waits for `test` and `ui` ([CONTRIBUTING.md](../CONTRIBUTING.md#the-main-branch)):
 
 ```bash
 gh pr merge --merge --delete-branch
