@@ -8,7 +8,7 @@ dynamic = ["version"]  # from unblockd/__init__.py __version__ (CORE-84)
 description = "A dependency-aware ticket board for humans and AI agents: one JSON file per ticket, in your repo."
 readme = "README.md"
 license = {text = "MIT"}
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = []  # the board, CLI and REST API are stdlib only
 
 [project.optional-dependencies]

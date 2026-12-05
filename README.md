@@ -41,7 +41,7 @@ claude mcp add --transport http --scope user unblockd http://localhost:8788/mcp
 
 With `UNBLOCKD_TOKEN` set add `--header "Authorization: Bearer <token>"`. Each repo's CLAUDE.md names its board: `python -m unblockd.cli --dir <repo>/tickets agents-md --write <repo>/CLAUDE.md` adds the short claim / heartbeat / complete block. Then tell Claude: *"use unblockd: run work_plan and work all ready tickets."* Watch cards move. An empty claim says why. With agent profiles (the demo has `frontend`, `backend`), worker names must be `<profile>-N`, e.g. `backend-1`.
 
-**3. Without Docker** (Python 3.10+; the board and CLI are stdlib only). Run a copy of the demo project, never `example/` itself:
+**3. Without Docker** (Python 3.11+; the board and CLI are stdlib only). Run a copy of the demo project, never `example/` itself:
 
 ```sh
 git clone https://github.com/omri2003/unblockd && cd unblockd
@@ -103,6 +103,6 @@ Put project rules (tests, commits, when to ask a human) in a doc such as `AGENT_
 ## More
 
 - [docs/reference.md](docs/reference.md): all env vars, boards, profiles and claims, knowledge docs, chat, `unblockd.json` keys, ticket format, UI features, MCP tools (incl. Docker and Claude Desktop), deploying the image (non-root / OpenShift, `/healthz`, one replica; on Docker Desktop bind mounts are ~75x slower, run natively), CLI, REST API, notifications, GitHub PR sync (experimental).
-- [AGENTS.md](AGENTS.md): internals and design decisions for contributors.
+- [AGENTS.md](AGENTS.md): rules, traps and design decisions for contributors; [docs/internals.md](docs/internals.md): how each part works and why.
 - [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) (report privately), [CHANGELOG.md](CHANGELOG.md), [docs/releasing.md](docs/releasing.md) (how a release is made).
 - Tests: `python -m unittest`. MIT.

@@ -133,8 +133,14 @@ class Counter:
 		       for name in ("exists", "lexists", "isfile", "isdir", "islink", "getsize", "getmtime", "realpath")]
 		import glob
 		if hasattr(glob, "_StringGlobber"):  # 3.13+: pathlib's glob holds its own references to os.scandir / os.lstat
-			ps.append(mock.patch.object(glob._StringGlobber, "scandir", staticmethod(self.scandir(os.scandir))))
-			ps.append(mock.patch.object(glob._StringGlobber, "lstat", staticmethod(self.wrap(os.lstat))))
+			g = glob._StringGlobber
+			if g.scandir is os.scandir:  # 3.13: the os function itself
+				ps.append(mock.patch.object(g, "scandir", staticmethod(self.scandir(os.scandir))))
+			else:  # 3.14: its own helper around os.scandir (it lists the folder and returns (entry, name, path) tuples): one call
+				ps.append(mock.patch.object(g, "scandir", staticmethod(self.wrap(g.scandir))))
+			for name in ("lstat", "lexists"):  # 3.13 checks a literal part with lstat, 3.14 with os.path.lexists
+				if name in vars(g):
+					ps.append(mock.patch.object(g, name, staticmethod(self.wrap(getattr(g, name)))))
 		return ps
 
 

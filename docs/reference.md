@@ -31,7 +31,7 @@ default; the board you last opened is remembered.
 | `UNBLOCKD_AUTO_UPGRADE` | `0` = don't upgrade an older database on start: it is refused until you run `python -m unblockd.cli db upgrade` (see Database upgrades). Default: upgrade automatically. |
 | `UNBLOCKD_SECRET_KEY` (or `UNBLOCKD_SECRET_KEY_FILE`) | At least 32 random characters; encrypts the connector passwords kept in the system database. Unset, with a SQLite system database: generated when the first password is stored, saved as `secret.key` next to it (the server says so once), then reused. **Back it up separately from the system database** (one backup holding both defeats the encryption), or set `UNBLOCKD_SECRET_KEY_FILE` from a secrets manager; losing it means re-entering every connector password. A Postgres system database never generates one: set the same key on every server before storing a password. |
 
-Every secret-shaped variable also has a `_FILE` form holding the value in a file (Docker / Kubernetes secrets): `UNBLOCKD_TOKEN`, `UNBLOCKD_WEBHOOK`, `GITHUB_TOKEN`, `UNBLOCKD_GITHUB_TOKEN`, `GITLAB_TOKEN`, `UNBLOCKD_GITLAB_TOKEN`, `UNBLOCKD_GIT_TOKEN`, `ANTHROPIC_API_KEY`, `TICKETS_DIR`, `UNBLOCKD_BOARDS` (they may hold database passwords), `UNBLOCKD_SYSTEM_DB`, `UNBLOCKD_SECRET_KEY`. Setting both `NAME` and `NAME_FILE` is refused.
+Every secret-shaped variable also has a `_FILE` form holding the value in a file (Docker / Kubernetes secrets): `UNBLOCKD_TOKEN`, `UNBLOCKD_WEBHOOK`, `GITHUB_TOKEN`, `UNBLOCKD_GITHUB_TOKEN`, `GITLAB_TOKEN`, `UNBLOCKD_GITLAB_TOKEN`, `UNBLOCKD_GIT_TOKEN`, `ANTHROPIC_API_KEY`, `TICKETS_DIR`, `UNBLOCKD_BOARDS` (they may hold database passwords), `UNBLOCKD_SYSTEM_DB`, `UNBLOCKD_SECRET_KEY`. Setting both `NAME` and `NAME_FILE` is refused. With `docker compose`, put them in `.env`: compose.yaml passes `GITHUB_TOKEN`, `GITLAB_TOKEN`, `UNBLOCKD_GITLAB_URL`, `UNBLOCKD_GIT_TOKEN` and `UNBLOCKD_SECRET_KEY` into both containers (a variable compose.yaml does not name never reaches them; add it under `environment:` in your `compose.override.yaml`).
 
 ## Notifications
 
@@ -41,7 +41,9 @@ ntfy: `UNBLOCKD_WEBHOOK=https://ntfy.sh/my-topic UNBLOCKD_WEBHOOK_FORMAT=text`. 
 
 ## PR sync (GitHub and GitLab)
 
-**Done means merged** (`"done_on_merge": true` in `unblockd.json`, off by default; boards with `review: true` are unchanged): an agent's `complete` whose refs name a pull request (`https://<host>/<owner>/<repo>/pull/<n>`) or GitLab merge request (`.../-/merge_requests/<n>`) goes to review instead of done, so tickets that wait on it stay waiting until the code is merged. With a GitHub or GitLab token on the server it moves to done by itself when the PR / MR merges, and it does not show in Needs you while the PR is open with no failed check. Without a token, with the web server stopped, or on another forge, nothing sees the merge: it shows in Needs you as review, and you approve it by hand. Refs with no PR (a branch, a commit) finish as done at once.
+**Done means merged** (`"done_on_merge": true` in `unblockd.json`, off by default; boards with `review: true` are unchanged): an agent's `complete` whose refs name a pull request (`https://<host>/<owner>/<repo>/pull/<n>`) or GitLab merge request (`.../-/merge_requests/<n>`) goes to review instead of done, so tickets that wait on it stay waiting until the code is merged. With a GitHub or GitLab token on the server it moves to done by itself when the PR / MR merges, and it does not show in Needs you while the PR is open with no failed check. Without a token, with the web server stopped, or on another forge, nothing sees the merge: it shows in Needs you as review, and you approve it by hand. Refs with no PR (a branch, a commit) finish as done at once. A merge older than the ticket's claim never closes it: it stays in review for you. Tickets an agent closes with it (`complete(closes=)`) wait and move with it. Turned off again, the tickets still waiting show in Needs you.
+
+Whether or not it is on: when you move a ticket to done or approve it while the server sees its PR / MR still open, it is done anyway, and the reply (the toast, with Undo) warns you. An agent that completes a ticket with a linked branch but no PR / MR in its refs is warned too.
 
 With `GITHUB_TOKEN` set, a ticket in `review` whose `result.refs` has `https://github.com/<owner>/<repo>/pull/<n>` shows the PR's state and CI (`PR #12 · open · ✓3 ✗0 …1`, red when a check failed) in the Needs you review row and the drawer. A merged PR moves the ticket to done (merge = approval; note signed `github`). A PR closed without merging adds one note and the ticket stays in review. The token needs read access to the repo's pull requests, checks and statuses. State is cached in `tickets/.unblockd/prs.json`, not in the ticket.
 
@@ -870,7 +872,7 @@ docker compose --profile postgres --profile mongo up -d    # both
 UNBLOCKD_BOARDS=postgres://unblockd:unblockd@postgres:5432/unblockd#pay:mongodb://mongo:27017/unblockd?replicaSet=rs0#ops
 ```
 
-**Load**: `python -m tests.load` (20,000 tickets, 200 agents; numbers in AGENTS.md).
+**Load**: `python -m tests.load` (20,000 tickets, 200 agents; numbers in docs/internals.md "Why files, not a database").
 
 ## The system database
 
@@ -978,6 +980,6 @@ What to do:
 ## Deploying the image (Kubernetes / OpenShift)
 
 - **User**: the image runs as uid 1001 and `/app`, `/data`, `/projects` are owned by group 0 with group = owner permissions, so it also runs under OpenShift's random UID (restricted SCC). compose.yaml sets `user: "0"` only because Linux bind mounts of your own projects are not writable by 1001; don't copy that to a cluster.
-- **Base**: `python:3.12-slim-bookworm` (the floating `3.12-slim` is not used). Pin a `@sha256` digest for fully reproducible builds.
+- **Base**: `python:3.14.10-slim-bookworm` (exact version; the floating `3.14-slim` is not used). Without Docker, unblockd needs Python 3.11 or newer. Pin a `@sha256` digest for fully reproducible builds.
 - **Health**: `GET /healthz` returns `200 {"status": "ok", "version": "<running version>"}` with no auth even when `UNBLOCKD_TOKEN` is set. The Dockerfile `HEALTHCHECK` uses it; use it for liveness/readiness probes too.
 - **Storage (files backend)**: tickets are files and the claim lock is a file lock, so run `replicas: 1`, `strategy: Recreate` (a rolling update would briefly run two pods on one volume) and mount a ReadWriteOnce PVC at `/data` (`TICKETS_DIR=/data/tickets`) or at `/projects`. Set `UNBLOCKD_TOKEN` (the container binds `0.0.0.0`).

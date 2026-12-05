@@ -2,12 +2,15 @@
 import json
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from unblockd import github
 from unblockd.boards import Boards
 from unblockd.errors import TicketError
-from unblockd.store import Store
+from datetime import date
+
+from unblockd.store import Store, _now
 
 
 class Forge:
@@ -27,7 +30,8 @@ class Forge:
 	def check(self, m, prev):
 		p = self.prs[int(m.group(3))]
 		return {"url": m.group(0), "number": int(m.group(3)), "title": "t", "state": p["state"], "merged": p["merged"],
-		        "checks": {"passed": 1, "failed": p.get("failed", 0), "pending": 0}, "at": "x", "noted": prev.get("noted", False),
+		        "merged_at": p.get("merged_at", "2999-01-01T00:00:00Z" if p["merged"] else ""),
+		        "checks": {"passed": 1, "failed": p.get("failed", 0), "pending": 0}, "at": _now(), "noted": prev.get("noted", False),
 		        "forge": "github"}
 
 
@@ -122,6 +126,115 @@ class DoneOnMergeTest(unittest.TestCase):
 		self.sync.poll()
 		self.assertEqual((self.s.get("A-1")["status"], self.s.get("A-9")["status"]), ("done", "done"))
 		self.assertIn("A-1", self.s.get("A-9")["result"]["under"])  # it carries A-1's PR ref, so the syncer reads it like A-1
+
+	def reload(self, c):
+		self.cfg(c)
+		self.boards = Boards([self.tmp.name])
+		self.s = self.boards.get("app")
+		self.sync = github.Syncer(self.boards, forges=[self.forge])
+
+	def test_needs_you_again_when_the_setting_is_turned_off(self):  # fix 1
+		self.finish("A-1", [url(1)])
+		self.forge.prs[1] = {"state": "open", "merged": False}
+		self.sync.poll()
+		self.assertNotIn("A-1", self.needs_ids())
+		self.reload({"title": "app"})
+		self.assertIn("A-1", self.needs_ids())  # still in review, nothing waits for a merge any more: a person decides
+
+	def test_closed_tickets_wait_for_the_merge_too(self):  # fix 2a
+		self.s.create({"title": "landed here too"}, tid="A-9")
+		self.finish("A-1", [url(1)], closes=["A-9"])
+		self.assertTrue(self.s.get("A-9")["result"].get("merge_wait"))
+		self.forge.prs[1] = {"state": "open", "merged": False}
+		self.sync.poll()
+		self.assertEqual([i for i in ("A-1", "A-9") if i in self.needs_ids()], [])  # both hidden while the PR is open, not just A-1
+
+	def test_closed_reopened_closed_gets_a_note_each_time(self):  # fix 2b
+		self.finish("A-1", [url(1)])
+		closed = lambda: sum("closed without merging" in n["text"] for n in self.s.get("A-1")["notes"])
+		for state, want in (("closed", 1), ("closed", 1), ("open", 1), ("closed", 2)):
+			self.forge.prs[1] = {"state": state, "merged": False}
+			self.sync.poll()
+			self.assertEqual(closed(), want, state)
+
+	def test_the_syncer_does_not_warn_itself(self):  # fix 3
+		self.finish("A-1", [url(1)])
+		self.forge.prs[1] = {"state": "open", "merged": False}
+		self.sync.poll()  # prs.json: A-1 open, as when the syncer moves it right after the merge
+		self.assertNotIn("warnings", self.s.update("A-1", {"status": "done"}, by="github"))
+
+	def test_an_unchanged_poll_writes_nothing(self):  # fix 4
+		self.finish("A-1", [url(1)])
+		self.forge.prs[1] = {"state": "open", "merged": False}
+		writes, put = [], type(self.s.backend).put_doc
+		with mock.patch.object(type(self.s.backend), "put_doc", lambda be, name, doc: (writes.append(name), put(be, name, doc))):
+			self.sync.poll()
+			self.sync.poll()  # only `at` differs
+			self.assertEqual(writes, ["prs"])
+			self.forge.prs[1]["failed"] = 1
+			self.sync.poll()
+			self.assertEqual(writes, ["prs", "prs"])
+
+	def test_same_head_skips_the_check_calls(self):  # fix 5
+		gh, calls = github.GitHub("t"), []
+		head = {"sha": "aaa"}
+		def get(path):
+			calls.append(path)
+			if "/pulls/" in path:
+				return {"head": dict(head), "state": "open", "merged": False, "title": "t"}
+			if path.endswith("check-runs"):
+				return {"check_runs": [{"status": "completed", "conclusion": "success"}]}
+			return {"statuses": []}
+		gh._get = get
+		m = github.PR_URL.match(url(3))
+		e = gh.check(m, {})
+		self.assertEqual(len(calls), 3)
+		e = gh.check(m, e)
+		self.assertEqual((len(calls), e["checks"]["passed"]), (4, 1))  # same head, nothing pending: PR only
+		head["sha"] = "bbb"
+		gh.check(m, e)
+		self.assertEqual(len(calls), 7)  # new head: checks read again
+		self.assertEqual(github.settled({"sha": "bbb", "checks": {"passed": 1, "failed": 0, "pending": 1}}, "bbb"), None)  # still running: ask again
+
+	def test_a_merge_older_than_the_claim_does_not_close_it(self):  # fix 6
+		t = self.finish("A-1", [url(1)])
+		self.assertTrue(t["result"].get("claimed_at"))
+		self.forge.prs[1] = {"state": "merged", "merged": True, "merged_at": "2001-01-01T00:00:00Z"}
+		self.sync.poll()
+		self.sync.poll()
+		t = self.s.get("A-1")
+		self.assertEqual(t["status"], "review")
+		self.assertEqual(sum("before A-1 was claimed" in n["text"] for n in t["notes"]), 1)
+		self.assertIn("A-1", self.needs_ids())  # a person decides
+
+	def test_hand_done_while_the_pr_is_open_warns_even_with_the_setting_off(self):  # fix 7
+		self.reload({"title": "app", "review": True})
+		for tid, n in (("A-1", 1), ("A-2", 2)):
+			self.finish(tid, [url(n)])
+			self.forge.prs[n] = {"state": "open", "merged": False, "failed": 1}
+		self.sync.poll()
+		t = self.s.approve("A-1", "Omri")
+		self.assertEqual(t["status"], "done")  # never refused
+		self.assertIn("A-1 is done but PR #1 is still open (checks: 1 passed, 1 failed, 0 pending)", t["warnings"][0])
+		t = self.s.update("A-2", {"status": "done"}, by="Omri")
+		self.assertEqual(t["status"], "done")
+		self.assertIn("PR #2 is still open", t["warnings"][0])
+		self.forge.prs[3] = {"state": "open", "merged": False}
+		self.finish("A-3", [url(3)])
+		self.assertNotIn("warnings", self.s.approve("A-3", "Omri"))  # nothing in the cache about it: no warning
+
+	def test_complete_warns_about_a_branch_with_no_pr(self):  # fix 8
+		for tid in ("A-1", "A-2"):
+			self.s.create({"title": tid}, tid=tid)
+		(self.s.rt / "branches.json").write_text(json.dumps({"branches": [
+			{"name": f"fix/{tid.lower()}", "sha": tid, "at": date.today().isoformat(), "commits": 2, "tickets": {tid: ["name"]}}
+			for tid in ("A-1", "A-2")]}), encoding="utf-8")
+		self.s.claim("w-1", tid="A-1")
+		w = self.s.complete("A-1", "w-1", "did it", refs=["abc1234"]).get("warnings", [])
+		self.assertTrue(any("branch fix/a-1 but complete named no pull / merge request" in x for x in w), w)
+		self.s.claim("w-1", tid="A-2")
+		w = self.s.complete("A-2", "w-1", "did it", refs=[url(2)]).get("warnings", [])
+		self.assertFalse(any("named no pull" in x for x in w), w)
 
 
 if __name__ == "__main__":

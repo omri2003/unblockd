@@ -179,7 +179,7 @@ FIELDS = {
 # A pull / merge request URL (github.py and gitlab.py read the merge state of these): complete() with one waits for its merge on a
 # done_on_merge board (CORE-81). Any host: a forge the syncer does not read leaves the ticket in review for a person (needs()).
 MERGE_REF = re.compile(r"^https?://[^/\s]+/\S+/(?:pull/\d+|-/merge_requests/\d+)/?$")
-RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified", "merge_wait"}  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
+RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified", "merge_wait", "claimed_at"}  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
 CLOSES_MAX = 20  # tickets one complete(closes=) may close (AI-57)
 USAGE_KEYS = {"input", "output", "cache_read", "cache_write", "model", "source", "from", "to"}  # complete(usage=) (AI-65)
 USAGE_COUNTERS = ("input", "output", "cache_read", "cache_write")
@@ -1769,13 +1769,30 @@ class Store:
 			self._ignore_branches(t["id"], act)  # "it isn't being worked on": the branch that made it read as doing stops counting
 		if write:
 			self._write(t)
+		open_pr = []
 		if t["status"] == "done" and was != "done":  # by hand; an agent's complete() logs its own event
-			self._log("done", t["id"], agent or (str(by).strip() if by and str(by).strip() else "human"))  # who moved it (CORE-68)
+			who = agent or (str(by).strip() if by and str(by).strip() else "human")
+			self._log("done", t["id"], who)  # who moved it (CORE-68)
 			self._roll_up(t["id"])
 			if not (t.get("result") or {}).get("summary"):
 				return {**self.get(t["id"]), "warnings": [_NO_REPORT.format(id=t["id"])]}
+			open_pr = self._open_pr_warning(t["id"], who)
 		got = self.get(t["id"])
-		return {**got, "warnings": w} if (w := self.unroutable(got)) else got
+		return {**got, "warnings": w} if (w := open_pr + self.unroutable(got)) else got
+
+	def _open_pr_warning(self, tid: str, who: str) -> list[str]:
+		"""CORE-81: a person moved tid to done (update or approve) while the PR cache (prs.json, written by github.py) sees its PR / MR open.
+		Always a warning, never a refusal, setting on or off: they may know the PR was replaced. The syncer's own move (by github /
+		gitlab, after the merge, while the cache still says open) is not warned about."""
+		if who in ("github", "gitlab"):
+			return []
+		e = self.backend.get_doc("prs").get(tid) or {}
+		if e.get("state") != "open":
+			return []
+		pr = f"MR !{e.get('number')}" if e.get("forge") == "gitlab" else f"PR #{e.get('number')}"
+		c = e.get("checks") or {}
+		checks = f" (checks: {c.get('passed', 0)} passed, {c.get('failed', 0)} failed, {c.get('pending', 0)} pending)" if c else ""
+		return [f"{tid} is done but {pr} is still open{checks}: merge it, or move {tid} back (Undo) so the tickets waiting on it wait for the merge"]
 
 	def update_many(self, items: list, agent: str | None = None, by: str | None = None) -> dict:
 		"""Change several tickets in ONE locked, all-or-nothing step (re-prioritise, retag, set milestone / parent / components on a
@@ -2620,11 +2637,11 @@ class Store:
 				out.setdefault(tid, []).append({"agent": e["agent"], "outcome": OUTCOMES[e["event"]], "at": e["ts"], "note": e["note"]})
 		return {t: a for t, a in out.items() if len(a) >= n}
 
-	@staticmethod
-	def _merge_pending(t: dict, prs: dict) -> bool:
+	def _merge_pending(self, t: dict, prs: dict) -> bool:
 		"""CORE-81: a done_on_merge ticket whose PR the syncer sees open with no failed check. Not one it does not see (no token, web
-		server not running, a forge it does not read), closed unmerged, or failing: those go to a person as before."""
-		e = prs.get(t["id"]) if (t.get("result") or {}).get("merge_wait") else None
+		server not running, a forge it does not read), closed unmerged, or failing: those go to a person as before. Only while the
+		board's done_on_merge is on: turned off, its waiting tickets show in Needs you again for a person."""
+		e = prs.get(t["id"]) if self.config.get("done_on_merge") and (t.get("result") or {}).get("merge_wait") else None
 		return bool(e) and e.get("state") == "open" and not (e.get("checks") or {}).get("failed")
 
 	def needs(self, prs: dict | None = None) -> list[dict]:
@@ -3025,7 +3042,8 @@ class Store:
 			self._log("approved", tid, by, res.get("summary", ""), res.get("principal"))
 			self._roll_up(tid)
 		self._locked(run)
-		return self.get(tid)
+		got = self.get(tid)
+		return {**got, "warnings": w} if (w := self._open_pr_warning(tid, by)) else got
 
 	def _parts_result(self, pid: str, done: set) -> dict | None:
 		"""UI-101: the result a parent gets when every one of its parts is done (done = ids this step closes), else None:
@@ -3141,6 +3159,8 @@ class Store:
 				result["unread"] = [n["n"] for n in late if isinstance(n.get("n"), int)]
 			if not self.config["review"] and self.config["done_on_merge"] and any(MERGE_REF.match(r) for r in result["refs"]):
 				result["merge_wait"] = True  # CORE-81: done when the PR / MR merges (github.py), not when the worker says so
+				if c.get("claimed_at"):
+					result["claimed_at"] = c["claimed_at"]  # a merge older than this is not this work (github.py ignores it)
 			status = "review" if self.config["review"] or result.get("merge_wait") else "done"
 			bar = {"done_when": raw["done_when"]} if raw.get("done_when") else {}  # the bar it was finished against, next to the summary
 			_append_note(raw, agent, summary.strip(), kind="complete", status=status, **bar)  # refuses before the claim is touched
@@ -3177,6 +3197,10 @@ class Store:
 			out["warnings"] = clash + out.get("warnings", [])
 		if touched and (tw := self._touched_warnings(out)):
 			out["warnings"] = out.get("warnings", []) + tw
+		if not any(MERGE_REF.match(r) for r in result["refs"]) and (act := [b["name"] for b in self._branch_links().get(tid, []) if b["active"]]):  # done tickets list none: read the evidence itself
+			out["warnings"] = out.get("warnings", []) + [  # CORE-81: work on a branch with no PR named: nobody can see whether it merged
+				f"{tid} has branch {act[0]} but complete named no pull / merge request, so nobody can tell whether it merged: if it is not "
+				f"merged yet, add_note the PR URL on {tid}, and next time open the PR before complete and pass its URL in refs"]
 		if closes and (ids := (out.get("result") or {}).get("closes")):
 			out["closed"] = [{"id": x, "status": (b := self.get(x))["status"], "title": b["title"]} for x in ids]
 		if followup is not None and (fid := (out.get("result") or {}).get("followup")):
@@ -3233,7 +3257,8 @@ class Store:
 			_append_note(raw, agent, line, strict=False, kind="complete", status=status)
 			raw["status"], raw["updated"] = status, date.today().isoformat()
 			raw["done_at"] = _now() if status == "done" else ""
-			raw["result"] = {"summary": line, "files": result["files"], "refs": result["refs"], "handoff": "", "by": agent, "at": result["at"], "under": tid}
+			raw["result"] = {"summary": line, "files": result["files"], "refs": result["refs"], "handoff": "", "by": agent, "at": result["at"], "under": tid,
+			                 **{k: result[k] for k in ("merge_wait", "claimed_at") if k in result}}  # CORE-81: waits for tid's merge like tid
 			self._write(raw)
 			self._log("done" if status == "done" else "complete", raw["id"], agent, f"done under {tid}")
 
