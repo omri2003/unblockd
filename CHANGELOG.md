@@ -80,56 +80,62 @@
 
 ## v0.2.0 (2026-11-22)
 
-79 pull requests since v0.1.0. Drafted with `scripts/release_notes.py v0.1.0`, then edited (docs/releasing.md).
+unblockd v0.2.0 lets a board live in SQLite, Postgres or MongoDB as well as in a folder, adds a roadmap, and makes long agent runs safer: leases that fit long work, notes that reach the worker, safe retries and a short tool set for workers. It also brings a faster board UI with a command palette, a list layout and a summary of what happened while you were away.
 
 ### Upgrading from v0.1.0
-- Nothing to migrate: v0.1.0 boards and ticket files read as before. Notes kept in an old ticket's body move into its `notes` field on the next write.
-- Install: `pip install ".[mcp]"` (from a clone) gives the `unblockd`, `unblockd-web` and `unblockd-mcp` commands; the image installs the package the same way.
+- Ticket files need no migration: v0.1.0 tickets read as before, and notes kept in an old ticket's body move into its `notes` field on the next write. Board config is checked more strictly: every owner needs `kind` "human" or "agent", agent profiles may only use known keys, and `lease_minutes` and `lease_max_minutes` must be more than 0 and at most 1440. A config that breaks these now fails to load with a message naming the key.
+- Install: new `pyproject.toml`, so `pip install ".[mcp]"` from a clone gives the `unblockd`, `unblockd-web` and `unblockd-mcp` commands (`[db]` adds the Postgres and MongoDB drivers). The Docker image installs the same package plus the database drivers.
 - Scripts that read CLI errors: when stdout is not a terminal (or with `--json`), an error is now one JSON object `{error, code}` on stdout with exit 1, not text on stderr.
 - Workers named after a profile (`backend-1`) can no longer set status doing / done / review with `update`, or answer, accept, approve or reject: they use `claim_ticket`, `complete` and `ask_human`; they also can't delete a ticket a person owns. Names that match no profile (and boards without profiles) keep these.
 - Nobody approves their own work, on every board and for every name: answering your own question, accepting your own proposal, and approving or rejecting a ticket you completed are refused.
-- `session_tickets` (default 5): a stdio MCP worker gets `reason: "session_done"` from `claim_next` after 5 claims and should stop. Set `"session_tickets": null` in `unblockd.json` to turn it off.
+- A worker connected over the MCP server's default stdio transport (one server process per agent session) no longer gets the board's and its profile's docs on every claim: they are sent again after 3 claims or 30 minutes, whichever comes first (`docs_resend` in `unblockd.json`; `{"claims": 0, "minutes": 0}` sends them every time).
+- `session_tickets` (default 5): such a stdio MCP worker gets `reason: "session_done"` from `claim_next` after 5 claims and should stop. Set `"session_tickets": null` in `unblockd.json` to turn it off.
+- The board looks different by default: tags and the agent hint on cards are hidden (Settings > Tags shows them; the ticket panel always does), an open card shows its age only once it is stale, proposals from agents wait in the Needs you panel (the header button listing what waits on a person) instead of as cards, and the Graph starts with done tickets hidden.
 - The CLI refuses a missing board folder (`no board at ...`) instead of creating an empty board there.
 - A board inside a linked git worktree uses the main checkout's claims and lock, so workers in different worktrees see each other's claims.
 - Moving a ticket into review needs a result: finish it with `complete`, not a bare status change.
 - Check the running version: `unblockd --version`, `GET /healthz` and `GET /api/meta` now report it.
 
 ### Added
-- Storage connectors (experimental): a board can live in SQLite, Postgres or MongoDB as well as in a folder, with the same rules and the same race tests. Name it in `UNBLOCKD_BOARDS`, `TICKETS_DIR` or `--dir` (`sqlite:///x.db#payments`).
+- Storage connectors (experimental): a board can live in SQLite, Postgres or MongoDB as well as in a folder, with the same rules and the same race tests (MongoDB needs a replica set for all-or-nothing writes). Name it in `UNBLOCKD_BOARDS`, `TICKETS_DIR` or `--dir` (`sqlite:///x.db#payments`).
 - `unblockd migrate --from <place> --to <place>` (experimental): move a board between a folder and the databases, checked after copying.
 - Roadmap: `milestones` in the board config, a `milestone` field on tickets, a Roadmap view with progress per version; `claim_next` prefers the next milestone's tickets when scores tie.
-- Branch evidence: branches pushed from any clone are linked to their tickets with plain git, and the board says when its checkout is behind origin. Two agents in different worktrees may touch the same file (a merge-conflict warning instead of a refusal), and two clones no longer pick the same next ticket number.
+- Branch evidence (tested with local git remotes): when the web server can run git, branches pushed from any clone are linked to their tickets and the board says when its checkout is behind origin. Workers who pass `--branch` get a merge-conflict warning instead of a refusal when the overlapping claim is on a different branch, and new ticket ids skip numbers already used on pushed branches.
 - Leases that fit long runs: per-profile `lease_minutes`, `heartbeat(until=)`, replies that say how much lease is left, and a lapsed claim the same agent can take back.
 - Notes reach the worker: a note on a claimed ticket arrives in the next heartbeat reply, one written after the last heartbeat comes back from `complete`, and human notes, answers and decisions are always sent with the claim (pinned notes).
 - `complete(followup=...)`: finish the part that is done and hand the rest on as a new ticket that waits on what it needs.
 - Review gate: `approve` (MCP `approve_ticket`, CLI `approve`) moves a ticket in review to done and records who looked (`result.approved_by`).
 - `report` (MCP `report_ticket`, CLI and REST too): a person adds the summary to a ticket that was moved to done without one.
 - Late notes: a person's note on a finished ticket shows in Needs you, to reopen the ticket or dismiss the note.
-- `create_board(root=...)` picks which projects folder the new board goes in; in Docker the reply also says where it is on the host (`host_path`).
+- `create_board(root=...)` picks which projects folder the new board goes in; in Docker the reply also gives `host_path`, a best-effort path of the folder on the mounted source.
 - Batch creation: `create_tickets` / `create-many` creates a whole plan in one step, with `#N` references between the new tickets, all or nothing.
 - Safe retries: an optional `request_id` on create, complete, release, note and ask, so a write that timed out but landed is not done twice.
-- Worker MCP server (`--tools worker`): a short tool set that has every tool the work loop needs, short write replies, board docs sent once per session, `session_tickets`, and `release(missing=...)` to flag a tool the worker lacks. Tool sets per profile in the Agents panel (Profiles and tools tab).
+- Worker MCP server (`--tools worker`): a short tool set that has every tool the work loop needs, short write replies, the `docs_resend` and `session_tickets` limits above, and `release(missing=...)` to flag a tool the worker lacks. Tool sets per profile in the Agents panel (Profiles and tools tab).
 - Board config: docs by tag (`docs_by_tag`), skills and MCP servers per board, profile and ticket, and the human an agent works for (`principal`). The claim carries the board's rules, so a worker needs no `board_info` call before creating tickets.
 - Doc sections: a docs entry can point at one heading (`guide.md#setup`); a doc too big to send comes with its outline.
-- Docs view: who reads what by audience, a preview of exactly what an agent gets, a trial budget, suggested docs for tickets with none, and Pick sections.
-- Board UI: command palette (Ctrl/Cmd+K), List layout, side-peek drawer with j / k, switching boards without a reload, "While you were away" digest, loading states, an "I am" setting with a Mine filter, Failed N times on stuck cards, and a finished ticket that opens on its outcome.
-- Warnings where work would get lost: a ticket no agent profile will take, a ticket moved to done without a summary, a `doing` ticket nobody holds (claimable by id).
-- New boards print a short block to paste into the project's CLAUDE.md / AGENTS.md (`agents-md --write`), so every agent session claims, heartbeats and completes.
+- Docs view: which docs each group of tickets is sent (board-wide, by tag, by profile, by ticket), a preview of exactly what an agent gets (including the budget at which every doc would fit), suggested docs for tickets with none, and Pick sections.
+- Board UI: command palette (Ctrl/Cmd+K), List layout, a ticket panel that opens beside the board without covering it (j / k step to the next ticket), switching boards without a reload, "While you were away" digest, loading states, an "I am" setting with a Mine filter, Failed N times on stuck cards, and a finished ticket that opens on its outcome.
+- Warnings where work would get lost: a ticket no agent profile will take, a ticket moved to done without a summary, a `doing` ticket nobody holds (reported to workers by `claim_next`; `claim` by id takes it over).
+- Creating a board (MCP or REST) returns a short block for the project's CLAUDE.md / AGENTS.md that tells every agent session to claim, heartbeat and complete, and `agents-md --write FILE` adds it.
 - `unblockd health` and a clear "server down" message when `UNBLOCKD_URL` points at nothing.
-- Versions: `unblockd --version`; `/healthz`, `GET /api/meta` and MCP `board_info` show the version; CI refuses a release tag that differs from the code.
+- Versions: `unblockd --version`; `/healthz`, `GET /api/meta` and MCP `board_info` show the version; CI builds no image for a release tag that differs from the code.
 
 ### Changed
-- Much faster on slow disks such as Docker Desktop bind mounts: fewer file reads per request, cached board replies, and Needs you fetches only the current board. docs/reference.md explains the Docker Desktop numbers.
+- Performance: fewer file reads per request (a claim reads the board once; idle polls answer from a cached reply; Docs and Map lookups are cached), and Needs you fetches only the current board. Docker Desktop bind mounts on Windows / macOS are still much slower than a native disk; [docs/reference.md](https://github.com/omri2003/unblockd/blob/v0.2.0/docs/reference.md) has the numbers and faster setups.
 - An agent's heartbeat no longer makes every open tab refetch everything.
-- Tool errors list every refused field in one message that says how to fix it.
-- The board's look: one header row, liveness on cards, compact Done cards, a calmer phone layout with bigger touch targets.
+- A ticket with several bad fields is refused with one message listing each field and the rule it broke.
+- The board's look: one header row, cards that show whether the agent holding them is still checking in, compact Done cards, a calmer phone layout with bigger touch targets.
+- Each section of the "While you were away" summary folds on its own. On the board view the header warns when the board's files sit on a slow Docker Desktop mount and links to how to speed it up (hidden on phones).
 
 ### Fixed
-- Ticket files written by a server running as root stay readable by other users.
+- Ticket files are written with normal permissions (0644 under the usual umask) instead of 0600, and a rewrite keeps the file's mode, so other users can read tickets written by the server (e.g. one running as root in Docker).
 - Agent replies are always valid UTF-8, even when an inlined doc is not.
 - `create_board` in Docker refuses a folder that is not on a mounted volume (the board would vanish with the container).
-- Windows: concurrent writes were sometimes lost while the lock file was being re-created.
-- Agent loop: `claim_next` reports the right ids, a ticket can't be split twice, bad board config is refused with a clear message, and the profile hint no longer suggests an argument the tool doesn't have.
+- Windows: a write could fail with a permission error right after another process released the lock; it now waits and retries.
+- Agent loop: `claim_next`'s empty reply lists the ticket ids behind each count, a ticket can't be split twice, bad board config is refused with a clear message, and the profile hint no longer suggests an argument the tool doesn't have.
+- A ticket created by an agent that uses a person owner's name counts as that person's: on a board where agent tickets are proposals it is no longer a proposal nobody could accept.
+- The chat, the ticket panel and Needs you open one at a time instead of on top of each other.
+- Done cards no longer draw a second box around themselves, and the Move to button no longer covers the title.
 
 ## v0.1.0 (2026-10-11)
 
