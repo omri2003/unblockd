@@ -14,6 +14,7 @@ import os
 import re
 import threading
 import urllib.request
+from datetime import datetime
 
 from .store import _now
 from . import system as sy
@@ -55,16 +56,39 @@ class GitHub:
 		o, r, n = m.groups()
 		pr = self._get(f"/repos/{o}/{r}/pulls/{n}")
 		sha = pr["head"]["sha"]
-		runs = self._get(f"/repos/{o}/{r}/commits/{sha}/check-runs")["check_runs"]
-		sts = self._get(f"/repos/{o}/{r}/commits/{sha}/status")["statuses"]
-		c = {"passed": 0, "failed": 0, "pending": 0}
-		for x in runs:
-			c["pending" if x["status"] != "completed" else "failed" if x["conclusion"] in FAILED else "passed"] += 1
-		for x in sts:
-			c["passed" if x["state"] == "success" else "failed" if x["state"] in FAILED else "pending"] += 1
 		merged = bool(pr.get("merged"))
+		c = settled(prev, sha)
+		if c is None:  # new head, or checks still running: 2 more calls (rate limit: 5,000 / h per token)
+			runs = self._get(f"/repos/{o}/{r}/commits/{sha}/check-runs")["check_runs"]
+			sts = self._get(f"/repos/{o}/{r}/commits/{sha}/status")["statuses"]
+			c = {"passed": 0, "failed": 0, "pending": 0}
+			for x in runs:
+				c["pending" if x["status"] != "completed" else "failed" if x["conclusion"] in FAILED else "passed"] += 1
+			for x in sts:
+				c["passed" if x["state"] == "success" else "failed" if x["state"] in FAILED else "pending"] += 1
 		return {"url": m.group(0), "forge": "github", "number": int(n), "title": pr.get("title", ""),
-		        "state": "merged" if merged else pr["state"], "merged": merged, "checks": c, "at": _now(), "noted": prev.get("noted", False)}
+		        "state": "merged" if merged else pr["state"], "merged": merged, "merged_at": pr.get("merged_at") or "", "sha": sha,
+		        "checks": c, "at": _now(), "noted": prev.get("noted", False)}
+
+
+def settled(prev: dict, sha) -> dict | None:
+	"""The previous poll's checks when the head is the same commit and none was still pending: they can't have changed, so the
+	check / status calls are skipped (CORE-81: 3 calls per review ticket per minute ran past GitHub's 5,000 / h). None = ask again."""
+	c = prev.get("checks")
+	return dict(c) if sha and prev.get("sha") == sha and isinstance(c, dict) and not c.get("pending") else None
+
+
+def _same(a: dict, b: dict) -> bool:
+	"""Two prs docs alike but for `at` (the poll time): an unchanged poll writes nothing, so /api/needs' cache and ETag stay put."""
+	strip = lambda d: {k: {x: y for x, y in v.items() if x != "at"} if isinstance(v, dict) else v for k, v in d.items()}
+	return strip(a) == strip(b)
+
+
+def _ts(s) -> float | None:
+	try:
+		return datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
+	except ValueError:
+		return None
 
 
 class Syncer:
@@ -107,15 +131,26 @@ class Syncer:
 				if t["id"] in old:
 					new[t["id"]] = old[t["id"]]
 				continue
+			res = t.get("result") or {}
+			since, at = _ts(res.get("claimed_at")), _ts(e.get("merged_at"))
+			if e["merged"] and since is not None and at is not None and at < since:  # CORE-81: an old merge never closes new work
+				if not e["noted"]:
+					store.add_note(t["id"], f.by, f"{f.label(e['number'])} was merged {e['merged_at']}, before {t['id']} was claimed "
+					                              f"({res['claimed_at']}): not this work, so it stays in review. Approve it, or reject it")
+					e["noted"] = True
+				new[t["id"]] = e
+				continue
 			if e["merged"]:
 				store.update(t["id"], {"status": "done"}, by=f.by)  # the done event names who moved it (CORE-68)
 				store.add_note(t["id"], f.by, f"{f.label(e['number'])} merged — moved to done")
 				continue  # done now: no cache entry
-			if e["state"] == "closed" and not e["noted"]:
+			if e["state"] != "closed":
+				e["noted"] = False  # open again: the next close gets its own note
+			elif not e["noted"]:
 				store.add_note(t["id"], f.by, f"{f.label(e['number'])} was closed without merging; still in review")
 				e["noted"] = True
 			new[t["id"]] = e
-		if new != old:
+		if not _same(new, old):  # `at` alone changed = nothing to tell anyone
 			store.backend.put_doc("prs", new)
 
 
