@@ -5,8 +5,6 @@
   "priority": "P2",
   "owner": "Claude",
   "pillar": "UI",
-  "pillar_step": null,
-  "section": "",
   "blocked_by": [
     "UI-1"
   ],

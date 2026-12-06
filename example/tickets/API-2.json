@@ -5,8 +5,6 @@
   "priority": "P1",
   "owner": "Claude",
   "pillar": "API",
-  "pillar_step": null,
-  "section": "",
   "blocked_by": [
     "API-1"
   ],
