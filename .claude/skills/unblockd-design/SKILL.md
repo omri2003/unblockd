@@ -11,6 +11,7 @@ Tags: **[AGENTS]** a rule written in AGENTS.md, docs/internals.md or UI-REFERENC
 ## 1. How to use this skill
 
 - Reviewers: read sections 2 and 3, then score the change against section 6. Report each failed check as `check number, screen/state, evidence, smallest fix`. Do not restyle what passes.
+- Looking at the whole app, not one change: follow APP-AUDIT.md (screens to walk, cross-screen checks, `tests/ui_audit.mjs`).
 - Designers: follow sections 2 to 5 while you work. Self-score with section 6 before you hand off.
 - Read UI-REFERENCE.md (the UI conventions), AGENTS.md "UI rules a non-UI change can break" and AGENTS.md "Traps that already bit" first. They are long. Search them for the feature you touch.
 - Always check these states:
@@ -55,6 +56,8 @@ Check AGENTS.md, UI-REFERENCE.md and the `?` sheet first. Already built: Board, 
 - **One file.** The UI is `static/index.html`: vanilla JS, no build, no CDN, no library. Do not add a UI file.
 - **Colour tokens.** Colours are CSS tokens on `:root`, each one `light-dark(light, dark)` with `color-scheme: light dark`. There is no separate dark block. Add a token once with both values. Pillar colours come from config in `applyConfig`.
 - **Elevation.** White raised surfaces on a neutral page: resting `--sh1`, hover `--sh2`, floating `--sh3`; radii `--r` (controls) and `--rc` (cards, panels). No raw `rgba` shadows. Segmented controls (view switch, drawer status) are a grey track with a raised white pill. Only pressable objects float; labels, inputs at rest and waiting (blocked) work lie flat. Cards are title-first; the pillar is a `::before` capsule, never a border. [AGENTS: "One-file UI"]
+- **One control height.** Buttons, fields and dropdowns take their height from `--ctl` (36 px; `--ctl-sm` 32 px in the bulk bar; both 44 px under `pointer: coarse`), never from padding: padding made 34, 36 and 38 px neighbours in the header. Only `.btn.sm` and controls inside a card keep their own size. A new control uses `min-height:var(--ctl)` (owner pick 2026-12-07).
+- **Same row, same control.** Controls side by side (a form row, a toolbar, the bulk bar, quick add) share one height and one look, whatever they are inside: a typeable box next to a pick-only button is raised like the button (the ID prefix input sat 5 px shorter and flat beside Owner, 2026-12-06). A placeholder fits its box at every width; keep it short and in normal case. The smoke's `rowsMatch` checks the ticket forms; look at every other row by eye.
 - **Drawing code.** A custom property holding `light-dark()` reads back unresolved. JS that draws (graph canvas, grain) reads colours through `readColors()`. Never use `getPropertyValue` on a token for drawing. Never use `closest('[data-theme]')`: `<html>` carries it.
 - **Settings are per browser.** Keys `theme`, `density`, `digest` in `store`, set through `setPref`. A tiny inline script in `<head>` applies theme and density before first paint.
 - **Poll every 4 s.** `load()` sends the last `ETag`. The UI re-renders only when the tickets JSON text changes. So the JSON must stay stable while nothing happens. Store timestamps, never "x seconds ago". Ages are filled in the browser by `tickAges`.
@@ -129,7 +132,8 @@ Check AGENTS.md, UI-REFERENCE.md and the `?` sheet first. Already built: Board, 
 ### 5.4 Pickers
 - `pickHtml` is the only way to enter ticket ids. No free-text id can be submitted.
 - Docs, Touches and Tags pickers suggest, they do not restrict. Enter adds what was typed.
-- A schema board's prefix stays a `<select>`. Otherwise it is a native `<datalist>`.
+- A schema board's prefix stays a `<select>`. Otherwise it is an input with the Dropdowns suggestion list (`ddCombo`), never a native `<datalist>`.
+- Every `<select>` is drawn by `ddEnhance` (UI-REFERENCE "Dropdowns"): the hidden select keeps the value, the list is the app's popover. Do not add another list widget.
 
 ### 5.5 Views
 - Graph: Show mode and Isolate are separate. Do not reuse `state.q` or `showGraph` for isolate.
@@ -163,6 +167,7 @@ Mark a check "n/a" when the change cannot touch it.
 9. Copy is plain, says what happens next, shows no internal field names?
 10. Empty, loading and error states each have a sentence and a next step, and nothing says "empty" before its data arrived (`ldHtml`)?
 11. New chrome is hidden or reduced at 600px and below, and `body[data-tab]` still works?
+11a. Controls side by side share height (within 1 px) and look (flat vs raised, same background), and no placeholder is cut off, at 1400 and 390 px?
 
 **Accessibility**
 12. Every new control has a name, role and state?

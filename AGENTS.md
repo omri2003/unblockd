@@ -49,6 +49,7 @@ static/index.html       The whole UI, one file, vanilla JS. Before designing or 
 tests/                  stdlib unittest; tests/__init__.py points `UNBLOCKD_SYSTEM_DB` at a temp file per run (never ~/.unblockd); tests/contract.py = THE connector contract.
 tests/load.py           Load test (CORE-40), NOT a unittest module.
 tests/ui_smoke.mjs      Playwright smoke; fails on page/console errors or horizontal overflow (CI job `ui`).
+tests/ui_audit.mjs      Whole-app look audit against a running server (rows that don't line up, cut-off hints); NOT in CI. Checklist: .claude/skills/unblockd-design/APP-AUDIT.md.
 README.md               60-second pitch + walkthrough + glossary (keep under ~1000 words); every command in it must have been run.
 CHANGELOG.md            One entry per release, drafted by scripts/release_notes.py then edited for people upgrading; mark unverified features experimental.
 docs/writing-for-agents.md  Style guide for docs agents load (DOCS-17). Follow it when editing this file.
