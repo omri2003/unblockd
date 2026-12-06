@@ -428,6 +428,17 @@ form.edit .fmg{display:grid;gap:10px;grid-template-columns:1fr 1fr;padding-top:1
 .pc{max-width:100%;overflow-wrap:anywhere;display:inline-flex;align-items:center;gap:3px;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:1px 3px 1px 9px;font-size:.82rem;font-weight:600}
 .pc button{border:0;background:none;color:var(--muted);cursor:pointer;font-size:1rem;line-height:1;padding:0 4px} .pc button:hover{color:var(--cinnabar)}
 form.edit .pick .pq{flex:1 1 140px}
+/* New ticket / edit: prefix (or status) | owner | priority on one line; Blocked by = the drawer's ticket lines, growing down above the search */
+form.edit .frow{display:grid;gap:10px;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end}
+form.edit .frow2{display:grid;gap:10px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:end} form.edit .frow2>.full{grid-column:auto} /* edit: Area | Milestone */
+form.edit .fpri .lt{width:0;min-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} /* the meaning never widens the column */
+form.edit .fpri .segc{display:flex;flex-wrap:nowrap} form.edit .fpri .chip{padding:5px 10px;font-weight:600}
+.segc [data-fprio][aria-pressed="true"]{--ind:var(--surface);color:var(--pc,var(--ink))} .segc [data-fprio]::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--pc,var(--muted));margin-right:5px;vertical-align:1px} .segc [data-fprio=""]::before{display:none} [data-fprio="P0"]{--pc:var(--cinnabar)} [data-fprio="P1"]{--pc:var(--amber)} [data-fprio="P2"]{--pc:var(--jade)} [data-fprio="P3"]{--pc:var(--slate)} /* each priority keeps its colour as a dot (the label says it too); the pressed one is written in it */
+form.edit .rq-l.rqe .segc{box-shadow:inset 0 0 0 1px var(--amber)}
+.pick[data-rows]{display:grid;gap:6px} .pick[data-rows] .pcs{display:grid} .pick[data-rows] .pcs:empty{display:none}
+.pick[data-rows] .pc{display:block;border:0;background:none;padding:0;border-radius:0;font-size:inherit;font-weight:400}
+.links .lk{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:8px;align-items:baseline;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:4px 4px 4px 8px}
+.links .lk button{display:inline-block;width:auto;box-shadow:none;align-self:center;border:0;background:none;color:var(--muted);cursor:pointer;font-size:1.05rem;line-height:1;padding:4px 8px;border-radius:var(--r)} .links .lk button:hover{color:var(--cinnabar);background:var(--sunk);box-shadow:none}
 .dchips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:14px 0 0} .body+.dchips{margin-top:4px}
 .echip{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:2px 10px;border-radius:999px;font-size:.82rem;background:var(--sunk);color:var(--muted);border:1px solid transparent;overflow-wrap:anywhere} /* UI-95: flat labels, not tags */
 .echip.add{display:inline-block;padding:4px 12px;line-height:1.4;border-radius:14px;background:var(--surface);color:var(--ink);border-color:var(--amber);font:inherit;font-size:.82rem;font-weight:600;text-align:left;cursor:pointer;box-shadow:var(--sh1)} .echip.add:hover{box-shadow:var(--sh2)} .echip.add .wi{color:var(--amber)} .echip.add .wi{margin-right:3px} .echip.add .go{white-space:nowrap} .echip.add u{text-underline-offset:2px}
@@ -458,7 +469,7 @@ form.edit textarea{min-height:220px;resize:vertical;font-family:var(--mono);font
 .formrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .msg{font-size:.88rem;color:var(--muted)} .msg.err{color:var(--cinnabar)}
 .hint{color:var(--muted);font-weight:400;font-size:.78rem}
-@media (max-width:480px){form.edit,form.edit .fmg{grid-template-columns:1fr}}
+@media (max-width:480px){form.edit,form.edit .fmg{grid-template-columns:1fr} form.edit .frow{grid-template-columns:minmax(0,1fr) auto} form.edit .frow>:first-child{grid-column:1/-1} form.edit .frow2{grid-template-columns:1fr}}
 /* view switch + graph. Graph = Obsidian-style force layout: arrows point from
    the blocker to what it blocks, and blockers drift left of what they block. */
 .trow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -1141,9 +1152,10 @@ const justDone=new Map(); // UI-121: ticket id -> when a poll brought it to done
 // Ticket picker (blocked_by in the edit form, Parent in the bulk bar): only tickets on this board can be chosen, so no free-text id is ever submitted.
 // multi: chips (.pc) are the value, read with pickIds(). single: choosing calls bulk('parent', id|'-') and keeps no chips.
 const pickChip=(id,l=id)=>`<span class="pc" data-id="${esc(id)}">${esc(l)}<button type="button" data-pkrm aria-label="Remove ${esc(l)}">×</button></span>`;
+const pickRow=id=>`<li class="pc" data-id="${esc(id)}"><span class="lk">${linkInner(BY.get(id))}<button type="button" data-pkrm aria-label="Remove ${esc(id)}" title="Remove">×</button></span></li>`; // o.rows: a chosen ticket as the drawer's line (id, status, title), one per line, list grows down above the search
 const pickIds=id=>[...$(id).querySelectorAll('.pc')].map(c=>c.dataset.id);
 // o.comp: the same picker over the architecture's components (chip = title, value = key) for a ticket's `components`
-const pickHtml=(id,sel,o={})=>`<div class="pick" id="${id}" data-skip="${esc(o.skip||'')}" ${o.single?'data-single="1"':''} ${o.none?'data-none="1"':''} ${o.comp?'data-comp-pick="1"':''} ${o.reg?`data-reg="${o.reg}"`:''} ${o.one?'data-one="1"':''} ${o.free?`data-free="${o.free}"`:''} ${o.ws?'data-ws="1"':''} ${o.pdraft?`data-pdraft="${esc(o.pdraft)}"`:''} ${o.act?`data-act="${o.act}" data-for="${esc(o.for)}"`:''}><span class="pcs">${o.free?sel.map(x=>pickChip(x)).join(''):o.reg?sel.filter(k=>k in (CFG[o.reg]||{})).map(k=>pickChip(k)).join(''):o.comp?sel.filter(k=>COMPS().some(c=>c.key===k)).map(k=>pickChip(k,ctitle(k))).join(''):sel.filter(x=>BY.has(x)).map(x=>pickChip(x)).join('')}</span><input class="pq" role="combobox" autocomplete="off"${o.draft?` data-draft="${esc(o.draft)}" value="${esc(DRAFTS[o.draft]||'')}"`:''}${o.title?` title="${esc(o.title)}"`:''} placeholder="${o.reg?'Search '+(o.reg==='mcp'?'MCP servers':'skills')+'…':o.comp?'Search components…':o.ph||'Search id or title…'}" aria-label="${o.label||(o.reg?(o.reg==='mcp'?'MCP servers':'Skills')+': search':o.comp?'Components: search':(o.ph?'Parent':'Blocked by')+': search tickets')}"><ul class="pl" hidden></ul></div>`;
+const pickHtml=(id,sel,o={})=>`<div class="pick" id="${id}" data-skip="${esc(o.skip||'')}" ${o.single?'data-single="1"':''} ${o.none?'data-none="1"':''} ${o.comp?'data-comp-pick="1"':''} ${o.reg?`data-reg="${o.reg}"`:''} ${o.one?'data-one="1"':''} ${o.free?`data-free="${o.free}"`:''} ${o.ws?'data-ws="1"':''} ${o.pdraft?`data-pdraft="${esc(o.pdraft)}"`:''} ${o.act?`data-act="${o.act}" data-for="${esc(o.for)}"`:''} ${o.rows?'data-rows="1"':''}><${o.rows?'ul':'span'} class="pcs${o.rows?' links':''}">${o.rows?sel.filter(x=>BY.has(x)).map(pickRow).join(''):o.free?sel.map(x=>pickChip(x)).join(''):o.reg?sel.filter(k=>k in (CFG[o.reg]||{})).map(k=>pickChip(k)).join(''):o.comp?sel.filter(k=>COMPS().some(c=>c.key===k)).map(k=>pickChip(k,ctitle(k))).join(''):sel.filter(x=>BY.has(x)).map(x=>pickChip(x)).join('')}</${o.rows?'ul':'span'}><input class="pq" role="combobox" autocomplete="off"${o.draft?` data-draft="${esc(o.draft)}" value="${esc(DRAFTS[o.draft]||'')}"`:''}${o.title?` title="${esc(o.title)}"`:''} placeholder="${o.reg?'Search '+(o.reg==='mcp'?'MCP servers':'skills')+'…':o.comp?'Search components…':o.ph||'Search id or title…'}" aria-label="${o.label||(o.reg?(o.reg==='mcp'?'MCP servers':'Skills')+': search':o.comp?'Components: search':(o.ph?'Parent':'Blocked by')+': search tickets')}"><ul class="pl" hidden></ul></div>`;
 // Suggestions for the free pickers (docs, touches, tags). FILES = GET /files, fetched when the form opens.
 let FILES={b:null,files:[],truncated:false};
 const dirsOf=fs=>[...new Set(fs.flatMap(f=>f.split('/').slice(0,-1).map((_,i,a)=>a.slice(0,i+1).join('/')+'/')))].sort();
@@ -1186,7 +1198,7 @@ function pickAdd(box,id,quiet){
   if(box.dataset.single){box.querySelector('.pl').hidden=true;bulk('parent',id);return;}
   if(box.dataset.act){box.querySelector('.pl').hidden=true;addBlocker(box.dataset.act,box.dataset.for,id);return;} // UI-8: the drawer's "+ blocker" pickers act on pick
   if(box.dataset.one) box.querySelectorAll('.pc').forEach(c=>c.remove()); // a picker for one value: choosing replaces
-  box.querySelector('.pcs').insertAdjacentHTML('beforeend',box.dataset.compPick?pickChip(id,ctitle(id)):pickChip(id)); markReq(); if(quiet)return; pickList(box); q.focus();
+  box.querySelector('.pcs').insertAdjacentHTML('beforeend',box.dataset.rows?pickRow(id):box.dataset.compPick?pickChip(id,ctitle(id)):pickChip(id)); markReq(); if(quiet)return; pickList(box); q.focus();
   if(box.dataset.pdraft) DRAFTS[box.dataset.pdraft]=id;
 }
 document.addEventListener('input',e=>{const b=e.target.closest?.('.pick');if(!b)return;if(b.dataset.free&&/,/.test(e.target.value)&&e.target.value.trim()!==','){pickTyped(b);return;}pickList(b);});
@@ -1352,7 +1364,7 @@ function matches(t){
   if(state.agent!=='ALL' && (state.agent==='NONE' ? !unrouted(t) : t.agent!==state.agent)) return false;
   if(state.prio.length && !state.prio.includes(t.priority)) return false;
   if(state.q&&state.rx!==null){ if(state.rxErr||!(state.rx.test(t.id+' '+t.title)||state.rx.test(t.id))) return false; }
-  else if(state.q){ const hay=(t.id+' '+t.title+' '+t.body+' '+(t.notes||[]).map(n=>n.text).join(' ')+' '+t.section+' '+t.owner+' '+(t.tags||[]).join(' ')+' '+(t.agent||'')).toLowerCase(); if(!state.q.toLowerCase().split(/\s+/).every(w=>hay.includes(w))) return false; }
+  else if(state.q){ const hay=(t.id+' '+t.title+' '+t.body+' '+(t.notes||[]).map(n=>n.text).join(' ')+' '+t.owner+' '+(t.tags||[]).join(' ')+' '+(t.agent||'')).toLowerCase(); if(!state.q.toLowerCase().split(/\s+/).every(w=>hay.includes(w))) return false; }
   return true;
 }
 // ---------- show mode: Only / Paths / Dim, applied to every filter ----------
@@ -1498,7 +1510,7 @@ function card(t){
   else if(s==='doing'&&t.open_blockers.length) why=`<span class="why">Needs ${esc(t.open_blockers.join(', '))}</span>`;
   else if(partsDone(t)) why=`<span class="why pdn">✓ All ${t.progress.total} parts done · close it?</span>`; // UI-101: the drawer has the Close it button
   const openBlocks=t.unblocks||0;
-  const meta=[t.pillar?`<span>${esc(pname(t.pillar))}${t.pillar_step?` step ${t.pillar_step}`:''}</span>`:'',openBlocks&&s!=='done'?`<span class="unb" title="${openBlocks} open ticket${openBlocks>1?'s':''} wait${openBlocks>1?'':'s'} on this one, directly or down the chain">${ULOCK}${openBlocks} waiting on it</span>`:'', // UI-110 (owner pick: design D)
+  const meta=[t.pillar?`<span>${esc(pname(t.pillar))}</span>`:'',openBlocks&&s!=='done'?`<span class="unb" title="${openBlocks} open ticket${openBlocks>1?'s':''} wait${openBlocks>1?'':'s'} on this one, directly or down the chain">${ULOCK}${openBlocks} waiting on it</span>`:'', // UI-110 (owner pick: design D)
     t.parent?`<span title="Part of ${esc(t.parent)}">↑ ${esc(t.parent)}</span>`:'',
     fu?.bar||(t.progress?.total?`<span class="prog" title="${t.progress.done} of ${t.progress.total} parts done"><i><b style="width:${100*t.progress.done/t.progress.total}%"></b></i>${t.progress.done}/${t.progress.total}</span>`:''),
     SET.tags==='on'&&t.agent&&s!=='done'?`<span class="ag" title="Agent profile that should work this">→ ${esc(t.agent)}</span>`:'', // tags and the agent hint: Settings > Tags (UI-46: off by default, the drawer shows them)
@@ -1531,8 +1543,8 @@ async function bulk(field,val){ // ONE request for the whole selection (PATCH ti
 document.addEventListener('change',e=>{const f=e.target.dataset?.bulk,v=e.target.value.trim();if(f&&v)bulk(f,v);});
 const SKEY={'1':'todo','2':'doing','3':'review','4':'done',x:'done'}; // UI-7: status keys (the drawer's status buttons name them)
 const mvMenu=t=>`<details class="mv"><summary aria-label="Move ${esc(t.id)} to another column">Move to ▸</summary><div class="mvm">${COLS.filter(([k])=>k!==(onBr(t).length?'doing':t.status)&&k!=='pending').map(([k,n])=>`<button type="button" data-moveto="${k}" data-id="${esc(t.id)}">${n}</button>`).join('')}</div></details>`;
-const ord=t=>[t.pillar?PILLARS.indexOf(t.pillar):9, t.pillar_step||99, prioIdx(t.priority)];
-function cmp(a,b){const x=ord(a),y=ord(b);for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]-y[i];return 0;}
+const ord=t=>[t.pillar?PILLARS.indexOf(t.pillar):9, prioIdx(t.priority)];
+function cmp(a,b){const x=ord(a),y=ord(b);for(let i=0;i<x.length;i++)if(x[i]!==y[i])return x[i]-y[i];return 0;}
 const hm=d=>d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
 const ago=iso=>{const s=Math.max(0,(Date.now()-Date.parse(iso))/1000);return s<60?'just now':s<3600?`${Math.round(s/60)} min ago`:s<86400?`${Math.round(s/3600)} h ago`:`${Math.round(s/86400)} d ago`;};
 // "While you were away" (API-7): GET digest?since= groups the board's activity on the server, ONE row per ticket, so every device and
@@ -2068,10 +2080,11 @@ function renderBoard(){
 let lastFocus=null;
 function openDrawer(html,keepScroll){document.body.classList.remove('peek');const d=$('drawer'),np=!$('npanel').hidden,ch=!$('chat').hidden&&$('chat').contains(document.activeElement);if(np)closeNeeds(true);if(!$('chat').hidden)closeChat(true);if(d.hidden)lastFocus=np?$('needsBadge'):ch?askBtn():document.activeElement;const y=d.scrollTop;keepFocus(()=>{d.innerHTML=html;});d.hidden=false;$('scrim').hidden=false;slideAll(d);d.scrollTop=keepScroll?y:0;if(!keepScroll)d.querySelector('[data-close]')?.focus();}
 function closeDrawer(){if(MV.pan&&openId==null)mapClear(true);SPLIT=null;$('drawer').hidden=true;$('scrim').hidden=true;document.body.classList.remove('peek');openId=null;markCur();editing=false;if(location.hash)history.replaceState(null,'',location.pathname+location.search);lastFocus?.focus?.();}
+const linkInner=t=>`<span class="tid">${esc(t.id)}</span><span class="status ${t.effective_status}">${NAME[t.effective_status]}</span><span class="lt">${inline(t.title)}</span>`; // one ticket line: the drawer's lists and the form's Blocked by rows (pickRow)
 function linkList(ids){
   if(!ids.length) return '<p class="none">None</p>';
   return '<ul class="links">'+ids.map(id=>{const t=BY.get(id);if(!t)return `<li><span class="none">${esc(id)} (no such ticket)</span></li>`;
-    return `<li><button type="button" data-open="${esc(id)}"><span class="tid">${esc(id)}</span><span class="status ${t.effective_status}">${NAME[t.effective_status]}</span><span class="lt">${inline(t.title)}</span></button></li>`;}).join('')+'</ul>';
+    return `<li><button type="button" data-open="${esc(id)}">${linkInner(t)}</button></li>`;}).join('')+'</ul>';
 }
 const partsHtml=t=>t.children?.length?`<h3>Parts${t.progress?.total?` <span class="prog" title="${t.progress.done} of ${t.progress.total} parts done"><i><b style="width:${100*t.progress.done/t.progress.total}%"></b></i>${t.progress.done}/${t.progress.total}</span>`:''}</h3>${linkList(t.children)}`:'';
 const ID_RE=/(^|[^:\w])([A-Z][A-Z0-9]*|\d[A-Z])-(\d+[a-z]?)/g;
@@ -2142,10 +2155,9 @@ function showTicket(id,refresh){
   dm=[ // structured Details (UI-51): one label / value row per field that is set
     msOf(t)&&['Milestone',`<button type="button" class="idlink" data-msgo="${esc(t.milestone)}" title="Show this milestone's tickets on the board">${esc(mtitle(t.milestone))}</button>`],
     par&&['Part of',`<button type="button" class="idlink" data-open="${esc(par.id)}">${esc(par.id)}</button> ${inline(par.title)}`],
-    t.pillar&&[CFG.pillar_label,esc(pname(t.pillar))+(t.pillar_step?`, step ${t.pillar_step}`:'')],
+    t.pillar&&[CFG.pillar_label,esc(pname(t.pillar))],
     tcomps(t).length&&['Components',tcomps(t).map(k=>`<button type="button" class="cchip${(t.components||[]).includes(k)?'':' der'}" data-mapcomp="${esc(k)}" title="${(t.components||[]).includes(k)?'Open on the map':'Derived from this ticket\'s touches. Open on the map'}">${esc(ctitle(k))}</button>`).join('')],
     t.agent&&['Agent',`<span class="ag">→ ${esc(t.agent)}${(CFG.agents||[]).some(a=>a.name===t.agent)?'':' (no such profile)'}</span>`],
-    t.section&&['Section',esc(t.section)],
     (t.skills||[]).length&&['Skills',t.skills.map(x=>`<span class="tag">${esc(x)}</span>`).join('')],
     (t.mcp||[]).length&&['MCP',t.mcp.map(x=>`<span class="tag">${esc(x)}</span>`).join('')],
     (t.tags||[]).length&&['Tags',t.tags.map(x=>`<span class="tag">#${esc(x)}</span>`).join('')],
@@ -2201,38 +2213,45 @@ function editForm(t){
   editing=true;
   const SC=isNew?CFG.schema:null, RQ=new Set(SC?.required||[]), R=f=>RQ.has(f)?' rq-l':'', S=f=>RQ.has(f)?'<b class="rq" title="Required by this board\'s schema"> *</b>':'';
   const opt=(vals,cur)=>vals.map(([v,l])=>`<option value="${esc(v)}" ${String(cur??'')===v?'selected':''}>${esc(l)}</option>`).join('');
-  const keys0=['prefix','title','status','owner','priority','pillar','ms','step','section','done','guide','touches','docs','tags','blocked','comp','skills','mcp','waiting','body'];
-  const F={prefix:`${isNew?(SC?.prefixes?`<label for="f-prefix">ID prefix <span class="hint">this board's prefixes</span><select id="f-prefix">${Object.entries(SC.prefixes).map(([k,m])=>`<option value="${esc(k)}"${k===qaPrefix()?' selected':''}>${esc(k)} — ${esc(m)}</option>`).join('')}</select></label>`:`<label for="f-prefix" class="rq-l"><span class="lt">ID prefix<b class="rq" title="Required: the new ticket's id starts with it"> *</b></span><span class="hint">next free number is picked</span><input id="f-prefix" list="dl-prefix" value="${esc(boardPrefix())}" placeholder="e.g. BUG, UI, API" pattern="[A-Z0-9]+" required>${prefixDl('dl-prefix')}</label>`):''}`,
+  const keys0=['title','meta','pillar','ms','done','guide','touches','docs','tags','blocked','comp','skills','mcp','waiting','body'];
+  const F={prefix:`${isNew?(SC?.prefixes?`<label for="f-prefix" title="This board's prefixes and what each means"><span class="lt">ID prefix</span><select id="f-prefix">${Object.entries(SC.prefixes).map(([k,m])=>`<option value="${esc(k)}"${k===qaPrefix()?' selected':''}>${esc(k)} — ${esc(m)}</option>`).join('')}</select></label>`:`<label for="f-prefix" class="rq-l" title="The new ticket's id starts with it; the next free number is picked"><span class="lt">ID prefix<b class="rq" title="Required: the new ticket's id starts with it"> *</b></span><input id="f-prefix" list="dl-prefix" value="${esc(boardPrefix())}" placeholder="e.g. BUG, UI, API" pattern="[A-Z0-9]+" required>${prefixDl('dl-prefix')}</label>`):''}`,
     title:`<label class="full" for="f-title">Title<input id="f-title" required maxlength="200" value="${esc(t.title)}"></label>${isNew?'<div class="full fsim" id="fSim" role="status" hidden></div>':''}`,
     status:`<label for="f-status">Status<select id="f-status">${opt(COLS,t.status)}</select></label>`,
     owner:`<label class="${R('owner').trim()}" for="f-owner"><span class="lt">Owner${S('owner')}</span><select id="f-owner">${opt(CFG.owners.map(o=>[o.name,o.name]),t.owner)}</select></label>`,
-    priority:`<label class="full${R('priority')}" for="f-priority"><span class="lt">Priority${S('priority')}</span><select id="f-priority">${opt(PLAB,t.priority)}</select></label>`,
+    priority:`<div class="lbl fpri${R('priority')}"><span class="lt" id="f-pri-l">Priority${S('priority')} <span class="hint" id="f-pdef">${esc(PDEF[t.priority||''])}</span></span><div class="segc" role="group" aria-label="Priority" id="f-pseg">${chipsHtml([...PRIOS.map(p=>[p,p]),...(!isNew&&!t.priority?[['','None']]:[])],t.priority||'','fprio')}</div><input type="hidden" id="f-priority" value="${esc(t.priority||'')}"></div>`,
     pillar:`<label class="${R('pillar').trim()}" for="f-pillar" title="The kind of work: one per ticket (prefix, colour, which agent)"><span class="lt">${esc(CFG.pillar_label)}${S('pillar')}</span><select id="f-pillar"${isNew&&t.pillar?' data-auto="1"':''}>${opt([['','None'],...PILLARS.map(p=>[p,pname(p)]),...(t.pillar&&!PILLARS.includes(t.pillar)?[[t.pillar,t.pillar]]:[])],t.pillar)}</select></label>`,
-    ms:`${MSL().length||t.milestone?`<label class="full" for="f-ms" title="The roadmap version it ships in">Milestone <span class="hint">the roadmap version it ships in</span><select id="f-ms">${opt([['','Unscheduled'],...MSL().map(m=>[m.key,m.title+(m.closed?' (closed)':'')]),...(t.milestone&&!MSL().some(m=>m.key===t.milestone)?[[t.milestone,t.milestone]]:[])],t.milestone)}</select></label>`:''}`,
-    step:`<label for="f-step">Pillar step<input id="f-step" type="number" min="1" value="${esc(t.pillar_step??'')}"></label>`,
-    section:`<label class="full" for="f-section">Section <span class="hint">pick one used on this board or type a new one</span><input id="f-section" maxlength="80" list="dl-section" value="${esc(t.section)}"><datalist id="dl-section">${[...new Set(T.map(x=>x.section).filter(Boolean))].sort().map(x=>`<option value="${esc(x)}">`).join('')}</datalist></label>`,
+    ms:`${MSL().length||t.milestone?`<label class="full" for="f-ms" title="The roadmap version it ships in">Milestone<select id="f-ms">${opt([['','Unscheduled'],...MSL().map(m=>[m.key,m.title+(m.closed?' (closed)':'')]),...(t.milestone&&!MSL().some(m=>m.key===t.milestone)?[[t.milestone,t.milestone]]:[])],t.milestone)}</select></label>`:''}`,
     done:`<label class="full${R('done_when')}" for="f-done"><span class="lt">Done when${S('done_when')} <span class="hint">one acceptance criterion per line: the bar an agent must meet and answer in its summary</span></span><textarea id="f-done" rows="3">${esc((t.done_when||[]).join('\n'))}</textarea></label>`,
     guide:`<label class="full${R('guidelines')}" for="f-guide"><span class="lt">Guidelines${S('guidelines')} <span class="hint">one limit per line on how to work it: a branch, a word to avoid, a check to run. The why goes in Details; rules for every ticket go in the profile's instructions</span></span><textarea id="f-guide" rows="2" placeholder="Work in branch feat/x&#10;Run helm lint charts/x before each push">${esc((t.guidelines||[]).join('\n'))}</textarea></label>`,
     touches:`<div class="full lbl${R('touches')}"><span class="lt">Touches${S('touches')} <span class="hint">files, folders or globs the work edits; pick one or type a path (even a new one) and press Enter; claims never overlap</span></span>${pickHtml('f-touches',t.touches||[],{free:'touches',ph:'Search files or type a path…',label:'Touches: search files or type a path'})}</div><div class="full fh" id="fSugT" hidden></div>`,
     docs:`<div class="full lbl${R('docs')}"><span class="lt">Docs${S('docs')} <span class="hint">docs, folders or globs an agent should read; pick one or type a path and press Enter (e.g. <code>docs/notes/combat/</code>)</span></span>${pickHtml('f-docs',t.docs||[],{free:'docs',ph:'Search docs or type a path…',label:'Docs: search docs or type a path'})}</div><div class="full fh fdw" id="fDocW" role="status" hidden></div>`,
     tags:`<div class="full lbl"><span class="lt">Tags <span class="hint">pick or type a new one; <code>agent:name</code> sends it to that agent</span></span>${pickHtml('f-tags',t.tags||[],{free:'tags',ws:1,ph:'Search or add a tag…',label:'Tags: search or add a tag'})}</div>`,
-    blocked:`<div class="full lbl"><span class="lt">Blocked by <span class="hint">search by id or title</span></span>${pickHtml('f-blocked',t.blocked_by,{skip:t.id})}</div>`,
+    blocked:`<div class="full lbl"><span class="lt">Blocked by <span class="hint">search by id or title</span></span>${pickHtml('f-blocked',t.blocked_by,{skip:t.id,rows:1})}</div>`,
     comp:`${COMPS().length?`<div class="full lbl"><span class="lt">Components <span class="hint">the parts of the system it changes; can be several</span></span>${pickHtml('f-comp',t.components||[],{comp:1})}</div>`:''}`,
     skills:`${Object.keys(CFG.skills||{}).length?`<div class="full lbl"><span class="lt">Skills <span class="hint">registered in unblockd.json; the worker loads them on top of the board's</span></span>${pickHtml('f-skills',t.skills||[],{reg:'skills'})}</div>`:''}`,
     mcp:`${Object.keys(CFG.mcp||{}).length?`<div class="full lbl"><span class="lt">MCP servers <span class="hint">registered in unblockd.json; the worker's harness must provide them</span></span>${pickHtml('f-mcp',t.mcp||[],{reg:'mcp'})}</div>`:''}`,
     waiting:`<label class="full" for="f-waiting">Waiting on<input id="f-waiting" maxlength="1000" value="${esc(t.waiting_on)}"></label>`,
     body:`<label class="full${R('body')}" for="f-body"><span class="lt">Details${S('body')} <span class="hint">blank line = new paragraph, \`code\`, **bold**</span></span><textarea id="f-body">${esc(t.body||(SC?.body_template||''))}</textarea></label>`};
+  F.meta=`<div class="full frow">${isNew?F.prefix:F.status}${F.owner}${F.priority}</div>`; // one line: prefix (New ticket; it has no status: it starts in To do) or status (edit), then owner and priority together
   // UI-10: a new ticket shows the few fields a person fills every time; the rest folds under More. A schema board's required fields never hide there
-  const NEED={pillar:'pillar',done:'done_when',guide:'guidelines',touches:'touches',docs:'docs'}, front=isNew?['title','prefix','owner','priority','blocked',...Object.keys(NEED).filter(k=>RQ.has(NEED[k])),'body']:keys0, more=isNew?keys0.filter(k=>!front.includes(k)&&F[k]):[];
-  const NAMES={status:'status',pillar:CFG.pillar_label.toLowerCase(),ms:'milestone',step:'pillar step',section:'section',done:'done when',guide:'guidelines',touches:'touches',docs:'docs',tags:'tags',comp:'components',skills:'skills',mcp:'MCP servers',waiting:'waiting on'};
+  F.am=`<div class="full frow2">${F.pillar}${F.ms}</div>`; // Area | Milestone side by side (edit form)
+  const NEED={pillar:'pillar',done:'done_when',guide:'guidelines',touches:'touches',docs:'docs'};
+  // Edit: the fields people change most up front; the rest folds under More, unless it holds a value or the board's schema requires it (nothing filled is ever hidden)
+  const RQE=new Set(CFG.schema?.required||[]), has=k=>({guide:!!(t.guidelines||[]).length,touches:!!(t.touches||[]).length,docs:!!(t.docs||[]).length,tags:!!(t.tags||[]).length,comp:!!(t.components||[]).length,skills:!!(t.skills||[]).length,mcp:!!(t.mcp||[]).length,waiting:!!t.waiting_on})[k]||RQE.has(NEED[k]);
+  const rest=['guide','touches','docs','tags','comp','skills','mcp','waiting'];
+  const front=isNew?['title','meta','blocked',...Object.keys(NEED).filter(k=>RQ.has(NEED[k])),'body']:['title','meta','am','blocked','body','done',...rest.filter(has)], more=(isNew?keys0:rest).filter(k=>!front.includes(k)&&F[k]);
+  const NAMES={pillar:CFG.pillar_label.toLowerCase(),ms:'milestone',done:'done when',guide:'guidelines',touches:'touches',docs:'docs',tags:'tags',comp:'components',skills:'skills',mcp:'MCP servers',waiting:'waiting on'};
   openDrawer(`<div class="dhead"><h2 id="dTitle" style="margin:0">${isNew?'New ticket':'Edit '+esc(t.id)}</h2><span class="sp"><button type="button" class="btn ghost" data-close>Cancel</button></span></div>
   <form class="edit" id="editForm" data-id="${isNew?'':esc(t.id)}" data-rev="${isNew?'':t.rev}">
     ${front.map(k=>F[k]).join('')}
     ${more.length?`<details class="full fmore" id="fMore"><summary>More fields <span class="hint">${esc(more.map(k=>NAMES[k]).join(', '))}</span></summary><div class="fmg">${more.map(k=>F[k]).join('')}</div></details>`:''}
     <div class="full formrow"><button class="btn" type="submit" title="Ctrl/Cmd+Enter from any field">${isNew?'Create ticket':'Save changes'}</button>${isNew?'':'<button class="btn danger" type="button" data-delete>Delete</button>'}<span class="msg" id="fMsg" role="status"></span></div>
   </form>`);
+  $('f-pseg').querySelectorAll('[data-fprio]').forEach(b=>b.title=PDEF[b.dataset.fprio]);
   $('f-title').focus(); markReq(); loadFiles();
 }
+document.addEventListener('click',e=>{ const b=e.target.closest?.('#f-pseg [data-fprio]'); if(!b) return; // the form's priority: one segmented control, the chosen meaning beside the label
+  b.parentNode.querySelectorAll('[data-fprio]').forEach(x=>x.setAttribute('aria-pressed',x===b)); $('f-priority').value=b.dataset.fprio; $('f-pdef').textContent=PDEF[b.dataset.fprio]; slidePill(b.parentNode); markReq(); });
 function markReq(){ // schema-required fields that are still empty get an amber border; submitting is still allowed
   document.querySelectorAll('#editForm .rq-l').forEach(l=>l.classList.toggle('rqe',l.querySelector('.pick')?!l.querySelector('.pc'):!l.querySelector('input,select,textarea').value.trim()));
   hintsSoon(); // a chip came or went (every picker change calls markReq)
@@ -2261,8 +2280,8 @@ for(const ev of['input','change']) document.addEventListener(ev,e=>{ if(e.target
 document.addEventListener('change',e=>{ if(e.target.id==='f-pillar') delete e.target.dataset.auto; });
 async function submitForm(f){
   const m=$('fMsg'); m.className='msg'; m.textContent='Saving…';
-  const data={title:$('f-title').value,status:$('f-status').value,priority:$('f-priority').value||null,owner:$('f-owner').value,
-    pillar:$('f-pillar').value||null,pillar_step:$('f-step').value?parseInt($('f-step').value,10):null,section:$('f-section').value,
+  const data={title:$('f-title').value,status:$('f-status')?.value||'todo',priority:$('f-priority').value||null,owner:$('f-owner').value,
+    pillar:$('f-pillar').value||null,
     blocked_by:pickIds('f-blocked'),...($('f-ms')?{milestone:$('f-ms').value||null}:{}),...($('f-comp')?{components:pickIds('f-comp')}:{}),...($('f-skills')?{skills:pickIds('f-skills')}:{}),...($('f-mcp')?{mcp:pickIds('f-mcp')}:{}),waiting_on:$('f-waiting').value,body:$('f-body').value,
     tags:pickIds('f-tags'),touches:pickIds('f-touches'),docs:pickIds('f-docs'),done_when:$('f-done').value.split('\n').map(s=>s.trim()).filter(Boolean),guidelines:$('f-guide').value.split('\n').map(s=>s.trim()).filter(Boolean)};
   try{
@@ -2620,7 +2639,7 @@ function flowLayout(){
     for(const e of G.edges){const r=rank.get(e.a.id)+1;if(rank.get(e.b.id)<r&&r<=N.length){rank.set(e.b.id,r);ch=true;}}
     if(!ch)break;}
   const laneOf=n=>{const i=LANES.findIndex(l=>l[0]===n.t.pillar);return i<0?LANES.length-1:i;};
-  const byOrder=(a,b)=>prioIdx(a.t.priority)-prioIdx(b.t.priority)||(a.t.pillar_step||99)-(b.t.pillar_step||99)||a.id.localeCompare(b.id);
+  const byOrder=(a,b)=>prioIdx(a.t.priority)-prioIdx(b.t.priority)||a.id.localeCompare(b.id);
   const linked=N.filter(n=>hasEdge.has(n.id)),loose=N.filter(n=>!hasEdge.has(n.id)).sort(byOrder);
   const maxR=linked.reduce((m,n)=>Math.max(m,rank.get(n.id)),-1);
   const cells=LANES.map(()=>[]); // cells[lane][rank] = nodes, top to bottom

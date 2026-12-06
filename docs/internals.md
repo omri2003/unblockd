@@ -50,7 +50,7 @@ Detail per file (AGENTS.md "Files" has one line each).
 ## Data model
 
 Ticket fields (`FIELDS` in store.py; add one there → API + MCP accept it):
-- `title`, `owner`, `pillar`, `pillar_step`, `section`, `waiting_on`, `body`, `touches` (paths/globs work edits), `docs` (repo paths/folders/globs to read), `id`, `created`, `updated`.
+- `title`, `owner`, `pillar`, `waiting_on`, `body`, `touches` (paths/globs work edits), `docs` (repo paths/folders/globs to read), `id`, `created`, `updated`.
 - `status`: todo|doing|review|done writable. `pending` is derived only: writing it refused; stored `pending` (old file) reads as todo.
 - `priority` P0-P3|null. `tags` lowercase; `agent:<name>` routes. `blocked_by` (ids). `parent` (group/epic id; NOT blocker).
 - `done_at` (read-only, UTC ISO): set by create / update / `complete()` when status becomes done, cleared when it leaves done; old tickets lack it → UI uses `updated`.

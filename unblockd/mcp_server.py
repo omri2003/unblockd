@@ -327,7 +327,7 @@ def get_ticket(id: str, board: str | None = None) -> dict:
 @tool
 def create_ticket(title: str, agent: str | None = None, board: str | None = None, prefix: str | None = None, id: str | None = None,
                   status: str = "todo", priority: str | None = None, owner: str | None = None,
-                  pillar: str | None = None, pillar_step: int | None = None, section: str = "",
+                  pillar: str | None = None,
                   blocked_by: list[str] | None = None, tags: list[str] | None = None, parent: str | None = None,
                   waiting_on: str = "", body: str = "", touches: list[str] | None = None, docs: list[str] | None = None,
                   done_when: list[str] | None = None, guidelines: list[str] | None = None, components: list[str] | None = None,
@@ -348,7 +348,7 @@ def create_ticket(title: str, agent: str | None = None, board: str | None = None
 	request_id: see complete."""
 	agent, store = _who(agent, by), BOARDS.get(board)
 	data = {"title": title, "status": status, "priority": priority, "owner": owner or store.config["default_owner"],
-	        "pillar": pillar, "pillar_step": pillar_step, "section": section, "blocked_by": blocked_by or [], "parent": parent,
+	        "pillar": pillar, "blocked_by": blocked_by or [], "parent": parent,
 	        "tags": tags or [], "waiting_on": waiting_on, "body": body, "touches": touches or [], "docs": docs or [], "done_when": done_when or [], "guidelines": guidelines or [], "components": components or [], "skills": skills or [], "mcp": mcp or [], "milestone": milestone}
 	return store.create(data, tid=id, prefix=prefix, agent=agent, request_id=request_id)
 
@@ -396,7 +396,7 @@ def update_ticket(id: str, changes: dict, agent: str | None = None, board: str |
 	ticket another agent has claimed (finish with complete, give back with release, ask with ask_human).
 	The argument is `changes` (there is no `fields`): an object of field -> new value, e.g. {"priority": "P1", "done_when": ["..."]}.
 	Every refused field is listed in ONE error with its rule; the numbers are in board_info's `limits`. Fields: title, status, priority, owner, pillar,
-	pillar_step, section, blocked_by, done_when (list of acceptance criteria), guidelines (list of how-to-work limits), parent (id of the group it belongs to; children/progress are derived), milestone (a key of board_info's milestones, or null), tags, touches, docs, components (list of architecture component keys the work changes), skills / mcp (registry names from board_info), waiting_on, body."""
+	blocked_by, done_when (list of acceptance criteria), guidelines (list of how-to-work limits), parent (id of the group it belongs to; children/progress are derived), milestone (a key of board_info's milestones, or null), tags, touches, docs, components (list of architecture component keys the work changes), skills / mcp (registry names from board_info), waiting_on, body."""
 	return _ack(BOARDS.get(board).update(id, changes, agent=_who(agent, by)))
 
 

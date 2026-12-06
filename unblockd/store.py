@@ -120,6 +120,9 @@ BRANCH_DAYS = 14  # a linked branch with no commit for this long is still listed
 _QUEUE: dict[str, threading.RLock] = {}
 _DEC: dict[str, tuple] = {}  # board key -> (signature, {id: decorated ticket}, the state _derive patches the next board from)
 
+# Ticket keys that were removed (CORE-165: pillar_step, section, never set on any ticket). An old file still loads; _write drops them.
+DROPPED = ("pillar_step", "section")
+
 # Field -> (default, validator). Add a field here and the API + MCP accept it.
 FIELDS = {
 	"title": ("", lambda v: isinstance(v, str) and 0 < len(v.strip()) <= 200),
@@ -127,8 +130,6 @@ FIELDS = {
 	"priority": (None, lambda v: v is None or v in PRIORITIES),
 	"owner": (None, lambda v: isinstance(v, str) and 0 < len(v) <= 40),
 	"pillar": (None, lambda v: v is None or (isinstance(v, str) and len(v) <= 40)),
-	"pillar_step": (None, lambda v: v is None or (isinstance(v, int) and v > 0)),
-	"section": ("", lambda v: isinstance(v, str) and len(v) <= 80),
 	"blocked_by": ([], lambda v: isinstance(v, list) and all(isinstance(x, str) and ID_RE.match(x) for x in v)),
 	# a group (epic), not a blocker: this ticket is a part of that one. Loop-checked, the parent must exist
 	# the roadmap version this ticket ships in: a key of the board's `milestones` (separate from parent, so a ticket can be in an epic AND a version)
@@ -243,7 +244,7 @@ def summarize(t: dict, fields=()) -> dict:
 
 # The limits of the FIELDS validators above, in numbers: what an error names and what board_info returns as `limits`, so an agent can
 # check before it writes. Keep them equal to the validators (tests/test_tool_docs.py checks each one at its edge).
-LIMITS = {"title": {"chars": 200}, "section": {"chars": 80}, "owner": {"chars": 40}, "pillar": {"chars": 40},
+LIMITS = {"title": {"chars": 200}, "owner": {"chars": 40}, "pillar": {"chars": 40},
           "waiting_on": {"chars": QUESTION_MAX}, "body": {"chars": BODY_MAX, "with_notes": True},
           "done_when": {"items": 20, "chars": 200}, "guidelines": {"items": 10, "chars": 200}, "touches": {"items": 30, "chars": 200}, "docs": {"items": 30, "chars": 200},
           "tags": {"items": 20, "chars": 40}, "components": {"items": 20, "chars": 100}, "skills": {"items": 20, "chars": 100},
@@ -257,8 +258,6 @@ def _field_problem(k: str, v) -> str:
 		return f"invalid status: one of {', '.join(x for x in STATUSES if x != 'pending')}"
 	if k == "priority":
 		return "invalid priority: one of P0, P1, P2, P3 or null"
-	if k == "pillar_step":
-		return "invalid pillar_step: a whole number > 0, or null"
 	if k == "parent":
 		return "invalid parent: a ticket id like BUG-12, or null"
 	if k == "milestone":
@@ -556,6 +555,8 @@ class Store:
 		return self.backend.read_file(path)
 
 	def _write(self, t: dict) -> None:
+		for k in DROPPED:  # CORE-165: fields that no longer exist leave an old ticket file on its next write
+			t.pop(k, None)
 		t["rev"] = t.get("rev", 0) + 1  # every ticket write goes through here (claims and heartbeats never touch the ticket)
 		self.backend.write(t)
 

@@ -25,6 +25,21 @@ class StoreTest(unittest.TestCase):
 	def tearDown(self):
 		self.tmp.cleanup()
 
+	def test_removed_fields_load_and_go_on_next_write(self):  # CORE-165: pillar_step and section are gone
+		self.s.create({"title": "old one"}, tid="OLD-1")
+		f = self.s.dir / "OLD-1.json"
+		raw = json.loads(f.read_text(encoding="utf-8"))
+		self.assertNotIn("pillar_step", raw); self.assertNotIn("section", raw)  # a new ticket never gets them
+		raw.update(pillar_step=2, section="combat")  # a file written before the removal
+		f.write_text(json.dumps(raw), encoding="utf-8")
+		self.assertEqual(self.s.get("OLD-1")["title"], "old one")  # loads fine
+		self.s.update("OLD-1", {"priority": "P1"})
+		raw = json.loads(f.read_text(encoding="utf-8"))
+		self.assertEqual(raw["priority"], "P1"); self.assertNotIn("pillar_step", raw); self.assertNotIn("section", raw)
+		for k, v in (("section", "x"), ("pillar_step", 1)):
+			with self.assertRaisesRegex(TicketError, "unknown field"):
+				self.s.update("OLD-1", {k: v})
+
 	def test_parent_groups_tickets_with_progress(self):
 		e = self.s.create({"title": "epic"}, tid="E-1")
 		self.s.create({"title": "a", "parent": "E-1"}, tid="E-2")

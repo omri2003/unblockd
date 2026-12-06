@@ -889,6 +889,14 @@ try {
 			await visible('#drawer [data-mapcomp="api"]', 'derived component chip in the drawer');
 			ok(await page.locator('#drawer [data-mapcomp="api"].der').count(), `[${tag}] chips derived from touches should be marked`);
 			await page.click('[data-edit]');
+			{ // edit form order: Title, Status | Owner | Priority, Area | Milestone, Blocked by, Details, Done when; filled fields stay out of the More fold
+				const eo = await page.evaluate(() => [...document.querySelectorAll('#editForm > *')].map((e) => e.matches('details') ? 'more' : e.querySelector('[id^="f-"]')?.id).filter(Boolean));
+				ok(eo.slice(0, 6).join() === 'f-title,f-status,f-pillar,f-blocked,f-body,f-done' && eo.at(-1) === 'more', `[${tag}] edit form order: ${eo}`);
+				ok(await page.evaluate(() => { const a = document.getElementById('f-pillar'), m = document.getElementById('f-ms'); return a.closest('.frow2') === m.closest('.frow2') && (innerWidth <= 480 || Math.abs(a.getBoundingClientRect().top - m.getBoundingClientRect().top) < 4); }), `[${tag}] edit form: Area and Milestone side by side`);
+				ok((await page.locator('#editForm > * #f-touches').count()) === 1 && (await page.locator('#fMore #f-touches').count()) === 0, `[${tag}] edit form: filled Touches stays outside the fold`);
+				ok((await page.locator('#fMore #f-waiting').count()) === 1 && /waiting on/.test(await page.locator('#fMore > summary').innerText()), `[${tag}] edit form: empty Waiting on folds, named in the summary`);
+				await page.click('#fMore > summary');
+			}
 			ok((await page.locator('#f-comp .pc').count()) === 0, `[${tag}] UI-2 has no explicit components`);
 			await page.fill('#f-comp .pq', 'zzz-nothing'); await visible('#f-comp .pl .none', 'component picker no-match row');
 			await page.keyboard.press('Enter');
@@ -1401,10 +1409,12 @@ try {
 		await page.evaluate(() => scrollTo(0, 0));
 		await page.screenshot({ path: process.env.SHOTS ? `${process.env.SHOTS}/ui6-${w}-${theme}.png` : tmpdir() + '/ui6.png' });
 		await noOverflow('board after needs');
-		{ // New ticket (UI-10): five fields up front, the rest folded under More; the prefix is the board's usual one, not BUG
+		{ // New ticket (UI-10): a few fields up front, the rest folded under More; the prefix is the board's usual one, not BUG
 			await page.keyboard.press('n'); await visible('#editForm', 'new ticket form');
 			const front = await page.evaluate(() => [...document.querySelectorAll('#editForm > :is(label,div)')].map((l) => l.querySelector('[id^="f-"]')?.id).filter(Boolean));
-			ok(front.join() === 'f-title,f-prefix,f-owner,f-priority,f-blocked,f-body', `[${tag}] new ticket: up front ${front}`);
+			ok(front.join() === 'f-title,f-prefix,f-blocked,f-body', `[${tag}] new ticket: up front ${front}`);
+			ok((await page.locator('#editForm #f-status').count()) === 0 && !/status/.test(await page.locator('#fMore > summary').innerText()), `[${tag}] new ticket: no status anywhere (it starts in To do)`);
+			ok(await page.evaluate(() => { const o = document.getElementById('f-owner'), p = document.getElementById('f-pseg'); return !!o && !!p && o.closest('.frow') === p.closest('.frow') && Math.abs(o.getBoundingClientRect().bottom - p.getBoundingClientRect().bottom) < 8; }), `[${tag}] new ticket: owner and priority sit on one line`);
 			ok(!(await page.locator('#fMore').evaluate((d) => d.open)) && (await page.locator('#fMore #f-done').count()) === 1, `[${tag}] Done when waits under a closed More`);
 			{ const used = await page.evaluate(() => fetch('/api/tickets').then((r) => r.json()).then((ts) => { const c = {}; for (const t of (Array.isArray(ts) ? ts : ts.tickets)) { const m = t.id.match(/^(.+)-\d+[a-z]?$/); if (m) c[m[1]] = (c[m[1]] || 0) + 1; } return Object.entries(c).sort((a, b) => b[1] - a[1])[0][0]; }));
 				const v = await page.inputValue('#f-prefix'), mem = await page.evaluate(() => localStorage.getItem('qaPrefix.example') ?? localStorage.getItem('qaPrefix.default'));
@@ -1488,11 +1498,21 @@ try {
 		ok((await page.locator('#f-docs .pc').evaluateAll(c => c.map(x => x.dataset.id))).join() === 'docs/guide.md,docs/new/**/*.md,AGENT_POLICY.md', `[${tag}] docs chips (blur keeps typed text)`);
 		ok((await page.locator('#f-tags .pc').evaluateAll(c => c.map(x => x.dataset.id))).join() === 'chore,fresh,tag', `[${tag}] tags chips`);
 		await noOverflow('new ticket form on a schema board');
-		await page.selectOption('#f-priority', 'P2'); await page.selectOption('#f-prefix', 'ZQ');
+		await page.click('#f-pseg [data-fprio="P2"]'); await page.selectOption('#f-prefix', 'ZQ');
+		ok((await page.inputValue('#f-priority')) === 'P2' && (await page.locator('#f-pdef').innerText()) === 'should happen', `[${tag}] the priority control sets P2 and shows its meaning`);
+		// Blocked by in the form = the drawer's ticket lines: each pick adds a line (id, status, title) under the last, × removes one
+		await page.click('#f-blocked .pq'); await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
+		const bl = await page.locator('#f-blocked .pcs > li').evaluateAll((ls) => ls.map((l) => [l.dataset.id, !!l.querySelector('.status'), Math.round(l.getBoundingClientRect().top)]));
+		ok(bl.length === 2 && bl.every((x) => x[0] && x[1]) && bl[1][2] > bl[0][2], `[${tag}] two blockers = two lines, one under the other: ${JSON.stringify(bl)}`);
+		await noOverflow('two blocker lines');
+		await page.click(`#f-blocked .pc[data-id="${bl[0][0]}"] [data-pkrm]`);
+		ok((await page.locator('#f-blocked .pc').evaluateAll((c) => c.map((x) => x.dataset.id))).join() === bl[1][0], `[${tag}] removing a blocker line leaves the other`);
 		await page.press('#f-done', 'Control+Enter'); // UI-10: Ctrl+Enter saves from a textarea
 		await page.waitForFunction(() => document.querySelector('#drawer h2')?.textContent !== 'New ticket', null, { timeout: 5000 });
 		const made = await page.evaluate(() => fetch('/api/b/zsecond/tickets').then((r) => r.json()).then((a) => a.find((t) => t.title === 'picker ticket')));
 		ok(made && made.docs.join() === 'docs/guide.md,docs/new/**/*.md,AGENT_POLICY.md' && made.touches.join() === 'src/not-yet.py,docs/guide.md' && made.tags.join() === 'chore,fresh,tag', `[${tag}] saved lists: ${JSON.stringify(made)}`);
+		{ const mine = await page.evaluate(() => fetch('/api/b/zsecond/tickets/' + document.querySelector('#drawer .tid').textContent).then((r) => r.json())); // this pass's ticket
+			ok(mine.status === 'todo' && mine.priority === 'P2' && mine.blocked_by.join() === bl[1][0], `[${tag}] the new ticket is todo, P2, blocked by the line that stayed: ${mine.status} ${mine.priority} ${mine.blocked_by}`); }
 		const madeG = await page.evaluate(() => fetch('/api/b/zsecond/tickets/' + document.querySelector('#drawer .tid').textContent).then((r) => r.json()).then((t) => t.guidelines)); // this pass's ticket (the 390px pass makes a second one)
 		ok(JSON.stringify(madeG) === '["Work in branch feat/x","Run lint before each push"]', `[${tag}] saved guidelines: ${JSON.stringify(madeG)}`);
 		await page.waitForFunction(() => document.querySelectorAll('#drawer .dw.gl li').length === 2, null, { timeout: 5000 }); // the drawer lists them under Guidelines
