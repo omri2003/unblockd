@@ -76,6 +76,14 @@ try {
 	cli('split', 'DOC-1', '--title', 'part one', '--title', 'part two');
 	cli('create', '--prefix', 'HND', '--title', 'closed by hand with no summary of what changed', '--json', '{"owner":"Claude","pillar":"UI"}');
 	cli('update', 'HND-1', '--json', '{"status":"done"}'); // CORE-68: done by hand, no summary: the digest counts it, its Done card / List row is marked
+	// UI-112: one markdown renderer. A 12-column table in the Details, in a note and in a linked doc; a code block, a quote, HTML that must stay text, false tables
+	const NL = String.fromCharCode(10), BS = String.fromCharCode(92), wide = (w) => ['| ' + Array.from({ length: 12 }, (_, i) => w + ' column ' + (i + 1)).join(' | ') + ' |', '|' + '---|'.repeat(12), '| ' + Array.from({ length: 12 }, (_, i) => 'value_' + (i + 1) + ' longish-cell-text').join(' | ') + ' |'].join(NL);
+	await writeFile(join(root, 'example/docs/wide.md'), ['# Wide doc', wide('doc'), '> a quote in a doc'].join(NL));
+	const mdBody = ['Intro with *italics*, snake_case and __init__.py.', wide('body'), '', '> a quoted line', '', '```js', 'const t = "| a | b |";', '|---|---|', '```', '',
+		'<script>window.MDX=1</script> <img src=x onerror="window.MDX=2">', '', 'false | table', 'no separator | here', '', '`x | y`', '`---|---`', '', 'esc ' + BS + '| a', '--- | ---', '',
+		'- one', '  - nested', '#### Level four'].join(NL);
+	const mdId = JSON.parse(cli('create', '--prefix', 'MD', '--title', 'markdown everywhere', '--json', JSON.stringify({ owner: 'Claude', docs: ['docs/wide.md'], body: mdBody }))).id;
+	cli('note', mdId, ['Measured:', wide('note'), '```', 'ab -n 10', '```'].join(NL), '--by', 'backend-1', '--kind', 'finding');
 
 	// 2. server on a free port
 	const port = await new Promise((r) => { const s = createServer().listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
@@ -107,6 +115,22 @@ try {
 			const sw = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
 			ok(sw[0] <= sw[1], `[${tag}] ${view}: horizontal overflow, scrollWidth ${sw[0]} > innerWidth ${sw[1]}`);
 		};
+		const rowsMatch = (what, rows = '#editForm :is(.frow,.frow2)') => page.evaluate((rows) => { // controls side by side in a form row share height and look (a typeable prefix sat 5 px shorter and flat next to the Owner button); a hint never gets cut off
+			const bad = [], vis = (e) => e.offsetParent && e.getBoundingClientRect().height > 0;
+			for (const row of document.querySelectorAll(rows)) {
+				const cs = [...row.querySelectorAll('input:not([type=hidden]):not([type=checkbox]), .ddb, .segc, button.btn')].filter(vis);
+				const hs = cs.map((c) => c.getBoundingClientRect().height);
+				if (Math.max(...hs) - Math.min(...hs) > 1.5) bad.push('heights ' + cs.map((c, i) => (c.id || c.className) + '=' + hs[i].toFixed(1)).join(' '));
+				const look = (c) => { const s = getComputedStyle(c); return s.backgroundColor + '|' + (s.boxShadow === 'none' ? 'flat' : 'raised'); };
+				const pick = cs.find((c) => c.matches('.ddb'));
+				for (const c of cs) if (pick && c.matches('input') && look(c) !== look(pick)) bad.push(`${c.id} looks ${look(c)}, ${pick.className} ${look(pick)}`);
+			}
+			for (const i of document.querySelectorAll(rows.split(' ')[0] + ' input[placeholder]')) if (vis(i) && !i.value) { i.value = i.placeholder; const cut = i.scrollWidth > i.clientWidth + 1; i.value = ''; if (cut) bad.push(`${i.id} hint cut off: ${i.placeholder}`); }
+			return bad;
+		}, rows).then((bad) => ok(!bad.length, `[${tag}] ${what}: form rows line up: ${bad.join('; ')}`));
+		const ddPick = async (sel, value) => { // a <select> is drawn as the app's dropdown (button + list); pick like a person does
+			await page.locator(`${sel} + .dd .ddb`).click(); const i = await page.$eval(sel, (s, v) => [...s.options].findIndex((o) => o.value === v), value);
+			await page.locator(`.dd[open] .ddl li[data-i="${i}"]`).click(); };
 		const sum = async (sel) => { // a header panel's summary; on a phone Settings and Agents open from the ⋯ menu (UI-12) and Esc closes them
 			if (w > 600 || !['#spanel', '#apanel'].includes(sel)) return page.click(`${sel} > summary`);
 			if (await page.evaluate((x) => document.querySelector(x).open, sel)) { await page.keyboard.press('Escape'); return page.waitForFunction((x) => !document.querySelector(x).open, sel); }
@@ -121,6 +145,29 @@ try {
 		const settle = () => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)); // view cross-fade, map zoom: done (the endless live-dot pulse aside), instead of a fixed pause
 		const refresh = () => backOnTab(page); // what the 4 s poll does, without waiting for it
 
+		const mdCheck = async () => { // UI-112: one markdown renderer for Details, notes and docs: tables scroll in their own box (the page never does), code and quotes, HTML stays text, false tables stay text
+			await page.keyboard.press('Control+k'); await page.fill('#cmdQ', mdId); await page.keyboard.press('Enter');
+			await page.waitForFunction((x) => document.querySelector('#drawer .dhead .tid')?.textContent === x, mdId);
+			const md = await page.evaluate(() => { const b = document.querySelector('#drawer .body'), n = document.querySelector('#drawer ol.nn'), box = (t) => t && { cols: t.querySelectorAll('thead th').length, scrolls: t.scrollWidth > t.clientWidth + 1, inBox: t.getBoundingClientRect().right <= innerWidth + 1 };
+				return { body: box(b.querySelector('.mdt')), note: box(n?.querySelector('.mdt')), tables: b.querySelectorAll('table').length, code: b.querySelector('pre.mdc code')?.textContent, quote: b.querySelector('blockquote.mdq')?.textContent,
+					tags: b.querySelectorAll('script,img').length, xss: window.MDX, text: b.innerText, em: b.querySelector('em')?.textContent, nested: b.querySelectorAll('ul.mdl ul.mdl li').length, h4: !!b.querySelector('h6.mdh.h4'), noteCode: n?.querySelector('pre.mdc')?.textContent, label: n?.querySelector('.nk')?.textContent }; });
+			ok(md.body?.cols === 12 && md.note?.cols === 12, `[${tag}] UI-112: a 12-column table in the Details and in a note: ${JSON.stringify(md)}`);
+			ok(md.tables === 1 && md.code === 'const t = "| a | b |";\n|---|---|' && md.quote === 'a quoted line', `[${tag}] UI-112: a code block and a quote; pipes inside code are no table: ${JSON.stringify(md)}`);
+			ok(md.tags === 0 && md.xss === undefined && md.text.includes('<script>window.MDX=1</script>') && md.text.includes('onerror='), `[${tag}] UI-112: HTML in markdown stays text: ${JSON.stringify(md)}`);
+			ok(/false \| table\nno separator \| here/.test(md.text) && md.text.includes('esc | a') && md.text.includes('--- | ---'), `[${tag}] UI-112: lines with | but no separator row (or an escaped \\|) stay text: ${md.text}`);
+			ok(md.em === 'italics' && md.text.includes('snake_case') && md.nested === 1 && md.h4 && md.noteCode === 'ab -n 10' && md.label === 'Finding:', `[${tag}] UI-112: italics, nested list, h4, a note's code block and kind: ${JSON.stringify(md)}`);
+			if (w <= 600) ok(md.body.scrolls && md.note.scrolls && md.body.inBox, `[${tag}] UI-112: a wide table scrolls inside its own box: ${JSON.stringify(md)}`);
+			await noOverflow('UI-112 drawer with wide tables');
+			await page.evaluate(() => { const d = document.querySelector('#drawer details.kn'); if (d && !d.open) d.querySelector('summary').click(); });
+			await page.locator('#know .kdoc[data-doc="docs/wide.md"]').click();
+			await page.waitForSelector('#docv:not([hidden]) .mdt table');
+			const dv = await page.evaluate(() => { const t = document.querySelector('#docv .mdt'); return { cols: t.querySelectorAll('thead th').length, scrolls: t.scrollWidth > t.clientWidth + 1, quote: document.querySelector('#docv blockquote.mdq')?.textContent }; });
+			ok(dv.cols === 12 && dv.quote === 'a quote in a doc' && (w > 600 || dv.scrolls), `[${tag}] UI-112: the doc viewer renders the same tables: ${JSON.stringify(dv)}`);
+			await noOverflow('UI-112 doc with a wide table');
+			if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ui112-doc-${w}-${theme}.png` });
+			await page.keyboard.press('Escape'); await page.locator('#docv').waitFor({ state: 'hidden' });
+			await page.keyboard.press('Escape'); await page.locator('#drawer').waitFor({ state: 'hidden' });
+		};
 		if (theme === 'dark') { // dark changes colours, not behaviour: the full flow runs in light; here every view and the drawer render with no errors and no overflow
 			await page.goto(base);
 			await page.waitForSelector('.card', { state: 'attached' });
@@ -150,6 +197,7 @@ try {
 				await noOverflow('done drawer');
 				await page.keyboard.press('Escape');
 			}
+			await mdCheck(); // UI-112's tables, code and quotes in dark
 			ok(!errs.length, `[${tag}] browser errors:\n  ` + errs.join('\n  '));
 			await ctx.close();
 			continue;
@@ -423,9 +471,17 @@ try {
 		{ // UI-102: a board that fails to open says "Can't open" with the server's reason (a down database is not a config error)
 			await page.route('**/api/boards', async (r) => { const res = await r.fetch(), j = await res.json(); j.push({ id: 'zdown', title: 'Payments', error: 'database unreachable: connection refused (postgres://db:5432)', open: 0, ready: 0 }); await r.fulfill({ response: res, json: j }); });
 			await page.reload(); await page.waitForSelector('#board .card'); await page.click('#bsum'); await visible('#bbody .bi', 'board list');
-			const b = await page.evaluate(() => { const x = [...document.querySelectorAll('#bbody .bi')].find((e) => e.dataset.bd === 'zdown'); return x && { tag: x.querySelector('.bx')?.textContent, hint: x.querySelector('.hint')?.textContent, old: /config error/.test(x.textContent) }; });
-			ok(b && b.tag === 'Can’t open' && /database unreachable/.test(b.hint) && !b.old, `[${tag}] UI-102: a broken board reads "Can't open" with the reason: ${JSON.stringify(b)}`);
+			const b = await page.evaluate(() => { const x = [...document.querySelectorAll('#bbody .bi')].find((e) => e.dataset.bd === 'zdown'), d = x && document.getElementById(x.getAttribute('aria-describedby')), m = d?.querySelector('.bmsg'); return x && { tag: x.querySelector('.bx')?.textContent, next: d?.querySelector('.bnext')?.textContent, msg: m?.textContent, whole: m && m.scrollHeight <= m.clientHeight + 1 && m.scrollWidth <= m.clientWidth + 1, retry: !!d?.querySelector('[data-bretry=zdown]'), old: /config error/.test(x.textContent) }; });
+			ok(b && b.tag === 'Can’t open' && /database unreachable/.test(b.msg) && b.whole && /did not answer/.test(b.next) && b.retry && !b.old, `[${tag}] UI-102/UI-125: a broken board reads "Can't open", a plain next step, the whole reason and Retry: ${JSON.stringify(b)}`);
 			await noOverflow('board list with a broken board');
+			{ // UI-125: Retry asks /api/boards again with the menu still open; arrow keys reach it
+				let n = 0; const onR = (r) => /\/api\/boards$/.test(r.url()) && n++; page.on('request', onR);
+				await page.click('#bbody [data-bretry=zdown]');
+				await page.waitForFunction(() => /Still can’t open Payments/.test(document.getElementById('toasts').textContent) && document.activeElement?.dataset?.bretry === 'zdown'); page.off('request', onR); // the toast comes after the repaint, which put focus back on Retry
+				ok(n === 1 && await page.locator('#bpanel').evaluate((e) => e.open), `[${tag}] UI-125: Retry refetched the boards (${n}) and kept the menu open`);
+				await page.keyboard.press('ArrowUp'); ok(await page.evaluate(() => document.activeElement?.dataset?.bd === 'zdown'), `[${tag}] UI-125: ArrowUp from Retry goes to its board`);
+				await page.keyboard.press('ArrowDown'); ok(await page.evaluate(() => document.activeElement?.dataset?.bretry === 'zdown'), `[${tag}] UI-125: ArrowDown reaches Retry`);
+			}
 			await page.keyboard.press('Escape'); await page.unroute('**/api/boards'); await page.reload(); await page.waitForSelector('#board .card');
 		}
 		// UI-74: the switch happens in the page: no reload, no /api/boards; filters drop as a reload did (search and URL params gone); Back returns
@@ -893,6 +949,7 @@ try {
 				const eo = await page.evaluate(() => [...document.querySelectorAll('#editForm > *')].map((e) => e.matches('details') ? 'more' : e.querySelector('[id^="f-"]')?.id).filter(Boolean));
 				ok(eo.slice(0, 6).join() === 'f-title,f-status,f-pillar,f-blocked,f-body,f-done' && eo.at(-1) === 'more', `[${tag}] edit form order: ${eo}`);
 				ok(await page.evaluate(() => { const a = document.getElementById('f-pillar'), m = document.getElementById('f-ms'); return a.closest('.frow2') === m.closest('.frow2') && (innerWidth <= 480 || Math.abs(a.getBoundingClientRect().top - m.getBoundingClientRect().top) < 4); }), `[${tag}] edit form: Area and Milestone side by side`);
+				await rowsMatch('edit form');
 				ok((await page.locator('#editForm > * #f-touches').count()) === 1 && (await page.locator('#fMore #f-touches').count()) === 0, `[${tag}] edit form: filled Touches stays outside the fold`);
 				ok((await page.locator('#fMore #f-waiting').count()) === 1 && /waiting on/.test(await page.locator('#fMore > summary').innerText()), `[${tag}] edit form: empty Waiting on folds, named in the summary`);
 				await page.click('#fMore > summary');
@@ -925,7 +982,7 @@ try {
 			await page.locator('.card >> visible=true').nth(1).click({ modifiers: ['Shift'] });
 			const sel = await page.evaluate(() => [...document.querySelectorAll('.card.sel')].map((c) => c.dataset.open));
 			await noOverflow('bulk bar with Component');
-			await page.selectOption('#bulk [data-bulk="components"]', 'store');
+			await ddPick('#bulk [data-bulk="components"]', 'store');
 			await visible('#toasts .toast:has-text("2 updated")', 'bulk component toast');
 			ok(sel.every((id) => JSON.parse(cli('get', id)).components.includes('store')), `[${tag}] bulk should add store to ${sel}`);
 			await page.click('#toasts .toast button');
@@ -948,6 +1005,25 @@ try {
 		await toggle('#apanel', 'Agents panel');
 		await sum('#apanel'); await visible('#apanel .fbody', 'Agents panel');
 		ok(!/\bother\b/i.test(await page.locator('#apanel .fbody').innerText()), `[${tag}] Agents panel should not have an "other" row`);
+		{ // UI-53: every live claim is listed under its profile's row: badge + worker, the ticket (opens the drawer), its last note, the age filled by tickAges
+			const cl = (await page.evaluate(() => fetch('/api/tickets').then((r) => r.json()))).filter((t) => t.claim);
+			await page.waitForFunction((n) => document.querySelectorAll('#apanel .ali').length === n, cl.length); // the panel reads the activity log first (a loading line until then)
+			const li = await page.evaluate(() => [...document.querySelectorAll('#apanel .ali')].map((l) => [l.querySelector('.who').textContent.trim(), l.querySelector('.alt')?.dataset.open, l.querySelector('.aln q')?.textContent || '', l.querySelector('time[data-hb]').textContent, !!l.querySelector('.who .agi'), l.querySelector('time[data-since]').textContent]));
+			ok(li.length === cl.length && cl.every((t) => li.some(([who, id, note, age, badge, since]) => who.startsWith(t.claim.agent) && id === t.id && note === (t.claim.note || '') && /^(live|quiet|busy|overdue)/.test(age) && badge && since)), `[${tag}] UI-53: one row per live claim with worker, ticket, note and age: ${JSON.stringify(li)}`);
+			await noOverflow('Agents panel live list');
+			if (w === 1400 && theme === 'light') { // the 4 s poll leaves the list alone while nothing changed; a new note shows without reopening the panel; the ticket opens the drawer
+				await page.evaluate(() => { document.querySelector('#apanel .alist').dataset.keep = '1'; });
+				const mine = cl.find((t) => t.claim.agent === 'backend-1');
+				await page.waitForTimeout(4500);
+				ok(await page.locator('#apanel .alist[data-keep]').count() === 1, `[${tag}] UI-53: an idle poll re-rendered the live list`);
+				cli('heartbeat', mine.id, '--agent', 'backend-1', '--note', 'smoke: panel follows');
+				await page.waitForFunction(() => [...document.querySelectorAll('#apanel .aln q')].some((q) => q.textContent === 'smoke: panel follows'), null, { timeout: 9000 });
+				await page.click(`#apanel .alt[data-open="${mine.id}"]`);
+				await page.waitForFunction((t) => !document.getElementById('apanel').open && !document.getElementById('drawer').hidden && document.querySelector('#drawer #dTitle')?.textContent === t, mine.title);
+				await page.keyboard.press('Escape'); await page.waitForFunction(() => document.getElementById('drawer').hidden);
+				await sum('#apanel'); await page.waitForSelector('#apanel .alist');
+			}
+		}
 		{ // Profiles and tools: off for every worker, back on for one profile; Undo changes drops the draft (nothing saved: the board is shared by later steps)
 			await page.click('#apanel [data-aptab="tools"]'); await visible('#apanel .tlbox', 'tools tab');
 			const pr = await page.locator('#apanel [data-tp]').first().getAttribute('data-tp');
@@ -956,8 +1032,17 @@ try {
 			await page.click(`#apanel [data-tp="${pr}"][data-t="read_doc"]`);
 			ok((await page.locator(`#apanel [data-tp="${pr}"][data-t="read_doc"]`).getAttribute('aria-pressed')) === 'true', `[${tag}] tools: ${pr} switches it back on`);
 			await noOverflow('tools tab');
+			{ // UI-123: the profile's badge colour is in the same draft: a swatch + word per colour, one pressed, the box's badge follows; Undo changes drops it too
+				const sw = await page.locator(`#apanel [data-agc^="${pr}:"]`).evaluateAll((bs) => bs.map((b) => [b.textContent.trim(), !!b.querySelector('.agi'), b.getAttribute('aria-pressed')]));
+				ok(sw.length === 7 && sw.every(([t, s]) => t && s) && sw.filter(([, , p]) => p === 'true').length === 1 && sw.map(([t]) => t).join() === 'auto,blue,violet,teal,orange,rose,olive', `[${tag}] UI-123: colour picker = auto + 6 named swatches, one pressed: ${JSON.stringify(sw)}`);
+				await page.click(`#apanel [data-agc="${pr}:violet"]`);
+				ok(await page.locator(`#apanel [data-agc="${pr}:violet"]`).getAttribute('aria-pressed') === 'true' && await page.locator('#apanel [data-tsave]').isEnabled(), `[${tag}] UI-123: picking a colour makes the draft saveable`);
+				ok(await page.evaluate((p) => [...document.querySelectorAll('#apanel .tlbox h4 .agn')].some((h) => h.textContent.trim() === p && h.querySelector('.agi').style.getPropertyValue('--agb') === 'var(--ag1b)'), pr), `[${tag}] UI-123: the profile's badge shows the picked colour`);
+				await noOverflow('colour picker');
+			}
 			await page.click('#apanel [data-treset]');
 			ok((await page.locator('#apanel [data-tb][data-t="read_doc"]').getAttribute('aria-pressed')) === 'true', `[${tag}] tools: Undo changes`);
+			ok(await page.locator(`#apanel [data-agc="${pr}:"]`).getAttribute('aria-pressed') === 'true', `[${tag}] UI-123: Undo changes drops the colour too`);
 			await page.click('#apanel [data-aptab="stats"]');
 		}
 		await sum('#apanel');
@@ -970,7 +1055,16 @@ try {
 		const bsel = [...new Set(await page.$$eval('#board .card.sel', (els) => els.map((e) => e.dataset.open)))], bprio = bsel.map((id) => JSON.parse(cli('get', id)).priority);
 		const patches = [], onPatch = (r) => { if (r.method() === 'PATCH') patches.push(r.url()); };
 		page.on('request', onPatch);
-		await page.selectOption('#bulk [data-bulk="priority"]', 'P3');
+		{ // the bulk bar's list opens upward (no room below) and nothing of it is cut off
+			await page.click('#bulk [data-bulk="priority"] + .dd .ddb'); await visible('.dd[open] .ddl li', 'bulk priority list');
+			const g = await page.evaluate(() => { const l = document.querySelector('.dd[open] .ddl').getBoundingClientRect(), b = document.querySelector('#bulk .dd[open] .ddb').getBoundingClientRect(); return { up: document.querySelector('.dd[open] .ddl').classList.contains('up'), top: l.top, bottom: l.bottom, bar: b.top, left: l.left, right: l.right, vw: innerWidth }; });
+			ok(g.up && g.top >= 0 && g.bottom <= g.bar && g.left >= 0 && g.right <= g.vw, `[${tag}] bulk list flips up over its button, inside the viewport: ${JSON.stringify(g)}`);
+			await noOverflow('bulk bar with a list open');
+			await page.keyboard.press('Escape'); ok(await page.evaluate(() => !document.querySelector('.dd[open]') && document.activeElement?.matches('#bulk .ddb')), `[${tag}] Esc closes the bulk list and gives focus back`);
+			ok(await page.locator('#bulk b').count() === 1, `[${tag}] Esc closed only the list, the selection stays`);
+		}
+		await rowsMatch('bulk bar', '#bulk');
+		await ddPick('#bulk [data-bulk="priority"]', 'P3');
 		await visible('#toasts .toast:has-text("2 updated")', 'bulk update toast');
 		ok(patches.length === 1 && /\/tickets$/.test(patches[0]), `[${tag}] bulk edit should send ONE PATCH tickets, sent ${JSON.stringify(patches)}`);
 		ok(bsel.length === 2 && bsel.every((id) => JSON.parse(cli('get', id)).priority === 'P3'), `[${tag}] bulk should set P3 on ${bsel}`);
@@ -1065,6 +1159,8 @@ try {
 			await page.keyboard.press('Escape'); await page.locator('#drawer').waitFor({ state: 'hidden' });
 		}
 
+		await mdCheck();
+
 		{ // CORE-159: a GitLab merge request (any host, subgroups) is an MR !N pill with the GitLab icon; files link to its diff by sha1(path)
 			const gid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'merged on gitlab', '--json', '{"owner":"Claude"}')).id;
 			cli('claim', '--agent', 'backend-1', '--id', gid);
@@ -1094,6 +1190,7 @@ try {
 		await refresh();
 		await page.waitForFunction(() => document.querySelector('#needsBadge .n')?.textContent === '2'); // this board only: the second board's question is not counted here
 		ok(/needs? you/.test(await page.locator('#needsBadge').textContent()), `[${tag}] Needs badge is in words`);
+		await page.waitForFunction(() => [...document.querySelectorAll('[data-col=pending] .lane')].some((l) => /^parked/i.test(l.innerText)), null, { timeout: 5000 }).catch(() => {}); // the badge can count 2 from a poll that left before the hand-parked ticket was written
 		{ const wl = await page.locator('[data-col=pending] .lane').allInnerTexts(); // the agent question and the hand-parked ticket land in their own Waiting sections
 			ok(['on you', 'on other work', 'parked'].every((x) => wl.some((y) => y.toLowerCase().startsWith(x))), `[${tag}] Waiting sections On you / On other work / Parked: ${wl}`); }
 		ok((await page.getAttribute('#needsBadge', 'title')) === 'Needs you (i)', `[${tag}] badge tooltip`);
@@ -1414,12 +1511,37 @@ try {
 			const front = await page.evaluate(() => [...document.querySelectorAll('#editForm > :is(label,div)')].map((l) => l.querySelector('[id^="f-"]')?.id).filter(Boolean));
 			ok(front.join() === 'f-title,f-prefix,f-blocked,f-body', `[${tag}] new ticket: up front ${front}`);
 			ok((await page.locator('#editForm #f-status').count()) === 0 && !/status/.test(await page.locator('#fMore > summary').innerText()), `[${tag}] new ticket: no status anywhere (it starts in To do)`);
-			ok(await page.evaluate(() => { const o = document.getElementById('f-owner'), p = document.getElementById('f-pseg'); return !!o && !!p && o.closest('.frow') === p.closest('.frow') && Math.abs(o.getBoundingClientRect().bottom - p.getBoundingClientRect().bottom) < 8; }), `[${tag}] new ticket: owner and priority sit on one line`);
+			ok(await page.evaluate(() => { const o = document.getElementById('f-owner-dd'), p = document.getElementById('f-pseg'); return !!o && !!p && o.closest('.frow') === p.closest('.frow') && Math.abs(o.getBoundingClientRect().bottom - p.getBoundingClientRect().bottom) < 8; }), `[${tag}] new ticket: owner and priority sit on one line`);
+			await rowsMatch('new ticket');
 			ok(!(await page.locator('#fMore').evaluate((d) => d.open)) && (await page.locator('#fMore #f-done').count()) === 1, `[${tag}] Done when waits under a closed More`);
 			{ const used = await page.evaluate(() => fetch('/api/tickets').then((r) => r.json()).then((ts) => { const c = {}; for (const t of (Array.isArray(ts) ? ts : ts.tickets)) { const m = t.id.match(/^(.+)-\d+[a-z]?$/); if (m) c[m[1]] = (c[m[1]] || 0) + 1; } return Object.entries(c).sort((a, b) => b[1] - a[1])[0][0]; }));
 				const v = await page.inputValue('#f-prefix'), mem = await page.evaluate(() => localStorage.getItem('qaPrefix.example') ?? localStorage.getItem('qaPrefix.default'));
 				ok(v !== 'BUG' && v === (mem ? JSON.parse(mem) : used), `[${tag}] UI-94: prefix defaults to the board's remembered / most used one (${mem || used}), not a made-up one: ${v}`); }
 			await noOverflow('new ticket form');
+			{ // dropdowns: Owner opens the app's list (click), Esc closes it and gives focus back, the drawer stays; type-ahead; prefix suggestions
+				await page.click('#f-owner-dd'); await visible('.dd[open] .ddl li', 'owner list');
+				const o = await page.evaluate(() => { const l = document.querySelector('.dd[open] .ddl'), r = l.getBoundingClientRect(); return { n: l.querySelectorAll('li[role=option]').length, owners: document.getElementById('f-owner').options.length, focus: document.activeElement === l, ad: !!l.getAttribute('aria-activedescendant'), sel: l.querySelector('[aria-selected=true]')?.textContent, cur: document.getElementById('f-owner').value, ex: document.getElementById('f-owner-dd').getAttribute('aria-expanded'), inView: r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth }; });
+				ok(o.n === o.owners && o.focus && o.ad && o.sel?.startsWith(o.cur) && o.ex === 'true' && o.inView, `[${tag}] owner list: every owner, focus on it, the current one checked, inside the viewport: ${JSON.stringify(o)}`);
+				await noOverflow('owner list open');
+				await page.keyboard.press('Escape');
+				ok(await page.evaluate(() => !document.querySelector('.dd[open]') && document.activeElement?.id === 'f-owner-dd' && !document.getElementById('drawer').hidden), `[${tag}] Esc closes the owner list, focus back on Owner, the form stays`);
+				const last = await page.evaluate(() => { const s = document.getElementById('f-owner'); return s.options[s.options.length - 1].text; });
+				await page.keyboard.press(last[0].toLowerCase()); // type-ahead from the closed button
+				ok(await page.evaluate((t) => document.querySelector('.dd[open] .ddl li.on')?.textContent.startsWith(t), last), `[${tag}] type-ahead "${last[0]}" lands on ${last}`);
+				await page.keyboard.press('Enter');
+				ok(await page.inputValue('#f-owner') === last && (await page.locator('#f-owner-dd').innerText()).trim() === last, `[${tag}] Enter picks ${last}: the hidden select holds it and the button shows it`);
+				await page.click('#f-prefix'); await visible('.dd[open] .ddl li', 'prefix suggestions');
+				const all = await page.locator('.dd[open] .ddl li[role=option]').evaluateAll((ls) => ls.map((l) => l.dataset.v));
+				ok(all.length >= 2 && !all.includes(''), `[${tag}] prefix suggestions list the board's prefixes: ${all}`);
+				await page.fill('#f-prefix', ''); await page.keyboard.type(all[0][0]);
+				const f = await page.locator('.dd[open] .ddl li[role=option]:not(.ddnew)').evaluateAll((ls) => ls.map((l) => [l.dataset.v, l.querySelector('mark')?.textContent]));
+				ok(f.length && f.every(([v, m]) => v.startsWith(all[0][0]) && m === all[0][0]), `[${tag}] typing "${all[0][0]}" filters and marks: ${JSON.stringify(f)}`);
+				await page.keyboard.press('Enter'); ok(await page.inputValue('#f-prefix') === f[0][0], `[${tag}] Enter takes the first suggestion`);
+				await page.fill('#f-prefix', ''); await page.keyboard.type('QZ9');
+				ok((await page.locator('.dd[open] .ddl li.ddnew').innerText()).includes('New prefix QZ9'), `[${tag}] a new prefix is offered as "+ New prefix"`);
+				await page.click('.dd[open] .ddl li.ddnew'); ok(await page.inputValue('#f-prefix') === 'QZ9' && !(await page.locator('.dd[open]').count()), `[${tag}] "+ New prefix" keeps the typed prefix and closes the list`);
+				await noOverflow('prefix suggestions');
+			}
 			await page.keyboard.press('Escape');
 		}
 
@@ -1461,7 +1583,7 @@ try {
 		}
 		await page.goto(base + '?board=zsecond'); await page.waitForSelector('.card', { state: 'attached' });
 		await page.keyboard.press('n');
-		await visible('select#f-prefix', 'prefix select on a schema board');
+		await visible('#f-prefix-dd', 'prefix dropdown on a schema board');
 		ok((await page.locator('#fMore #f-done').count()) === 0 && (await page.locator('#editForm > .rq-l #f-done').count()) === 1, `[${tag}] a required field (done_when) is never folded under More`);
 		ok(await page.locator('#editForm > .rq-l.rqe').first().evaluate((l) => getComputedStyle(l).borderStyle !== 'dashed'), `[${tag}] an empty required field is not drawn as an empty-state box`);
 		await page.click('#fMore > summary'); // Docs, Touches and Tags are not required here: under More
@@ -1498,7 +1620,18 @@ try {
 		ok((await page.locator('#f-docs .pc').evaluateAll(c => c.map(x => x.dataset.id))).join() === 'docs/guide.md,docs/new/**/*.md,AGENT_POLICY.md', `[${tag}] docs chips (blur keeps typed text)`);
 		ok((await page.locator('#f-tags .pc').evaluateAll(c => c.map(x => x.dataset.id))).join() === 'chore,fresh,tag', `[${tag}] tags chips`);
 		await noOverflow('new ticket form on a schema board');
-		await page.click('#f-pseg [data-fprio="P2"]'); await page.selectOption('#f-prefix', 'ZQ');
+		await page.click('#f-pseg [data-fprio="P2"]');
+		let ownerPick; { // dropdowns by keyboard: the schema prefix by type-ahead, the owner by arrows; the hidden <select> holds the value and the ticket is created with it
+			await page.click('#f-prefix-dd'); await visible('.dd[open] .ddl li', 'schema prefix list');
+			await page.keyboard.type('zq'); await page.keyboard.press('Enter');
+			ok(await page.inputValue('#f-prefix') === 'ZQ' && (await page.locator('#f-prefix-dd').innerText()).trim() === 'ZQ', `[${tag}] type-ahead + Enter picks ZQ`);
+			const [i, n] = await page.evaluate(() => { const s = document.getElementById('f-owner'); return [s.selectedIndex, s.options.length]; });
+			await page.focus('#f-owner-dd'); await page.keyboard.press('ArrowDown');
+			ok(await page.evaluate(() => document.activeElement.getAttribute('role') === 'listbox' && !!document.activeElement.getAttribute('aria-activedescendant')), `[${tag}] ArrowDown opens the owner list with focus on it`);
+			await page.keyboard.press(i + 1 < n ? 'ArrowDown' : 'ArrowUp'); await page.keyboard.press('Enter');
+			ownerPick = await page.evaluate((j) => document.getElementById('f-owner').options[j].value, i + 1 < n ? i + 1 : i - 1);
+			ok(await page.inputValue('#f-owner') === ownerPick && await page.evaluate(() => document.activeElement.id) === 'f-owner-dd', `[${tag}] arrows + Enter pick owner ${ownerPick}, focus back on the button`);
+		}
 		ok((await page.inputValue('#f-priority')) === 'P2' && (await page.locator('#f-pdef').innerText()) === 'should happen', `[${tag}] the priority control sets P2 and shows its meaning`);
 		// Blocked by in the form = the drawer's ticket lines: each pick adds a line (id, status, title) under the last, × removes one
 		await page.click('#f-blocked .pq'); await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
@@ -1512,6 +1645,7 @@ try {
 		const made = await page.evaluate(() => fetch('/api/b/zsecond/tickets').then((r) => r.json()).then((a) => a.find((t) => t.title === 'picker ticket')));
 		ok(made && made.docs.join() === 'docs/guide.md,docs/new/**/*.md,AGENT_POLICY.md' && made.touches.join() === 'src/not-yet.py,docs/guide.md' && made.tags.join() === 'chore,fresh,tag', `[${tag}] saved lists: ${JSON.stringify(made)}`);
 		{ const mine = await page.evaluate(() => fetch('/api/b/zsecond/tickets/' + document.querySelector('#drawer .tid').textContent).then((r) => r.json())); // this pass's ticket
+			ok(mine.owner === ownerPick, `[${tag}] the created ticket has the owner picked in the list: ${mine.owner}, want ${ownerPick}`);
 			ok(mine.status === 'todo' && mine.priority === 'P2' && mine.blocked_by.join() === bl[1][0], `[${tag}] the new ticket is todo, P2, blocked by the line that stayed: ${mine.status} ${mine.priority} ${mine.blocked_by}`); }
 		const madeG = await page.evaluate(() => fetch('/api/b/zsecond/tickets/' + document.querySelector('#drawer .tid').textContent).then((r) => r.json()).then((t) => t.guidelines)); // this pass's ticket (the 390px pass makes a second one)
 		ok(JSON.stringify(madeG) === '["Work in branch feat/x","Run lint before each push"]', `[${tag}] saved guidelines: ${JSON.stringify(madeG)}`);
@@ -1524,7 +1658,7 @@ try {
 		await page.$eval('#editForm button[type=submit]', (b) => b.click());
 		await page.waitForFunction(() => document.querySelector('#drawer .dw.gl li')?.textContent === 'Work in branch feat/y', null, { timeout: 5000 });
 		await page.keyboard.press('Escape');
-		await page.keyboard.press('n'); await visible('select#f-prefix', 'new ticket form again');
+		await page.keyboard.press('n'); await visible('#f-prefix-dd', 'new ticket form again');
 		ok(await page.inputValue('#f-prefix') === 'ZQ', `[${tag}] the prefix of the last ticket made is remembered (UI-10)`);
 		await page.keyboard.press('Escape');
 

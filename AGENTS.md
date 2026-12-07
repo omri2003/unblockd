@@ -49,6 +49,7 @@ static/index.html       The whole UI, one file, vanilla JS. Before designing or 
 tests/                  stdlib unittest; tests/__init__.py points `UNBLOCKD_SYSTEM_DB` at a temp file per run (never ~/.unblockd); tests/contract.py = THE connector contract.
 tests/load.py           Load test (CORE-40), NOT a unittest module.
 tests/ui_smoke.mjs      Playwright smoke; fails on page/console errors or horizontal overflow (CI job `ui`).
+tests/ui_audit.mjs      Whole-app look audit against a running server (rows that don't line up, cut-off hints); NOT in CI. Checklist: .claude/skills/unblockd-design/APP-AUDIT.md.
 README.md               60-second pitch + walkthrough + glossary (keep under ~1000 words); every command in it must have been run.
 CHANGELOG.md            One entry per release, drafted by scripts/release_notes.py then edited for people upgrading; mark unverified features experimental.
 docs/writing-for-agents.md  Style guide for docs agents load (DOCS-17). Follow it when editing this file.
@@ -86,6 +87,7 @@ Owner decisions: do not re-argue them. Date, ticket, decision, one-line reason; 
   - The UI polls `/tickets` every 4 s with `ETag` / 304 (`web.Handler._send` adds an md5 ETag to every 200 GET) and re-renders only when the JSON text changes. Server side (CORE-65): unfiltered GET tickets keeps body + ETag in `web._BODY` keyed by `Store.board_sig()` (`_board()` cache key: `backend.version()`, date, config, files board's branch stamps, so database board is cached too); `/api/needs` in `web._NEEDS[board]` (the `?board=` asked for, None = every board, so one board's body never answers another's) keyed by each listed board's signature + `backend.events_after(None)` cursor (files: activity.jsonl's size; databases: event counter) + `prs` doc; unchanged poll does no `json.dumps` / md5, only board read (`/architecture` not cached: its notes are not in signature; UI fetches it only when tickets changed), so ticket JSON must be stable while nothing happens: store timestamps, never "seconds ago" (ages are computed in the browser). A heartbeat may change only `claim.heartbeat_at` / `seen` (the UI's no-render path). Runtime caches (PR state, branch scans) stay out of ticket JSON.
   - New Store operation: REST route + `Remote` method (see docs/internals.md "Remote CLI"), and a UI path where a human needs it. UI writes go through `jf()` as JSON (see docs/internals.md "Auth", CSRF).
   - A reply shape the UI reads (`/api/needs`, `/knowledge`, `/architecture`, `context?content=0`, `GET meta`) is a contract with `static/index.html`: grep it before renaming a key.
+  - `store.AGENT_COLORS` (a profile's `agents[].color`) is the UI's `AGC` in `--ag0..5` token order (UI-123; tests/test_tools.py pins it): reorder or add both, never one.
   - New filter → a URL param (UI-REFERENCE "View in the URL"); new popover → `MENUS`; new shortcut → the `?` sheet AND the tooltip; shortcut keys taken: see UI-REFERENCE "Priority".
   - Server error text reaches people verbatim in toasts (`jf` throws `Error(server message)`): word refusals as how-to-fix (see Errors below).
   - UI-related traps stay in Traps below (they bite from both sides).
