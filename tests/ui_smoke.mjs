@@ -76,6 +76,14 @@ try {
 	cli('split', 'DOC-1', '--title', 'part one', '--title', 'part two');
 	cli('create', '--prefix', 'HND', '--title', 'closed by hand with no summary of what changed', '--json', '{"owner":"Claude","pillar":"UI"}');
 	cli('update', 'HND-1', '--json', '{"status":"done"}'); // CORE-68: done by hand, no summary: the digest counts it, its Done card / List row is marked
+	// UI-112: one markdown renderer. A 12-column table in the Details, in a note and in a linked doc; a code block, a quote, HTML that must stay text, false tables
+	const NL = String.fromCharCode(10), BS = String.fromCharCode(92), wide = (w) => ['| ' + Array.from({ length: 12 }, (_, i) => w + ' column ' + (i + 1)).join(' | ') + ' |', '|' + '---|'.repeat(12), '| ' + Array.from({ length: 12 }, (_, i) => 'value_' + (i + 1) + ' longish-cell-text').join(' | ') + ' |'].join(NL);
+	await writeFile(join(root, 'example/docs/wide.md'), ['# Wide doc', wide('doc'), '> a quote in a doc'].join(NL));
+	const mdBody = ['Intro with *italics*, snake_case and __init__.py.', wide('body'), '', '> a quoted line', '', '```js', 'const t = "| a | b |";', '|---|---|', '```', '',
+		'<script>window.MDX=1</script> <img src=x onerror="window.MDX=2">', '', 'false | table', 'no separator | here', '', '`x | y`', '`---|---`', '', 'esc ' + BS + '| a', '--- | ---', '',
+		'- one', '  - nested', '#### Level four'].join(NL);
+	const mdId = JSON.parse(cli('create', '--prefix', 'MD', '--title', 'markdown everywhere', '--json', JSON.stringify({ owner: 'Claude', docs: ['docs/wide.md'], body: mdBody }))).id;
+	cli('note', mdId, ['Measured:', wide('note'), '```', 'ab -n 10', '```'].join(NL), '--by', 'backend-1', '--kind', 'finding');
 
 	// 2. server on a free port
 	const port = await new Promise((r) => { const s = createServer().listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
@@ -137,6 +145,29 @@ try {
 		const settle = () => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)); // view cross-fade, map zoom: done (the endless live-dot pulse aside), instead of a fixed pause
 		const refresh = () => backOnTab(page); // what the 4 s poll does, without waiting for it
 
+		const mdCheck = async () => { // UI-112: one markdown renderer for Details, notes and docs: tables scroll in their own box (the page never does), code and quotes, HTML stays text, false tables stay text
+			await page.keyboard.press('Control+k'); await page.fill('#cmdQ', mdId); await page.keyboard.press('Enter');
+			await page.waitForFunction((x) => document.querySelector('#drawer .dhead .tid')?.textContent === x, mdId);
+			const md = await page.evaluate(() => { const b = document.querySelector('#drawer .body'), n = document.querySelector('#drawer ol.nn'), box = (t) => t && { cols: t.querySelectorAll('thead th').length, scrolls: t.scrollWidth > t.clientWidth + 1, inBox: t.getBoundingClientRect().right <= innerWidth + 1 };
+				return { body: box(b.querySelector('.mdt')), note: box(n?.querySelector('.mdt')), tables: b.querySelectorAll('table').length, code: b.querySelector('pre.mdc code')?.textContent, quote: b.querySelector('blockquote.mdq')?.textContent,
+					tags: b.querySelectorAll('script,img').length, xss: window.MDX, text: b.innerText, em: b.querySelector('em')?.textContent, nested: b.querySelectorAll('ul.mdl ul.mdl li').length, h4: !!b.querySelector('h6.mdh.h4'), noteCode: n?.querySelector('pre.mdc')?.textContent, label: n?.querySelector('.nk')?.textContent }; });
+			ok(md.body?.cols === 12 && md.note?.cols === 12, `[${tag}] UI-112: a 12-column table in the Details and in a note: ${JSON.stringify(md)}`);
+			ok(md.tables === 1 && md.code === 'const t = "| a | b |";\n|---|---|' && md.quote === 'a quoted line', `[${tag}] UI-112: a code block and a quote; pipes inside code are no table: ${JSON.stringify(md)}`);
+			ok(md.tags === 0 && md.xss === undefined && md.text.includes('<script>window.MDX=1</script>') && md.text.includes('onerror='), `[${tag}] UI-112: HTML in markdown stays text: ${JSON.stringify(md)}`);
+			ok(/false \| table\nno separator \| here/.test(md.text) && md.text.includes('esc | a') && md.text.includes('--- | ---'), `[${tag}] UI-112: lines with | but no separator row (or an escaped \\|) stay text: ${md.text}`);
+			ok(md.em === 'italics' && md.text.includes('snake_case') && md.nested === 1 && md.h4 && md.noteCode === 'ab -n 10' && md.label === 'Finding:', `[${tag}] UI-112: italics, nested list, h4, a note's code block and kind: ${JSON.stringify(md)}`);
+			if (w <= 600) ok(md.body.scrolls && md.note.scrolls && md.body.inBox, `[${tag}] UI-112: a wide table scrolls inside its own box: ${JSON.stringify(md)}`);
+			await noOverflow('UI-112 drawer with wide tables');
+			await page.evaluate(() => { const d = document.querySelector('#drawer details.kn'); if (d && !d.open) d.querySelector('summary').click(); });
+			await page.locator('#know .kdoc[data-doc="docs/wide.md"]').click();
+			await page.waitForSelector('#docv:not([hidden]) .mdt table');
+			const dv = await page.evaluate(() => { const t = document.querySelector('#docv .mdt'); return { cols: t.querySelectorAll('thead th').length, scrolls: t.scrollWidth > t.clientWidth + 1, quote: document.querySelector('#docv blockquote.mdq')?.textContent }; });
+			ok(dv.cols === 12 && dv.quote === 'a quote in a doc' && (w > 600 || dv.scrolls), `[${tag}] UI-112: the doc viewer renders the same tables: ${JSON.stringify(dv)}`);
+			await noOverflow('UI-112 doc with a wide table');
+			if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ui112-doc-${w}-${theme}.png` });
+			await page.keyboard.press('Escape'); await page.locator('#docv').waitFor({ state: 'hidden' });
+			await page.keyboard.press('Escape'); await page.locator('#drawer').waitFor({ state: 'hidden' });
+		};
 		if (theme === 'dark') { // dark changes colours, not behaviour: the full flow runs in light; here every view and the drawer render with no errors and no overflow
 			await page.goto(base);
 			await page.waitForSelector('.card', { state: 'attached' });
@@ -166,6 +197,7 @@ try {
 				await noOverflow('done drawer');
 				await page.keyboard.press('Escape');
 			}
+			await mdCheck(); // UI-112's tables, code and quotes in dark
 			ok(!errs.length, `[${tag}] browser errors:\n  ` + errs.join('\n  '));
 			await ctx.close();
 			continue;
@@ -1091,6 +1123,8 @@ try {
 			await page.keyboard.press('Escape'); await page.locator('#drawer').waitFor({ state: 'hidden' });
 		}
 
+		await mdCheck();
+
 		{ // CORE-159: a GitLab merge request (any host, subgroups) is an MR !N pill with the GitLab icon; files link to its diff by sha1(path)
 			const gid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'merged on gitlab', '--json', '{"owner":"Claude"}')).id;
 			cli('claim', '--agent', 'backend-1', '--id', gid);
@@ -1120,6 +1154,7 @@ try {
 		await refresh();
 		await page.waitForFunction(() => document.querySelector('#needsBadge .n')?.textContent === '2'); // this board only: the second board's question is not counted here
 		ok(/needs? you/.test(await page.locator('#needsBadge').textContent()), `[${tag}] Needs badge is in words`);
+		await page.waitForFunction(() => [...document.querySelectorAll('[data-col=pending] .lane')].some((l) => /^parked/i.test(l.innerText)), null, { timeout: 5000 }).catch(() => {}); // the badge can count 2 from a poll that left before the hand-parked ticket was written
 		{ const wl = await page.locator('[data-col=pending] .lane').allInnerTexts(); // the agent question and the hand-parked ticket land in their own Waiting sections
 			ok(['on you', 'on other work', 'parked'].every((x) => wl.some((y) => y.toLowerCase().startsWith(x))), `[${tag}] Waiting sections On you / On other work / Parked: ${wl}`); }
 		ok((await page.getAttribute('#needsBadge', 'title')) === 'Needs you (i)', `[${tag}] badge tooltip`);
