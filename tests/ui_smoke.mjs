@@ -439,9 +439,17 @@ try {
 		{ // UI-102: a board that fails to open says "Can't open" with the server's reason (a down database is not a config error)
 			await page.route('**/api/boards', async (r) => { const res = await r.fetch(), j = await res.json(); j.push({ id: 'zdown', title: 'Payments', error: 'database unreachable: connection refused (postgres://db:5432)', open: 0, ready: 0 }); await r.fulfill({ response: res, json: j }); });
 			await page.reload(); await page.waitForSelector('#board .card'); await page.click('#bsum'); await visible('#bbody .bi', 'board list');
-			const b = await page.evaluate(() => { const x = [...document.querySelectorAll('#bbody .bi')].find((e) => e.dataset.bd === 'zdown'); return x && { tag: x.querySelector('.bx')?.textContent, hint: x.querySelector('.hint')?.textContent, old: /config error/.test(x.textContent) }; });
-			ok(b && b.tag === 'Can’t open' && /database unreachable/.test(b.hint) && !b.old, `[${tag}] UI-102: a broken board reads "Can't open" with the reason: ${JSON.stringify(b)}`);
+			const b = await page.evaluate(() => { const x = [...document.querySelectorAll('#bbody .bi')].find((e) => e.dataset.bd === 'zdown'), d = x && document.getElementById(x.getAttribute('aria-describedby')), m = d?.querySelector('.bmsg'); return x && { tag: x.querySelector('.bx')?.textContent, next: d?.querySelector('.bnext')?.textContent, msg: m?.textContent, whole: m && m.scrollHeight <= m.clientHeight + 1 && m.scrollWidth <= m.clientWidth + 1, retry: !!d?.querySelector('[data-bretry=zdown]'), old: /config error/.test(x.textContent) }; });
+			ok(b && b.tag === 'Can’t open' && /database unreachable/.test(b.msg) && b.whole && /did not answer/.test(b.next) && b.retry && !b.old, `[${tag}] UI-102/UI-125: a broken board reads "Can't open", a plain next step, the whole reason and Retry: ${JSON.stringify(b)}`);
 			await noOverflow('board list with a broken board');
+			{ // UI-125: Retry asks /api/boards again with the menu still open; arrow keys reach it
+				let n = 0; const onR = (r) => /\/api\/boards$/.test(r.url()) && n++; page.on('request', onR);
+				await page.click('#bbody [data-bretry=zdown]');
+				await page.waitForFunction(() => /Still can’t open Payments/.test(document.getElementById('toasts').textContent) && document.activeElement?.dataset?.bretry === 'zdown'); page.off('request', onR); // the toast comes after the repaint, which put focus back on Retry
+				ok(n === 1 && await page.locator('#bpanel').evaluate((e) => e.open), `[${tag}] UI-125: Retry refetched the boards (${n}) and kept the menu open`);
+				await page.keyboard.press('ArrowUp'); ok(await page.evaluate(() => document.activeElement?.dataset?.bd === 'zdown'), `[${tag}] UI-125: ArrowUp from Retry goes to its board`);
+				await page.keyboard.press('ArrowDown'); ok(await page.evaluate(() => document.activeElement?.dataset?.bretry === 'zdown'), `[${tag}] UI-125: ArrowDown reaches Retry`);
+			}
 			await page.keyboard.press('Escape'); await page.unroute('**/api/boards'); await page.reload(); await page.waitForSelector('#board .card');
 		}
 		// UI-74: the switch happens in the page: no reload, no /api/boards; filters drop as a reload did (search and URL params gone); Back returns
