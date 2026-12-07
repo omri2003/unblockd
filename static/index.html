@@ -407,14 +407,18 @@ kbd{font-family:var(--mono);font-size:.82rem;background:var(--sunk);border:1px s
 .spanel .sbody{z-index:8;left:auto;right:0;width:min(330px,calc(100vw - 32px))} #gmore .sbody{left:0;right:auto;width:min(240px,calc(100vw - 32px))} .sbody .hint{margin:0}
 #apanel .sbody{width:min(660px,calc(100vw - 32px));gap:8px} .astat{width:100%;border-collapse:collapse;font-size:.88rem;font-variant-numeric:tabular-nums}
 .astat th{font-size:.74rem;color:var(--muted);font-weight:700;text-align:right;padding:0 6px 5px;vertical-align:bottom} .astat td{text-align:right;padding:6px;border-top:1px solid var(--line);vertical-align:top}
-.astat th:first-child,.astat td:first-child{text-align:left;padding-left:0} .astat td:first-child b{display:block} .astat .nm{display:block;font-size:.76rem;color:var(--muted);font-weight:400;overflow-wrap:anywhere}
+.astat th:first-child,.astat td:first-child{text-align:left;padding-left:0} .astat td:first-child b{display:flex;align-items:center} .astat .nm{display:block;font-size:.76rem;color:var(--muted);font-weight:400;overflow-wrap:anywhere}
+.atw{overflow-x:auto;min-width:0} /* a phone's 8 columns (with Median tokens) are wider than the panel: the table scrolls, the page does not */ .alive td{border-top:0;padding:0 0 8px;text-align:left} .alist{list-style:none;margin:0;padding:0;display:grid;gap:6px} .ali{border-left:3px solid var(--amber);border-radius:2px;padding:2px 0 2px 10px;display:grid;gap:3px;min-width:0} .ali .liv{margin-top:0} .ali .lbar{margin-top:2px;order:9}
+.alt{font:inherit;font-size:.86rem;text-align:left;display:flex;gap:6px;align-items:baseline;min-width:0;padding:2px 0;border:0;background:none;color:var(--ink);cursor:pointer} .alt>span:not(.ltag){overflow-wrap:anywhere} .alt:hover>span:not(.ltag){text-decoration:underline} .alt .tid{flex:none}
+.ltag{flex:none;font-size:.7rem;font-weight:700;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:0 6px} .aln{display:flex;flex-wrap:wrap;gap:2px 10px;font-size:.78rem;color:var(--muted)} .aln q{color:var(--ink);font-style:normal} .aln i{font-style:normal}
 .astat td.warn{color:var(--amber);background:var(--amber-soft);font-weight:700} .astat .sub2{display:block;font-size:.72rem;color:var(--muted);font-weight:400} .astat .sub3{display:block}
 .nsug{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:6px 0 0;font-size:.8rem;color:var(--muted)} .nsg{font:inherit;font-size:.8rem;border:1px dashed var(--line);border-radius:999px;padding:2px 9px;background:var(--surface);color:var(--ink);cursor:pointer} .nsg:hover{border-color:var(--jade);border-style:solid}
 .aptabs{margin:0 0 4px} .tlbox{border:1px solid var(--line);border-radius:8px;padding:8px 10px;display:grid;gap:6px} .tlbox h4{margin:0;display:flex;justify-content:space-between;align-items:baseline;font-size:.9rem} .tlbox h4 span{font-size:.76rem;color:var(--muted);font-weight:400}
 .tls{display:flex;flex-wrap:wrap;gap:5px} .tl{font:inherit;font-family:var(--mono);font-size:.76rem;border:1px solid var(--line);border-radius:6px;padding:2px 8px;background:var(--paper);color:var(--muted);cursor:pointer}
 .tl[aria-pressed="true"]{background:var(--jade-soft);border-color:var(--jade);color:var(--ink)} .tl.inh[aria-pressed="true"]{background:none;border-color:var(--jade);border-style:dashed} .tl.off{text-decoration:line-through}
+.agcr{display:grid;gap:4px;padding-top:6px;border-top:1px dashed var(--line)} .agcs .chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px 2px 3px} .agcs .agi{width:18px;height:18px;margin:0} .agcx{font-size:.76rem;color:var(--muted);padding-left:78px} @media(max-width:600px){.agcx{padding-left:0}} .tlbox h4 .agn{display:inline-flex;align-items:center;font-size:.9rem;color:var(--ink);font-weight:700}
 .tlact{display:flex;flex-wrap:wrap;gap:8px;align-items:center} #apanel .sbody{grid-template-columns:minmax(0,1fr)} #apanel .sbody>*,.tlbox{min-width:0} #apanel .hint code{overflow-wrap:anywhere} .astat .nm{display:block}
-@media(max-width:600px){.astat{font-size:.8rem}.astat th,.astat td{padding-inline:3px}}
+@media(max-width:600px){.astat{font-size:.8rem}.astat th,.astat td{padding-inline:2px} .astat td:first-child b .agi{display:none} /* UI-123: no room for the badge in a phone's 7 columns; the live rows under it carry it */}
 .splitf{display:grid;gap:8px;margin:14px 0 4px;padding:12px;border:1px solid var(--jade);border-radius:var(--r);background:var(--jade-soft)}
 .splitf h3{margin:0;border:0;padding:0} .splitf label{font-size:.85rem;font-weight:600} .splitf .chk{display:flex;gap:6px;align-items:center}
 .splitf textarea{width:100%;min-height:84px;resize:vertical;border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:7px 9px}
@@ -1283,6 +1287,7 @@ async function load(force){
     renderBar(); DATA=live; try{render();}finally{DATA=false;live=true;} if(state.view==='docs'&&docDue){docDue=false;loadDocs();} if((state.view==='map'||CFG.architecture)&&archDue){archDue=false;loadMap();} if(!$('chat').hidden&&!CH.busy) renderChat();
     if(openId && !editing){ BY.has(openId) ? showTicket(openId,true) : closeDrawer(); }
   };
+  if($('apanel').open&&AP.tab==='stats'&&AP.ev&&liveSig()!==apLive){const f=document.activeElement,k=f?.dataset?.open??f?.dataset?.aprange??f?.dataset?.aptab;renderAgents();if(k!=null)$('abody').querySelector(`[data-open="${k}"],[data-aprange="${k}"],[data-aptab="${k}"]`)?.focus();} // UI-53: a claim came or went while the panel is open: its lists follow, focus kept
   if(!force&&menuBusy()) return; // a re-render would destroy the open menu: keep the data, paint when it closes
   paint();
 }
@@ -1296,7 +1301,7 @@ const ARCHF=['id','status','effective_status','touches','components'], DOCF=['id
 const sigOf=(ts,f)=>JSON.stringify(ts.map(t=>f.map(k=>t[k])));
 let archSig=null, docSig=null, archDue=false, docDue=false;
 function paintBeats(){ // the liveness line (time + lease bar) of every card, and the open drawer's "last heard": nothing else reads a heartbeat
-  document.querySelectorAll('time[data-hb]').forEach(e=>{ const c=BY.get(e.closest('[data-open]')?.dataset.open)?.claim; if(c?.heartbeat_at) e.dataset.hb=c.heartbeat_at; if(c?.expires_at) e.dataset.exp=c.expires_at; });
+  document.querySelectorAll('time[data-hb]').forEach(e=>{ const c=BY.get(e.dataset.tid||e.closest('[data-open]')?.dataset.open)?.claim; if(c?.heartbeat_at) e.dataset.hb=c.heartbeat_at; if(c?.expires_at) e.dataset.exp=c.expires_at; });
   tickAges(); if(openId&&!editing&&!$('drawer').hidden&&BY.has(openId)&&!paint) showTicket(openId,true);
 }
 let DATA=false, live=false, DROP=null; // DATA: true only while paint() renders fresh ticket data (not the first paint: `live`). Only those renders animate (cards slide, Needs rows fade); a filter, search, group, view or board change just redraws. DROP: where the last drag ended, so that card slides from the pointer
@@ -1525,7 +1530,10 @@ function foldUi(t){ // {cls, attrs, badge, bar, html} for a parent card on the c
 }
 const quietOwner=t=>!!t.owner&&t.owner===CFG.default_owner&&!HUMAN.has(t.owner); // UI-120: a card leaves out the board's default AI owner (the drawer and List view keep it); a person always shows
 const agProf=c=>c.profile||String(c.agent||'').replace(/-\d+$/,''); // backend-1 and backend-2 share backend's badge
-const agHue=n=>{let h=0;for(const ch of n)h=(h*31+ch.charCodeAt(0))>>>0;return h%6;};
+const AGC=['blue','violet','teal','orange','rose','olive']; // UI-123: the badge colours a profile can pick (agents[].color), in --ag0..--ag5 order; store.AGENT_COLORS is the same list (tests/test_tools.py)
+const agHash=n=>{let h=0;for(const ch of n)h=(h*31+ch.charCodeAt(0))>>>0;return h%6;};
+const agHue=(n,c=(CFG.agents||[]).find(a=>a.name===n)?.color)=>AGC.includes(c)?AGC.indexOf(c):agHash(n); // the profile's chosen colour, else one from its name
+const agSw=i=>`<span class="agi" style="--agb:var(--ag${i}b);--agf:var(--ag${i}f)" aria-hidden="true">${glyph('agent')}</span>`; // a badge swatch (the colour picker)
 const agBadge=c=>{const n=agProf(c);return n?`<span class="agi" style="--agb:var(--ag${agHue(n)}b);--agf:var(--ag${agHue(n)}f)" title="AI agent · profile ${esc(n)}" aria-hidden="true">${glyph('agent')}</span>`:glyph('agent');}; // UI-122: the robot says it is an agent, the tint which profile
 function card(t){
   const s=t.effective_status; let why='';
@@ -1899,12 +1907,13 @@ let AP={days:store.get('agentDays',7),ev:null,err:'',tab:pickOf(store.get('agent
 const profOf=a=>(CFG.agents||[]).map(p=>p.name).filter(p=>a===p||a.startsWith(p+'-')).sort((x,y)=>y.length-x.length)[0]||'Not in a profile';
 const median=a=>{const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length?s.length%2?s[m]:(s[m-1]+s[m])/2:null;}; // check: median([3,1,2])===2, median([1,2,3,10])===2.5, median([])===null
 const dur=ms=>ms==null?'–':ms<6e4?'<1 min':ms<36e5?`${Math.round(ms/6e4)} min`:ms<1728e5?`${(ms/36e5).toFixed(1)} h`:`${(ms/864e5).toFixed(1)} d`; // check: dur(42*6e4)==='42 min', dur(3.1*36e5)==='3.1 h'
+const AGEV=new Set(['claim','heartbeat','complete','release','expired','dropped','split']); // the work events the stats read: a person's note or a settings save (agent "human") is not a worker
 function agentStats(ev){ // ev oldest first (AI-40). check: claim t0, first heartbeat t0+25min, complete t0+55min -> d=[30 min]; complete worked_minutes:20 -> d=[20 min];
   // release outcome failed_check -> failed, handoff -> hand, stuck / none / expired -> stuck (only if that claim was seen in range, else the rate could pass 100%);
   // a claim on a ticket with children (a lead holding its epic while sub-agents work) counts in no profile: lead++ only
-  const P={},open=new Map(),par=new Set(T.filter(t=>t.children?.length).map(t=>t.id)),g=a=>P[profOf(a)]??={names:new Set(),fin:0,claims:0,stuck:0,failed:0,hand:0,split:0,now:0,d:[]};
+  const P={},open=new Map(),par=new Set(T.filter(t=>t.children?.length).map(t=>t.id)),g=a=>P[profOf(a)]??={names:new Set(),fin:0,claims:0,stuck:0,failed:0,hand:0,split:0,now:0,d:[],live:[]};
   let lead=0;
-  for(const e of ev){ if(!e.agent) continue; const k=e.ticket+'\0'+e.agent;
+  for(const e of ev){ if(!e.agent||!AGEV.has(e.event)) continue; const k=e.ticket+'\0'+e.agent;
     if(par.has(e.ticket)&&e.event!=='split'){ if(e.event==='claim') lead++; continue; }
     const r=g(e.agent); r.names.add(e.agent);
     if(e.event==='claim'){r.claims++;open.set(k,{c:Date.parse(e.ts),hb:null});}
@@ -1913,9 +1922,17 @@ function agentStats(ev){ // ev oldest first (AI-40). check: claim t0, first hear
     else if(e.event==='release'||e.event==='expired'){if(open.has(k)) e.outcome==='failed_check'?r.failed++:e.outcome==='handoff'?r.hand++:r.stuck++; open.delete(k);}
     else if(e.event==='dropped') open.delete(k);
     else if(e.event==='split') r.split++; }
-  for(const t of T) if(t.claim){ if(par.has(t.id)){lead++;continue;} const r=g(t.claim.agent);r.names.add(t.claim.agent);r.now++;}
+  for(const t of T) if(t.claim){ const r=g(t.claim.agent),ld=par.has(t.id); r.names.add(t.claim.agent); r.live.push({t,lead:ld}); if(ld)lead++; else r.now++; } // UI-53: a lead's claim is listed (marked) but not counted
+  for(const r of Object.values(P)) r.live.sort((x,y)=>x.t.claim.agent.localeCompare(y.t.claim.agent)||x.t.id.localeCompare(y.t.id));
   return {rows:Object.entries(P).sort(([a],[b])=>a.localeCompare(b)),lead};
 }
+// UI-53: what each live worker is on, under its profile's row: the card's liveness line (tickAges fills the age and lease bar, paintBeats moves the
+// heartbeat, so the poll never re-renders for an age), the ticket (opens the drawer), the last heartbeat note and how long the claim has run
+const aliHtml=({t,lead})=>{const c=t.claim;return `<li class="ali"><span class="liv"><span class="who">${agBadge(c)}${esc(c.agent)}${c.principal?' for '+esc(c.principal):''}</span><span class="st"><i class="pulse" aria-hidden="true"></i>${glyph('clock')}<time data-tid="${esc(t.id)}" data-hb="${esc(c.heartbeat_at)}"${c.expires_at?` data-exp="${esc(c.expires_at)}"`:''}${c.until?` data-until="${esc(c.until)}"`:''} data-ag="${esc(c.agent)}"></time></span></span><span class="lbar" role="img"><i></i></span>`
+  +`<button type="button" class="alt" data-open="${esc(t.id)}" title="Open ${esc(t.id)}"><b class="tid">${esc(t.id)}</b><span>${esc(t.title)}</span>${lead?'<span class="ltag" title="A lead holding its epic while other agents work the children: not counted in the stats">lead</span>':''}</button>`
+  +`<span class="aln">${c.note?`<q>${esc(c.note)}</q>`:'<i>No note yet</i>'}<span>claimed <time data-since="${esc(c.claimed_at)}"></time></span></span></li>`;};
+const liveSig=()=>JSON.stringify(T.filter(t=>t.claim).map(t=>[t.id,t.title,t.children?.length,t.claim.agent,t.claim.principal,t.claim.note,t.claim.claimed_at,t.claim.until])); // what the live lists show, heartbeats aside
+let apLive='';
 async function loadAgents(){
   const my=++apTok; AP.ev=null; AP.err=''; renderAgents();
   try{const ev=(await jf(API+'/activity?limit=1000000&since='+encodeURIComponent(new Date(Date.now()-AP.days*864e5).toISOString()))).reverse(); if(my!==apTok) return; AP.ev=ev;
@@ -1929,15 +1946,20 @@ function renderAgents(){
     const g=UG[profOf(t.result.by||'')]??={i:[],o:[]}; g.i.push((u.input||0)+(u.cache_read||0)+(u.cache_write||0)); g.o.push(u.output||0);}
   const hasU=rows.some(([p])=>UG[p]);
   const body=AP.err?`<p class="hint">Could not load activity: ${esc(AP.err)}</p>`:!AP.ev?ldHtml('Reading agent activity'):!rows.length?`<p class="hint">No agent activity in the last ${AP.days} days. Claims, completions and splits by agents show up here once they happen.</p>`
-    :`<table class="astat"><thead><tr><th>Profile</th><th>Finished</th><th title="First heartbeat (else the claim) to complete, same ticket and agent; or the minutes the worker reported">Median work time</th><th title="(expired + released as stuck) / claims. A failed check or a handoff is not stuck. 30% or more: tickets too big or instructions weak">Stuck rate</th><th title="Released because a test or gate failed, or handed on on purpose">Failed checks, handoffs</th><th>Splits</th><th>Working now</th>${hasU?'<th title="Median per finished ticket with measured token usage (from a hook or the orchestrator, never the agent). Input counts fresh input plus cache reads and writes">Median tokens</th>':''}</tr></thead><tbody>${rows.map(([p,r])=>{
+    :`<div class="atw"><table class="astat"><thead><tr><th>Profile</th><th>Finished</th><th title="First heartbeat (else the claim) to complete, same ticket and agent; or the minutes the worker reported">Median work time</th><th title="(expired + released as stuck) / claims. A failed check or a handoff is not stuck. 30% or more: tickets too big or instructions weak">Stuck rate</th><th title="Released because a test or gate failed, or handed on on purpose">Failed checks, handoffs</th><th>Splits</th><th>Working now</th>${hasU?'<th title="Median per finished ticket with measured token usage (from a hook or the orchestrator, never the agent). Input counts fresh input plus cache reads and writes">Median tokens</th>':''}</tr></thead><tbody>${rows.map(([p,r])=>{
       const rate=r.claims?r.stuck/r.claims:null, bad=rate!=null&&rate>=.3;
-      return `<tr><td><b>${esc(p)}</b><span class="nm" title="${esc([...r.names].sort().join(', '))}">${r.names.size} ${r.names.size===1?'worker':'workers'}</span></td><td>${r.fin}</td><td>${dur(median(r.d))}</td><td${bad?' class="warn" title="30% or more of claims ended stuck: split the tickets or tighten the instructions"':''}>${rate==null?'–':(bad?'⚠ ':'')+Math.round(rate*100)+'%'}<span class="sub2">${r.stuck} of ${r.claims}</span></td><td>${r.failed||r.hand?[r.failed&&`${r.failed} failed ${r.failed===1?'check':'checks'}`,r.hand&&`${r.hand} handed off`].filter(Boolean).map(x=>`<span class="sub3">${x}</span>`).join(''):'–'}</td><td>${r.split}</td><td>${r.now}</td>${hasU?`<td>${UG[p]?`${tk(median(UG[p].i))} in · ${tk(median(UG[p].o))} out<span class="sub2">${UG[p].i.length} measured</span>`:'–'}</td>`:''}</tr>`;}).join('')}</tbody></table>${st.lead?`<p class="hint">${st.lead} ${st.lead===1?'claim':'claims'} on parent tickets (a lead holding its epic while other agents work the children) not counted.</p>`:''}`;
+      return `<tr><td><b>${p==='Not in a profile'?'':agBadge({profile:p})}${esc(p)}</b><span class="nm" title="${esc([...r.names].sort().join(', '))}">${r.names.size} ${r.names.size===1?'worker':'workers'}</span></td><td>${r.fin}</td><td>${dur(median(r.d))}</td><td${bad?' class="warn" title="30% or more of claims ended stuck: split the tickets or tighten the instructions"':''}>${rate==null?'–':(bad?'⚠ ':'')+Math.round(rate*100)+'%'}<span class="sub2">${r.stuck} of ${r.claims}</span></td><td>${r.failed||r.hand?[r.failed&&`${r.failed} failed ${r.failed===1?'check':'checks'}`,r.hand&&`${r.hand} handed off`].filter(Boolean).map(x=>`<span class="sub3">${x}</span>`).join(''):'–'}</td><td>${r.split}</td><td>${r.now}</td>${hasU?`<td>${UG[p]?`${tk(median(UG[p].i))} in · ${tk(median(UG[p].o))} out<span class="sub2">${UG[p].i.length} measured</span>`:'–'}</td>`:''}</tr>${r.live.length?`<tr class="alive"><td colspan="${hasU?8:7}"><ul class="alist" aria-label="${esc(p)}: working now">${r.live.map(aliHtml).join('')}</ul></td></tr>`:''}`;}).join('')}</tbody></table></div>${st.lead?`<p class="hint">${st.lead} ${st.lead===1?'claim':'claims'} on parent tickets (a lead holding its epic while other agents work the children) not counted.</p>`:''}`;
+  apLive=liveSig();
   const tabs=`<div class="seg aptabs" id="apTab" role="group" aria-label="Agents panel">${chipsHtml([['stats','Activity'],['tools','Profiles and tools']],AP.tab,'aptab')}</div>`;
-  $('abody').innerHTML=tabs+(AP.tab==='tools'?toolsHtml():seg+body);slideAll($('abody'));
+  $('abody').innerHTML=tabs+(AP.tab==='tools'?toolsHtml():seg+body);slideAll($('abody'));tickAges();
 }
 // Profiles and tools: the MCP tools a worker gets (`--tools worker`): every worker's base set, and per profile what it adds or switches off. Saved to unblockd.json (PUT /tools)
 async function loadTools(){ try{AP.tl=await jf(API+'/tools');AP.draft=null;AP.terr='';}catch(er){AP.terr=String(er.message||er);} renderAgents(); }
-const tdraft=()=>AP.draft??={base:[...AP.tl.base],profiles:Object.fromEntries(AP.tl.profiles.map(p=>[p.name,{tools:[...p.tools],tools_off:[...p.tools_off]}]))};
+const tdraft=()=>AP.draft??={base:[...AP.tl.base],profiles:Object.fromEntries(AP.tl.profiles.map(p=>[p.name,{tools:[...p.tools],tools_off:[...p.tools_off],color:p.color??null}]))};
+function agcHtml(d,n){ // UI-123: the profile's badge colour, part of the same draft as its tools: Auto (from the name) or one of the 6, each a swatch + its word
+  const c=d.profiles[n].color,eff=p=>agHue(p,d.profiles[p].color),also=Object.keys(d.profiles).filter(p=>p!==n&&eff(p)===eff(n));
+  return `<div class="agcr"><div class="seg agcs" data-l="Badge" role="group" aria-label="Badge colour for ${esc(n)}">${chipsHtml([[n+':',`${agSw(agHash(n))}auto`],...AGC.map((x,i)=>[n+':'+x,agSw(i)+x])],n+':'+(c||''),'agc')}</div>${also.length?`<span class="agcx">also used by ${esc(also.join(', '))}</span>`:''}</div>`;
+}
 function toolsHtml(){
   if(AP.terr) return `<p class="hint">Could not load the tools: ${esc(AP.terr)}</p>`;
   if(!AP.tl) return ldHtml('Reading profiles and tools');
@@ -1945,10 +1967,10 @@ function toolsHtml(){
   const btn=(attr,t,on,cls='')=>`<button type="button" class="tl${cls}" ${attr} data-t="${esc(t)}" aria-pressed="${on}">${on?'✓ ':''}${esc(t)}</button>`;
   const baseBox=`<div class="tlbox"><h4>Every worker <span>${d.base.length} tools</span></h4><div class="tls">${shown.map(t=>btn('data-tb',t,d.base.includes(t))).join('')}</div></div>`;
   const prof=AP.tl.profiles.map(p=>{const c=d.profiles[p.name],eff=[...d.base.filter(t=>!c.tools_off.includes(t)),...c.tools.filter(t=>!d.base.includes(t))];
-    return `<div class="tlbox"><h4>${esc(p.name)} <span>${eff.length} tools${c.tools.length||c.tools_off.length?` · ${[c.tools.length&&'+'+c.tools.length,c.tools_off.length&&'−'+c.tools_off.length].filter(Boolean).join(' ')} vs every worker`:''}</span></h4><div class="tls">${shown.map(t=>{const inh=d.base.includes(t),on=inh?!c.tools_off.includes(t):c.tools.includes(t);
-      return btn(`data-tp="${esc(p.name)}"`,t,on,(inh?' inh':'')+(inh&&!on?' off':''));}).join('')}</div></div>`;}).join('');
-  const dirty=JSON.stringify(d)!==JSON.stringify({base:AP.tl.base,profiles:Object.fromEntries(AP.tl.profiles.map(p=>[p.name,{tools:p.tools,tools_off:p.tools_off}]))});
-  return `<p class="hint">The tools a worker's MCP connection gets (<code>unblockd.mcp_server --tools worker --profile &lt;name&gt;</code>). Fewer tools = fewer tokens on every turn. Dashed = from Every worker; click to switch it off for that profile only. Workers pick changes up when they next start.</p>
+    return `<div class="tlbox"><h4><span class="agn">${agSw(agHue(p.name,c.color))}${esc(p.name)}</span> <span>${eff.length} tools${c.tools.length||c.tools_off.length?` · ${[c.tools.length&&'+'+c.tools.length,c.tools_off.length&&'−'+c.tools_off.length].filter(Boolean).join(' ')} vs every worker`:''}</span></h4><div class="tls">${shown.map(t=>{const inh=d.base.includes(t),on=inh?!c.tools_off.includes(t):c.tools.includes(t);
+      return btn(`data-tp="${esc(p.name)}"`,t,on,(inh?' inh':'')+(inh&&!on?' off':''));}).join('')}</div>${agcHtml(d,p.name)}</div>`;}).join('');
+  const dirty=JSON.stringify(d)!==JSON.stringify({base:AP.tl.base,profiles:Object.fromEntries(AP.tl.profiles.map(p=>[p.name,{tools:p.tools,tools_off:p.tools_off,color:p.color??null}]))});
+  return `<p class="hint">The tools a worker's MCP connection gets (<code>unblockd.mcp_server --tools worker --profile &lt;name&gt;</code>). Fewer tools = fewer tokens on every turn. Dashed = from Every worker; click to switch it off for that profile only. Workers pick changes up when they next start. Badge colour = the tint of the profile's robot on cards, the ticket panel and here.</p>
     ${baseBox}${prof||'<p class="hint">No agent profiles on this board yet (agents in unblockd.json): every worker gets the set above.</p>'}
     <div class="tlact"><button type="button" class="btn sm" data-tsave${dirty?'':' disabled'}>Save to unblockd.json</button>${dirty?'<button type="button" class="btn ghost sm" data-treset>Undo changes</button>':''}<button type="button" class="btn ghost sm" data-tmore>${AP.more?'Fewer tools':'All '+all.length+' tools'}</button></div>`;
 }
@@ -2435,9 +2457,12 @@ document.addEventListener('click',async e=>{
   if(b=g('[data-aptab]')){AP.tab=b.dataset.aptab;store.set('agentTab',AP.tab);if(AP.tab==='tools'&&!AP.tl)loadTools();renderAgents();return;}
   if(b=g('[data-tb]')){const d=tdraft(),t=b.dataset.t;d.base=d.base.includes(t)?d.base.filter(x=>x!==t):[...d.base,t];for(const c of Object.values(d.profiles)){c.tools=c.tools.filter(x=>!d.base.includes(x));c.tools_off=c.tools_off.filter(x=>d.base.includes(x));}renderAgents();return;}
   if(b=g('[data-tp]')){const c=tdraft().profiles[b.dataset.tp],t=b.dataset.t,inBase=AP.draft.base.includes(t);if(inBase)c.tools_off=c.tools_off.includes(t)?c.tools_off.filter(x=>x!==t):[...c.tools_off,t];else c.tools=c.tools.includes(t)?c.tools.filter(x=>x!==t):[...c.tools,t];renderAgents();return;}
+  if(b=g('[data-agc]')){const [p,c]=b.dataset.agc.split(':');tdraft().profiles[p].color=c||null;renderAgents();return;} // UI-123
   if(g('[data-tmore]')){AP.more=!AP.more;renderAgents();return;}
   if(g('[data-treset]')){AP.draft=null;renderAgents();return;}
-  if(g('[data-tsave]')){(async()=>{try{AP.tl=await jf(API+'/tools','PUT',{base:AP.draft.base,profiles:AP.draft.profiles,...by()});AP.draft=null;toast('Worker tools saved to unblockd.json');}catch(er){toast(er.message,{err:1});}renderAgents();})();return;}
+  if(g('[data-tsave]')){(async()=>{try{AP.tl=await jf(API+'/tools','PUT',{base:AP.draft.base,profiles:AP.draft.profiles,...by()});AP.draft=null;toast('Profiles saved to unblockd.json');
+    const col=new Map(AP.tl.profiles.map(p=>[p.name,p.color])); CFG.agents=(CFG.agents||[]).map(a=>({...a,color:col.has(a.name)?col.get(a.name):a.color})); render(); if(openId&&!editing&&!$('drawer').hidden) showTicket(openId,true); /* UI-123: cards and the drawer take the new colours now */
+  }catch(er){toast(er.message,{err:1});}renderAgents();})();return;}
   if(b=g('[data-aprange]')){AP.days=+b.dataset.aprange;store.set('agentDays',AP.days);loadAgents();return;}
   if(b=g('[data-pref]')){const j=b.dataset.pref.indexOf(':');setPref(b.dataset.pref.slice(0,j),b.dataset.pref.slice(j+1));return;}
   if(b=g('[data-mine]')){state.mine=b.dataset.mine==='1';store.set('mine',state.mine);renderBar();render();return;}
@@ -2521,7 +2546,7 @@ document.addEventListener('click',async e=>{
   if(state.view==='map'&&g('#mapWrap')&&!g('a,button,.eg,.mapmsg,#mProb,#mTools,#mNote')&&(MV.foc||MV.multi||MV.f)){mapClear();return;}
   if((e.shiftKey||e.ctrlKey||e.metaKey)&&(b=g('.card[data-open],.lrow[data-open]'))){e.preventDefault();const id=b.dataset.open;SEL.has(id)?SEL.delete(id):SEL.add(id);renderBulk();renderBoard();return;}
   if(g('[data-bulkclear]')){SEL.clear();renderBulk();renderBoard();return;}
-  if(b=g('[data-open]')){showTicket(b.dataset.open);return;}
+  if(b=g('[data-open]')){if(b.closest('#apanel'))$('apanel').open=false;showTicket(b.dataset.open);return;} // UI-53: a ticket opened from the Agents panel closes it
   if(b=g('[data-view]')){viewTo(b.dataset.view);return;}
   if(g('[data-unfocus]')){setFocus(null);return;}
   if(g('[data-isoback]')){leaveIsolate();return;}

@@ -965,6 +965,25 @@ try {
 		await toggle('#apanel', 'Agents panel');
 		await sum('#apanel'); await visible('#apanel .fbody', 'Agents panel');
 		ok(!/\bother\b/i.test(await page.locator('#apanel .fbody').innerText()), `[${tag}] Agents panel should not have an "other" row`);
+		{ // UI-53: every live claim is listed under its profile's row: badge + worker, the ticket (opens the drawer), its last note, the age filled by tickAges
+			const cl = (await page.evaluate(() => fetch('/api/tickets').then((r) => r.json()))).filter((t) => t.claim);
+			await page.waitForFunction((n) => document.querySelectorAll('#apanel .ali').length === n, cl.length); // the panel reads the activity log first (a loading line until then)
+			const li = await page.evaluate(() => [...document.querySelectorAll('#apanel .ali')].map((l) => [l.querySelector('.who').textContent.trim(), l.querySelector('.alt')?.dataset.open, l.querySelector('.aln q')?.textContent || '', l.querySelector('time[data-hb]').textContent, !!l.querySelector('.who .agi'), l.querySelector('time[data-since]').textContent]));
+			ok(li.length === cl.length && cl.every((t) => li.some(([who, id, note, age, badge, since]) => who.startsWith(t.claim.agent) && id === t.id && note === (t.claim.note || '') && /^(live|quiet|busy|overdue)/.test(age) && badge && since)), `[${tag}] UI-53: one row per live claim with worker, ticket, note and age: ${JSON.stringify(li)}`);
+			await noOverflow('Agents panel live list');
+			if (w === 1400 && theme === 'light') { // the 4 s poll leaves the list alone while nothing changed; a new note shows without reopening the panel; the ticket opens the drawer
+				await page.evaluate(() => { document.querySelector('#apanel .alist').dataset.keep = '1'; });
+				const mine = cl.find((t) => t.claim.agent === 'backend-1');
+				await page.waitForTimeout(4500);
+				ok(await page.locator('#apanel .alist[data-keep]').count() === 1, `[${tag}] UI-53: an idle poll re-rendered the live list`);
+				cli('heartbeat', mine.id, '--agent', 'backend-1', '--note', 'smoke: panel follows');
+				await page.waitForFunction(() => [...document.querySelectorAll('#apanel .aln q')].some((q) => q.textContent === 'smoke: panel follows'), null, { timeout: 9000 });
+				await page.click(`#apanel .alt[data-open="${mine.id}"]`);
+				await page.waitForFunction((t) => !document.getElementById('apanel').open && !document.getElementById('drawer').hidden && document.querySelector('#drawer #dTitle')?.textContent === t, mine.title);
+				await page.keyboard.press('Escape'); await page.waitForFunction(() => document.getElementById('drawer').hidden);
+				await sum('#apanel'); await page.waitForSelector('#apanel .alist');
+			}
+		}
 		{ // Profiles and tools: off for every worker, back on for one profile; Undo changes drops the draft (nothing saved: the board is shared by later steps)
 			await page.click('#apanel [data-aptab="tools"]'); await visible('#apanel .tlbox', 'tools tab');
 			const pr = await page.locator('#apanel [data-tp]').first().getAttribute('data-tp');
@@ -973,8 +992,17 @@ try {
 			await page.click(`#apanel [data-tp="${pr}"][data-t="read_doc"]`);
 			ok((await page.locator(`#apanel [data-tp="${pr}"][data-t="read_doc"]`).getAttribute('aria-pressed')) === 'true', `[${tag}] tools: ${pr} switches it back on`);
 			await noOverflow('tools tab');
+			{ // UI-123: the profile's badge colour is in the same draft: a swatch + word per colour, one pressed, the box's badge follows; Undo changes drops it too
+				const sw = await page.locator(`#apanel [data-agc^="${pr}:"]`).evaluateAll((bs) => bs.map((b) => [b.textContent.trim(), !!b.querySelector('.agi'), b.getAttribute('aria-pressed')]));
+				ok(sw.length === 7 && sw.every(([t, s]) => t && s) && sw.filter(([, , p]) => p === 'true').length === 1 && sw.map(([t]) => t).join() === 'auto,blue,violet,teal,orange,rose,olive', `[${tag}] UI-123: colour picker = auto + 6 named swatches, one pressed: ${JSON.stringify(sw)}`);
+				await page.click(`#apanel [data-agc="${pr}:violet"]`);
+				ok(await page.locator(`#apanel [data-agc="${pr}:violet"]`).getAttribute('aria-pressed') === 'true' && await page.locator('#apanel [data-tsave]').isEnabled(), `[${tag}] UI-123: picking a colour makes the draft saveable`);
+				ok(await page.evaluate((p) => [...document.querySelectorAll('#apanel .tlbox h4 .agn')].some((h) => h.textContent.trim() === p && h.querySelector('.agi').style.getPropertyValue('--agb') === 'var(--ag1b)'), pr), `[${tag}] UI-123: the profile's badge shows the picked colour`);
+				await noOverflow('colour picker');
+			}
 			await page.click('#apanel [data-treset]');
 			ok((await page.locator('#apanel [data-tb][data-t="read_doc"]').getAttribute('aria-pressed')) === 'true', `[${tag}] tools: Undo changes`);
+			ok(await page.locator(`#apanel [data-agc="${pr}:"]`).getAttribute('aria-pressed') === 'true', `[${tag}] UI-123: Undo changes drops the colour too`);
 			await page.click('#apanel [data-aptab="stats"]');
 		}
 		await sum('#apanel');
