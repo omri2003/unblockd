@@ -91,8 +91,9 @@ body.hasbulk{padding-bottom:150px} body.hasbulk .toasts{bottom:calc(var(--bulkh,
 #bpanel summary{display:inline-flex;align-items:center;gap:8px;border-radius:var(--r);margin:0 -6px;padding:0 6px;cursor:pointer} #bpanel summary:hover,#bpanel[open] summary{background:var(--surface)}
 #bpanel summary[inert]{cursor:default;background:none} #bpanel summary[inert] .chev{display:none}
 .chev{width:.5em;height:.5em;border:solid var(--muted);border-width:0 2px 2px 0;transform:translateY(-.12em) rotate(45deg);flex:none} #bpanel[open] .chev{transform:translateY(.1em) rotate(-135deg)}
-#bpanel .sbody{left:0;right:auto;width:min(320px,calc(100vw - 32px));gap:2px;padding:6px}
-.bi{display:flex;justify-content:space-between;gap:12px;align-items:baseline;width:100%;text-align:left;border:0;background:none;border-radius:var(--r);padding:8px 10px;cursor:pointer;color:var(--ink);font:inherit} .bi:hover,.bi:focus-visible{background:var(--paper)} .bi[aria-current=true]{font-weight:700} .bi[aria-current=true]::after{content:"✓";order:2} .bi .hint{margin-left:auto;min-width:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden} /* UI-102: a long error (a path, a key list) stays 3 lines inside the menu; the whole text is its title */ .bi .bx{font-size:.72rem;font-weight:700;color:var(--cinnabar);border:1px solid currentColor;border-radius:99px;padding:0 6px;margin-left:4px;white-space:nowrap} /* UI-102: not only config errors (a down database, a missing folder) */
+#bpanel .sbody{left:0;right:auto;width:min(360px,calc(100vw - 32px));gap:2px;padding:6px}
+.bi{display:flex;justify-content:space-between;gap:12px;align-items:baseline;width:100%;text-align:left;border:0;background:none;border-radius:var(--r);padding:8px 10px;cursor:pointer;color:var(--ink);font:inherit} .bi:hover,.bi:focus-visible{background:var(--paper)} .bi[aria-current=true]{font-weight:700} .bi[aria-current=true]::after{content:"✓";order:2} .bi .hint{margin-left:auto;min-width:0;overflow-wrap:anywhere}
+.bie{padding:0 10px 10px;font-size:.84rem} .bie p{margin:0 0 6px} .bie .bnext{color:var(--ink)} .bie .bmsg{color:var(--muted);overflow-wrap:anywhere;max-height:12em;overflow:auto} /* UI-125: the next step first, then the server's whole message (scrolls only if huge), then Retry */ .bi .bx{font-size:.72rem;font-weight:700;color:var(--cinnabar);border:1px solid currentColor;border-radius:99px;padding:0 6px;margin-left:4px;white-space:nowrap} /* UI-102: not only config errors (a down database, a missing folder) */
 .tag{font-size:.74rem;color:var(--muted)} .chip .n{font-variant-numeric:tabular-nums;opacity:.7;margin-left:2px} .ag{font-weight:700;color:var(--slate)}
 .chip{border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:3px 11px;cursor:pointer;font-size:.85rem;line-height:1.4}
 .chip:hover{border-color:var(--muted)}
@@ -134,7 +135,7 @@ body.hasbulk{padding-bottom:150px} body.hasbulk .toasts{bottom:calc(var(--bulkh,
 .nr.open{margin:6px -12px 0;padding:11px 12px 14px;background:var(--paper);border-radius:8px;border-bottom-color:transparent}
 a.btn{display:inline-block;text-decoration:none}
 .nid{background:none;border:0;padding:0;cursor:pointer;color:inherit;text-decoration:none} .nid:hover .tid{text-decoration:underline}
-.nttl{flex:1 1 10ch;min-width:0;background:none;border:0;padding:0;text-align:left;cursor:pointer;font-weight:600;overflow-wrap:anywhere}
+.nttl{flex:1 1 18ch;min-width:0;background:none;border:0;padding:0;text-align:left;cursor:pointer;font-weight:600;overflow-wrap:anywhere}
 .nttl::after{content:'';display:inline-block;width:.38em;height:.38em;margin:0 0 .15em .55em;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);opacity:.5}
 .nttl[aria-expanded=true]::after{transform:rotate(-135deg);margin-bottom:-.05em}
 .nd-bl{font-size:.78rem;color:var(--muted)} .why.park{color:var(--muted)}
@@ -325,7 +326,7 @@ a.btn{display:inline-block;text-decoration:none}
   .bar{position:relative;z-index:6} .bar>#depSeg{flex:1 1 100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none} .bar .chip{flex:none;padding:6px 12px} .bar>#depSeg{overflow:visible} #depSeg .vico{flex:1;justify-content:center} .fpanel{position:static} .fbody{left:0;right:0;width:auto;max-height:none;overflow:visible} .fpanel>.fbody{top:auto;margin-top:8px} /* UI-25: right under Filters (static position), over the pills, so a chip that adds a pill no longer moves the panel */ .bar .fpanel summary{padding:8px 14px}
   .btn{padding:8px 14px} .card{padding:10px}
   #kbBtn{display:none} /* no keyboard on a phone */
-  header{position:relative} #bpanel{position:static} #bpanel .sbody{left:0;right:0;width:auto} .bi{padding:13px 12px;font-size:1rem}
+  header{position:relative} #bpanel{position:static} #bpanel .sbody{left:0;right:0;width:auto} .bi{padding:13px 12px;font-size:1rem} .bie{padding:0 12px 12px}
   .tabs{display:flex;position:sticky;top:0;z-index:5;background:var(--paper);border-bottom:1px solid var(--line);margin:0 -16px 10px;padding:0 16px}
   .tab{flex:1;white-space:nowrap;border:0;border-bottom:3px solid transparent;background:none;padding:8px 2px 7px;font-weight:700;color:var(--muted);cursor:pointer;line-height:1.15}
   .tab .n{display:block;font:800 1.1rem var(--display);font-variant-numeric:tabular-nums}
@@ -549,7 +550,7 @@ form.edit .ddcb input{width:100%;font:700 .95em/calc(1.45em/.95) var(--mono);tex
 .ref{border:1px solid var(--line);background:var(--paper);border-radius:4px;padding:0 5px;font:inherit;font-weight:700;cursor:pointer;color:var(--ink);text-decoration:none;white-space:nowrap}
 .ref:hover{border-color:var(--ink)} .ref.bref{color:var(--slate)}
 .cempty{color:var(--muted);font-size:.9rem}
-.cempty code{cursor:pointer}
+.cempty .cask{display:block;width:100%;min-height:var(--ctl);margin:0 0 6px;padding:6px 12px;text-align:left;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh1);cursor:pointer} .cempty .cask:hover{box-shadow:var(--sh2)} /* example questions: buttons (keyboard reaches them), body font, not code */
 .cform{border-top:1px solid var(--line);padding:10px 12px;position:relative}
 .cform textarea{width:100%;min-height:64px;max-height:200px;resize:vertical;border:1px solid var(--line);background:var(--paper);border-radius:var(--r);padding:8px 10px}
 .cform .formrow{margin-top:6px;justify-content:space-between}
@@ -638,6 +639,7 @@ i.c-done{background:var(--jade)} i.c-review{background:var(--plum)} i.c-doing{ba
 .dchev .chev{transition:transform .15s ease-out} .dchev[aria-expanded=false] .chev{transform:translateY(0) rotate(-45deg)} .dband h3 .dbh{flex:1}
 .dgrp.shut h3,.dband.shut h3{margin-bottom:0} .dhit{font-style:normal;font-weight:700;color:var(--jade)} .dgh .dhit{margin-left:auto;font-size:.74rem}
 .dq{flex:1 1 220px;max-width:340px;min-width:0;padding:6px 10px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);color:var(--ink);font:inherit;box-shadow:var(--sh1)} .dqn{font-variant-numeric:tabular-nums;min-width:0}
+@media (max-width:600px){.dq{flex-basis:100%;max-width:none} .dqn{order:1}} /* phone: the search takes the row, Collapse all and Refresh share the next one */
 .dbh{position:relative;display:flex;align-items:center;gap:7px;width:100%;min-height:26px;padding:2px 4px;border:0;border-radius:6px;background:none;color:var(--ink);font:inherit;font-size:.84rem;font-weight:700;text-align:left;cursor:pointer;min-width:0}
 .dbh:hover,.dbh.on{background:var(--surface)} .dbh.sel{box-shadow:0 0 0 1.5px var(--ink)}
 .dbh em{font-style:normal;font-weight:400;color:var(--muted);font-size:.78rem;white-space:nowrap} .dbh .bn{white-space:nowrap}
@@ -748,16 +750,16 @@ i.c-done{background:var(--jade)} i.c-review{background:var(--plum)} i.c-doing{ba
 .mleg{position:absolute;left:10px;bottom:10px;z-index:6;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;max-width:calc(100% - 220px);background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh1);padding:5px 10px;font-size:.8rem;color:var(--muted);cursor:default}
 .mleg span{display:inline-flex;align-items:center;gap:6px;color:var(--ink)} .mleg svg{flex:none;overflow:visible}
 #mAh path{fill:var(--muted)} #mAhS path{fill:var(--ink)} #mAhX path{fill:var(--cinnabar)}
-.mc{position:absolute;width:184px;height:76px;display:flex;flex-direction:column;justify-content:center;gap:1px;padding:6px 12px;text-align:left;cursor:pointer;min-width:0;overflow:hidden;
+.mc{position:absolute;width:184px;height:76px;display:flex;flex-direction:column;justify-content:safe center;gap:1px;padding:6px 12px;text-align:left;cursor:pointer;min-width:0;overflow:hidden;
   border:1px solid var(--line);border-radius:var(--r);background:color-mix(in srgb,var(--surface),var(--slate) calc(var(--h,0)*24%));transition:opacity .18s ease-out}
 .mc:hover{border-color:var(--ink)}
 .mc.doing{outline:2px solid var(--amber);outline-offset:-2px}
 .mc.on{border-color:var(--ink);box-shadow:0 0 0 2px var(--ink)}
 .mc.fade{opacity:.4} .mc.fade:hover{opacity:1}
 .mc .t{font:700 .92rem var(--display);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:12px}
-.mc .k{font:.72rem var(--mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mc .n{display:flex;flex-wrap:nowrap;overflow:hidden;white-space:nowrap;gap:0 9px;font-size:.74rem;font-weight:700;font-variant-numeric:tabular-nums;margin-top:3px}
-.mc .c-doing{color:var(--amber)} .mc .c-todo{color:var(--muted)} .mc .c-pending{color:var(--slate)} .mc .c-review{color:var(--plum)}
+.mc .k{font:.72rem/1.2 var(--mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mc .n{display:flex;flex-wrap:wrap;overflow:hidden;white-space:nowrap;gap:0 8px;line-height:1.2;font-size:.74rem;font-weight:700;font-variant-numeric:tabular-nums;margin-top:3px}
+/* counts wrap to a second line instead of being cut ("2 revi"); tight line-height keeps title + key + 2 lines inside the fixed 76 px node */ .mc .c-doing{color:var(--amber)} .mc .c-todo{color:var(--muted)} .mc .c-pending{color:var(--slate)} .mc .c-review{color:var(--plum)}
 .mc .pd{position:absolute;top:9px;right:9px;width:8px;height:8px;border-radius:50%;background:var(--cinnabar)}
 .maptip{position:absolute;z-index:5;max-width:320px;background:var(--ink);color:var(--paper);border-radius:6px;padding:6px 10px;font-size:.82rem;pointer-events:none;box-shadow:0 6px 18px rgba(0,0,0,.25)} .maptip code{color:inherit;background:none;padding:0}
 .mapmsg{background:var(--sunk);border-radius:8px;padding:18px 20px;max-width:640px} .mapmsg p{margin:0 0 8px} .mapmsg ol{margin:0;padding-left:20px;display:grid;gap:6px}
@@ -852,7 +854,7 @@ body{font-optical-sizing:auto} h1{letter-spacing:-.02em} .logo{font-weight:700}
 /* 8 material discipline: only objects float */
 .hdr .btn.ghost{background:transparent;border-color:transparent;box-shadow:none;font-weight:500}
 .hdr .btn.ghost:hover,.hdr .spanel[open]>summary.btn.ghost{background:var(--sunk);border-color:transparent;box-shadow:none}
-.hdr .btn.q{color:var(--muted)} .hdr .btn.q:hover{color:var(--ink)}
+.hdr .btn.q{color:var(--muted)} .gico{display:block;flex:none} /* the Settings gear: an 18 px stroke icon like the view switch and Filters, not a ~10 px text glyph */ .hdr .btn.q:hover{color:var(--ink)}
 .qa input,.qa .ddb{background:transparent;border:1px dashed color-mix(in srgb,var(--ink) 30%,var(--line));box-shadow:none;transition:background-color .15s ease-out,box-shadow .15s ease-out}
 .qa input:hover,.qa .ddb:hover{border-style:solid}
 .qa input:focus,.qa .ddb:focus,.qa .ddb[aria-expanded=true],.qa-t:not(:placeholder-shown){background:var(--surface);border-style:solid;border-color:var(--line);box-shadow:var(--sh2)}
@@ -923,7 +925,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 <div class="wrap">
   <header>
     <div class="trow"><div class="logo"><i class="mark" aria-hidden="true"></i>unblockd</div><details class="spanel" id="bpanel"><summary id="bsum" title="Switch board (B)"><h1 id="appTitle">Tickets</h1><i class="chev" aria-hidden="true"></i></summary><div class="fbody sbody" id="bbody"></div></details><div class="vico-g" id="viewSeg" role="group" aria-label="View"></div><button type="button" class="nbadge" id="needsBadge" hidden title="Needs you (i)" aria-label="Needs you"></button><details class="spanel" id="mpanel"><summary class="btn ghost" id="mSum" aria-label="More: Ask AI, Agents, Settings, layout" title="More">⋯</summary><div class="fbody sbody" id="mbody"></div></details></div>
-    <div class="hdr"><button class="btn ghost" id="chatBtn" type="button" title="Ask AI about this board (c)" aria-label="Ask AI about this board">Ask AI</button><button class="btn" id="newBtn" type="button" title="New ticket (n)">New ticket</button><details class="spanel" id="apanel"><summary class="btn ghost" id="agBtn" title="Agent stats: per-profile cycle times from the activity log">Agents</summary><div class="fbody sbody" id="abody"></div></details><details class="spanel" id="spanel"><summary class="btn ghost q" aria-label="Settings" title="Settings (this browser). t cycles the theme">⚙</summary><div class="fbody sbody" id="sbody">
+    <div class="hdr"><button class="btn ghost" id="chatBtn" type="button" title="Ask AI about this board (c)" aria-label="Ask AI about this board">Ask AI</button><button class="btn" id="newBtn" type="button" title="New ticket (n)">New ticket</button><details class="spanel" id="apanel"><summary class="btn ghost" id="agBtn" title="Agent stats: per-profile cycle times from the activity log">Agents</summary><div class="fbody sbody" id="abody"></div></details><details class="spanel" id="spanel"><summary class="btn ghost q" aria-label="Settings" title="Settings (this browser). t cycles the theme"><svg class="gico" viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="4.2"/><circle cx="8" cy="8" r="1.6"/><path d="M8 1.6v2.2M8 12.2v2.2M1.6 8h2.2M12.2 8h2.2M3.5 3.5l1.5 1.5M11 11l1.5 1.5M3.5 12.5L5 11M11 5l1.5-1.5"/></svg></summary><div class="fbody sbody" id="sbody">
       <div class="seg" id="setTheme" data-l="Theme" role="group" aria-label="Theme"></div>
       <div class="seg" id="setDensity" data-l="Density" role="group" aria-label="Density"></div>
       <div class="seg" id="setDigest" data-l="Digest" role="group" aria-label="While you were away digest"></div>
@@ -1027,7 +1029,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
   <form class="cform" id="cform">
     <ul class="ac" id="ac" role="listbox" hidden></ul>
     <label for="cin" class="hint">Link a ticket with <code>#</code>, another board's ticket with <code>#board/ID</code>, a board with <code>@</code></label>
-    <textarea id="cin" placeholder="What's blocking the combat pillar?" aria-autocomplete="list" aria-controls="ac"></textarea>
+    <textarea id="cin" placeholder="What's blocking the next release?" aria-autocomplete="list" aria-controls="ac"></textarea>
     <div class="formrow"><span class="msg" id="cmsg" role="status"></span><button class="btn" type="submit" id="csend">Ask</button></div>
   </form>
 </section>
@@ -1959,16 +1961,16 @@ const busyOf=(ag,hb,until,exp)=>{const u=Date.parse(until||''),h=Date.parse(hb||
   if(h<u) return {k:'over',u,tip:`${ag} said it would be done by ${at} and hasn't been heard from since (last heard ${heard}).${x>Date.now()?` The claim ends at ${hm(new Date(x))} if it stays silent.`:''}`};
   return {k:''};};
 // heartbeat ages on cards: filled from the timestamp, so the JSON stays stable between polls; late = older than half the lease (10 min if unknown)
-function tickAges(){document.querySelectorAll('[data-since]').forEach(e=>{const d=e.dataset.since,n=Math.floor((Date.now()-Date.parse(d))/864e5);e.textContent=d.includes('T00:00:00')?(n<1?'today':n+'d'):ago(d);e.title=e.dataset.since;});
+function tickAges(root=document){root.querySelectorAll('[data-since]').forEach(e=>{const d=e.dataset.since,n=Math.floor((Date.now()-Date.parse(d))/864e5);e.textContent=d.includes('T00:00:00')?(n<1?'today':n+'d'):ago(d);e.title=e.dataset.since;});
   const short=ms=>{const m=ms/6e4;return ms<6e4?Math.round(ms/1e3)+' s':m<60?Math.round(m)+' min':m<1440?Math.round(m/60)+' h':Math.round(m/1440)+' d';};
-  document.querySelectorAll('[data-hb]').forEach(e=>{const hb=Date.parse(e.dataset.hb),ex=Date.parse(e.dataset.exp||''),lease=ex>hb?Math.round((ex-hb)/6e4):CFG.lease_minutes||20, // the claim's own lease: its profile's, or a heartbeat(until=) (CORE-83)
+  root.querySelectorAll('[data-hb]').forEach(e=>{const hb=Date.parse(e.dataset.hb),ex=Date.parse(e.dataset.exp||''),lease=ex>hb?Math.round((ex-hb)/6e4):CFG.lease_minutes||20, // the claim's own lease: its profile's, or a heartbeat(until=) (CORE-83)
     ms=Math.max(0,Date.now()-hb),q=ms>lease*30000,l=e.closest('.liv'),pct=Math.min(100,100*ms/(lease*6e4)),lb=l.nextElementSibling,tip=`${Math.min(lease,Math.round(ms/6e4))} of ${lease} min lease used`;
     b=busyOf(e.dataset.ag,e.dataset.hb,e.dataset.until,e.dataset.exp);
     e.textContent=b.k==='busy'?b.word:b.k==='over'?'overdue · '+short(Date.now()-b.u):(q?'quiet · ':'live · ')+short(ms);l.classList.toggle('quiet',q&&!b.k);l.classList.toggle('busy',b.k==='busy');l.classList.toggle('over',b.k==='over');
     l.title=b.k?b.tip:q?'No heartbeat for a while. The claim expires if it stays quiet.':'Heard from recently';
     if(lb?.classList.contains('lbar')){lb.firstChild.style.width=pct+'%';lb.title=tip;lb.setAttribute('aria-label',tip);}});
-  document.querySelectorAll('[data-bz]').forEach(e=>{const c=BY.get(e.dataset.bz)?.claim,b=c?busyOf(c.agent,c.heartbeat_at,c.until,c.expires_at):{k:''};e.hidden=!b.k;e.classList.toggle('over',b.k==='over');e.lastChild.textContent=b.k==='busy'?`running a long step until ${hm(new Date(b.u))}`:b.k==='over'?`overdue: said it would be done by ${hm(new Date(b.u))}`:'';e.title=b.tip||'';}); // the drawer's claim line says the same (UI-87)
-  document.querySelectorAll('[data-up]').forEach(e=>{const d=Math.floor((Date.now()-Date.parse(e.dataset.up+'T00:00:00'))/864e5);if(isNaN(d))return;const done=e.dataset.st==='done';
+  root.querySelectorAll('[data-bz]').forEach(e=>{const c=BY.get(e.dataset.bz)?.claim,b=c?busyOf(c.agent,c.heartbeat_at,c.until,c.expires_at):{k:''};e.hidden=!b.k;e.classList.toggle('over',b.k==='over');e.lastChild.textContent=b.k==='busy'?`running a long step until ${hm(new Date(b.u))}`:b.k==='over'?`overdue: said it would be done by ${hm(new Date(b.u))}`:'';e.title=b.tip||'';}); // the drawer's claim line says the same (UI-87)
+  root.querySelectorAll('[data-up]').forEach(e=>{const d=Math.floor((Date.now()-Date.parse(e.dataset.up+'T00:00:00'))/864e5);if(isNaN(d))return;const done=e.dataset.st==='done';
     e.hidden=!done&&d<STALE; // an open card shows its age only once it is stale (UI-46): "today" on every card said nothing
     e.textContent=d<1?'today':d+'d';e.title=done?'Closed '+(d<1?'today':d+' days ago'):'No update for '+d+' days';e.classList.toggle('stl',e.dataset.st==='doing'&&d>=STALE);});}
 setInterval(tickAges,15000);
@@ -2099,7 +2101,7 @@ async function quickAdd(f,again){
   qaBusy=false; const n=document.querySelector('.qa-t'); if(again) n?.focus(); else n?.blur();
 }
 function emptyState(){
-  if(!LOADED) return LERR?`<div class="empty"><h2>Can't load this board</h2><p>${esc(LERR)}</p><p>It tries again every 4 seconds.</p></div>`:`<div class="bload">${ldHtml('Loading tickets',4)}</div>`;
+  if(!LOADED) return LERR?`<div class="empty"><h2>Can't load this board</h2><p>${esc(LERR)}</p><p>It tries again every 4 seconds.</p>${BOARDS.length>1?'<button type="button" class="btn" data-pickboard>Choose a board</button>':''}</div>`:`<div class="bload">${ldHtml('Loading tickets',4)}</div>`;
   if(authMsg&&!T.length) return `<div class="empty"><h2>Not signed in</h2><p>${esc(authMsg)}</p></div>`;
   if(!T.length) return '<div class="empty"><h2>No tickets yet</h2><p>Each ticket is a JSON file in this board\'s folder.</p><button type="button" class="btn" data-new>Create your first ticket</button><p>or press <kbd>n</kbd></p></div>';
   const fl=[...activeFilters().map(x=>x[1]),state.view==='graph'&&state.dep!=='ALL'&&(state.dep==='FREE'?'Free':'Blocked'),state.q&&`“${state.q}”`].filter(Boolean);
@@ -2169,7 +2171,7 @@ function renderBoard(){
   $('tabs').innerHTML=all.length?COLS.map(([k,name])=>`<button type="button" role="tab" class="tab ${k}${k===TAB?' on':''}" data-tab="${k}" aria-selected="${k===TAB}"${TABN[k]?` aria-label="${name}"`:''}>${TABN[k]||name}<span class="n">${vis.filter(t=>t.effective_status===k).length}</span></button>`).join(''):'';
   if(!all.length){ $('board').innerHTML=emptyState(); return; }
   $('board').classList.toggle('list',state.layout==='list'); $('tabs').classList.toggle('lst',state.layout==='list');
-  if(state.layout==='list'){ LPROPS=pline; $('board').innerHTML=listHtml(vis); markCur(); return; } // one list, no columns: no tabs on a phone, no FLIP
+  if(state.layout==='list'){ LPROPS=pline; $('board').innerHTML=listHtml(vis); tickAges($('board')); markCur(); return; } // one list, no columns: no tabs on a phone, no FLIP
   $('board').style.setProperty('--cols',COLS.length);
   const recentN=vis.filter(t=>t.effective_status==='done'&&Date.parse(t.done_at||t.updated)>=Date.now()-DAYS*864e5).length; // old done tickets are hidden, so they do not keep Done wide
   const thin=k=>k!=='todo'&&!state.q&&(k==='done'&&!state.allDone?!recentN:!vis.some(t=>t.effective_status===k))&&!(k==='pending'&&props.length); // an empty column is a strip (UI-47); still a drop target
@@ -2188,6 +2190,7 @@ function renderBoard(){
   ddScan($('board'));
   if(keep){const n=document.querySelector('.qa-t');if(n){n.value=keep.v;document.querySelector('.qa-p').value=keep.p;if(keep.f){n.focus();n.setSelectionRange(keep.s,keep.s);}}}
   if(flip?.size) playFlip(flip);
+  tickAges($('board')); // ages live only in the DOM: a select, a fold or a tab switch rebuilds the cards between 15 s ticks
   markCur();
 }
 
@@ -2452,6 +2455,7 @@ document.addEventListener('click',async e=>{
   if(b=g('[data-setstatus]')){moveTo(openId,b.dataset.setstatus);return;}
   if(b=g('button[data-tab]')){setTab(b.dataset.tab);return;}
   if(g('[data-clear]')){clearFilters();return;}
+  if(g('[data-pickboard]')){$('bpanel').open=true;return;} // after closeMenus, so the menu stays open
   if(g('[data-new]')){openId=null;editForm(null);return;}
   if(b=g('[data-dgsince]')){if(b.dataset.dgsince!==dgSince)loadDigest(b.dataset.dgsince);return;} // API-7: the digest's window, asked of the server again
   if(b=g('[data-dgmore]')){dgMore.add(b.dataset.dgmore);renderDigest();return;}
@@ -2563,7 +2567,7 @@ document.addEventListener('toggle',e=>{ // toggle doesn't bubble: capture. Remem
   const d=e.target;
   if(d.id==='kn'&&BY.get(openId)?.status!=='review') store.set('knOpen',d.open);
   if(d.id==='apanel'&&d.open){ loadAgents(); if(AP.tab==='tools') loadTools(); }
-  if(d.id==='bpanel'&&d.open) $('bbody').querySelector('[aria-current=true]')?.focus();
+  if(d.id==='bpanel'&&d.open) ($('bbody').querySelector('[aria-current=true]')||$('bbody').querySelector('.bi'))?.focus(); // an unknown ?board= marks none: the first row
   if(d.matches('.fpanel,.spanel')){const b=d.querySelector('.fbody');b.style.translate='';if(d.open){const r=b.getBoundingClientRect();b.style.translate=(r.left<16?16-r.left:Math.min(0,innerWidth-16-r.right))+'px';}} // phone: no inner scroll, every row shows and the page scrolls past it (UI-25: a scrolled panel cut its top row in half)
   flushPaint();
 },true);
@@ -3819,12 +3823,28 @@ async function loadBoards(){
   try{BOARDS=await jf('/api/boards');}catch{}
   return paintBoards();
 }
+// UI-125: a board that can't open says what to do first, in plain words, then the server's whole message (it used to be cut to 3 lines)
+const bNext=e=>/claims\.json/.test(e)?'Try again in a moment. If it keeps failing, delete <code>claims.json</code> in the board’s <code>.unblockd</code> folder: live workers claim again.'
+  :/unreachable|refused|timed? ?out|could not connect|next try within/i.test(e)?'The database did not answer. Check that it is running, then Retry (a down database is tried again after 30 s).'
+  :/unblockd\.json/.test(e)?'The board’s settings file has a mistake. Fix <code>unblockd.json</code> as the message below says, then Retry.'
+  :'Fix what the message below says, then Retry.';
+let BRETRY=false;
+async function retryBoard(id){
+  if(BRETRY) return; BRETRY=true; const btn=$('bbody').querySelector(`[data-bretry="${CSS.escape(id)}"]`); if(btn){btn.disabled=true;btn.textContent='Checking…';}
+  try{ BOARDS=await jf('/api/boards'); paintBoards(); const b=BOARDS.find(x=>x.id===id);
+    toast(!b?`${id} is no longer listed`:b.error?`Still can’t open ${b.title}. What to do is in the board menu.`:`${b.title} opens now`,b?.error?{err:1}:{});
+    ($('bbody').querySelector(`[data-bretry="${CSS.escape(id)}"]`)||$('bbody').querySelector(`.bi[data-bd="${CSS.escape(id)}"]`)||$('bbody').querySelector('.bi'))?.focus();
+  }catch(er){ toast(`Could not check the boards: ${er.message}`,{err:1}); if(btn){btn.disabled=false;btn.textContent='Retry';} }
+  finally{ BRETRY=false; }
+}
 function paintBoards(){ // the board menu from BOARDS (fetched once per page: a switch only moves aria-current)
   $('bsum').inert=BOARDS.length<2; // one board: plain title, not a button
-  $('bbody').innerHTML=BOARDS.map(b=>`<button type="button" class="bi" data-bd="${esc(b.id)}" aria-current="${b.id===curBoard()}"><span>${esc(b.title)}${b.error?' <span class="bx">Can’t open</span>':''}</span><span class="hint"${b.error?` title="${esc(b.error)}"`:''}>${b.error?esc(b.error):`${b.open} open, ${b.ready} ready`}</span></button>`).join('')+'<button type="button" class="bi" data-bd="__new">New board…</button>';
+  $('bbody').innerHTML=BOARDS.map(b=>`<button type="button" class="bi" data-bd="${esc(b.id)}" aria-current="${b.id===curBoard()}"${b.error?` aria-describedby="bie-${esc(b.id)}"`:''}><span>${esc(b.title)}${b.error?' <span class="bx">Can’t open</span>':''}</span>${b.error?'':`<span class="hint">${b.open} open, ${b.ready} ready</span>`}</button>`
+    +(b.error?`<div class="bie" id="bie-${esc(b.id)}"><p class="bnext">${bNext(b.error)}</p><p class="bmsg">${esc(b.error)}</p><button type="button" class="btn ghost sm" data-bretry="${esc(b.id)}">Retry</button></div>`:'')).join('')+'<button type="button" class="bi" data-bd="__new">New board…</button>';
   return BOARDS;
 }
 $('bbody').addEventListener('click',e=>{
+  const r=e.target.closest('[data-bretry]'); if(r){retryBoard(r.dataset.bretry);return;} // the menu stays open
   const v=e.target.closest('[data-bd]')?.dataset.bd; if(!v)return;
   $('bpanel').open=false;
   if(v==='__new'){newBoardForm();return;}
@@ -3833,7 +3853,7 @@ $('bbody').addEventListener('click',e=>{
 });
 $('bbody').addEventListener('keydown',e=>{
   if(e.key!=='ArrowDown'&&e.key!=='ArrowUp')return; e.preventDefault();
-  const a=[...$('bbody').children],i=a.indexOf(document.activeElement)+(e.key==='ArrowDown'?1:-1); a[(i+a.length)%a.length].focus();
+  const a=[...$('bbody').querySelectorAll('button:not(:disabled)')],i=a.indexOf(document.activeElement)+(e.key==='ArrowDown'?1:-1); a[(i+a.length)%a.length].focus();
 });
 function newBoardForm(){
   openId=null;editing=true;
@@ -3926,9 +3946,9 @@ function renderChat(){
   if(!CH.log.length){
     log.innerHTML=`<div class="cempty">${CH.on&&!CH.on.enabled?`<p class="cm err">Chat needs an Anthropic API key on the server: put <code>ANTHROPIC_API_KEY=…</code> in <code>.env</code> next to <code>compose.yaml</code> and restart.</p>`:''}
       <p>Ask about tickets, chains and agents. For example:</p>
-      <p><code data-ask="What should Claude work on next, and why?">What should Claude work on next, and why?</code></p>
-      <p><code data-ask="What is the longest chain still open, and who owns each step?">What is the longest chain still open?</code></p>
-      <p><code data-ask="Which tickets are stale or point at a missing blocker?">Which tickets need attention?</code></p></div>`;
+      <button type="button" class="cask" data-ask="What should Claude work on next, and why?">What should Claude work on next, and why?</button>
+      <button type="button" class="cask" data-ask="What is the longest chain still open, and who owns each step?">What is the longest chain still open?</button>
+      <button type="button" class="cask" data-ask="Which tickets are stale or point at a missing blocker?">Which tickets need attention?</button></div>`;
     return;}
   log.innerHTML=CH.log.map((m,i)=>m.role==='user'?`<div class="cm user">${chatHtml(m.content)}</div>`
     :`<div class="cm bot${m.error?' err':''}">${m.error?esc(m.content):chatHtml(m.content)}${m.tools?.length?`<span class="used">Looked at: ${esc(summTools(m.tools))}</span>`:''}${(m.proposals||[]).map((t,k)=>propHtml(i,k,t,m.pst?.[k])).join('')}</div>`).join('')
