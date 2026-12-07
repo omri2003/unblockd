@@ -19,6 +19,25 @@ const backOnTab = async (page) => {
 	await Promise.all([page.waitForResponse((r) => /\/tickets(\?|$)/.test(r.url())), page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))]);
 	await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r))));
 };
+// UI-103: a route that rewrites the real reply (r.fetch, then fulfill). unroute makes Playwright continue any request still inside the
+// handler, whose fulfill then throws 'Route is already handled!' (a second fetch, e.g. a poll, overlapping the one the step waits for).
+// stub() returns off(): it waits for the handlers in flight, then unroutes in the same tick, so none can start in between
+const stub = async (page, url, fn) => {
+	const live = new Set();
+	const h = (r) => { const p = fn(r).catch((e) => { if (!/already handled|closed|cancel/i.test(e.message)) throw e; }); live.add(p); return p.finally(() => live.delete(p)); };
+	await page.route(url, h);
+	return async () => { while (live.size) await Promise.allSettled([...live]); await page.unroute(url, h); };
+};
+// a gate: every request matching url waits until open() (UI-126: hold replies to force an order a slow machine produces by chance)
+const gate = async (page, url) => {
+	let open; const shut = new Promise((r) => { open = r; }); const g = { held: 0, done: 0 };
+	const h = async (r) => { g.held++; await shut; await r.continue().catch(() => {}); await r.request().response().then((x) => x?.finished()).catch(() => {}); g.done++; }; // done = the body arrived
+	await page.route(url, h);
+	g.open = open;
+	g.drained = async (what) => { const end = Date.now() + 10000; while (g.done < g.held) { if (Date.now() > end) ok(false, `${what}: ${g.held - g.done} held requests never answered`); await page.waitForTimeout(20); } };
+	g.off = async () => { open(); await g.drained(String(url)); await page.unroute(url, h); };
+	return g;
+};
 const t0 = Date.now();
 let server, browser, lastPage;
 const die = async (msg) => { console.error('UI SMOKE FAIL: ' + msg); if (process.env.DEBUG && lastPage) { console.error(JSON.stringify(lastPage.viewportSize())); await lastPage.screenshot({ path: process.env.DEBUG + '/fail.png' }).catch(() => {}); } if (process.env.DEBUG && lastPage) console.error(await lastPage.evaluate(() => 'TOASTS: ' + document.getElementById('toasts').innerText + '\nPANEL: ' + document.getElementById('npanel').innerText.slice(0, 600)).catch(() => '')); await cleanup(); process.exit(1); };
@@ -107,7 +126,11 @@ try {
 		const errs = [];
 		const ok = (c, msg) => { if (!c) throw new Error(msg + (errs.length ? '\n  browser errors so far:\n  ' + errs.join('\n  ') : '')); };
 		page.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
-		page.on('console', (m) => m.type() === 'error' && errs.push('console.error: ' + m.text()));
+		page.on('console', (m) => { // a net:: error names no request, so add its URL
+			if (m.type() !== 'error') return; const t = m.text() + (/^Failed to load/.test(m.text()) ? ' (' + m.location().url + ')' : '');
+			if (/net::ERR_NO_BUFFER_SPACE/.test(t)) { console.warn('UI smoke: ignored, the OS ran out of socket buffers (not the app): ' + t); return; } // Windows WSAENOBUFS when many browsers share the machine
+			errs.push('console.error: ' + t);
+		});
 		const pill = async (sel) => { if (w <= 600 && await page.evaluate(() => document.getElementById('fpanel').open)) await page.click('#fpanel > summary'); await page.click(sel); }; // UI-12: on a phone the pills have their own row, which the open Filters panel covers by design (UI-25)
 		const visible = async (sel, what) => ok(await page.locator(sel).first().waitFor({ timeout: 3000 }).then(() => true, () => false), `[${tag}] ${what} (${sel}) not visible`);
 		const noOverflow = async (view) => { // panels animate in, so give it a moment to settle
@@ -469,7 +492,7 @@ try {
 		ok(!(await page.locator('#bpanel').evaluate((e) => e.open)), `[${tag}] Escape should close the board list`);
 		if (w > 600) { await page.keyboard.press('Shift+B'); ok(await page.locator('#bpanel').evaluate((e) => e.open), `[${tag}] Shift+B should open the board list`); await page.keyboard.press('Escape'); }
 		{ // UI-102: a board that fails to open says "Can't open" with the server's reason (a down database is not a config error)
-			await page.route('**/api/boards', async (r) => { const res = await r.fetch(), j = await res.json(); j.push({ id: 'zdown', title: 'Payments', error: 'database unreachable: connection refused (postgres://db:5432)', open: 0, ready: 0 }); await r.fulfill({ response: res, json: j }); });
+			const off = await stub(page, '**/api/boards', async (r) => { const res = await r.fetch(), j = await res.json(); j.push({ id: 'zdown', title: 'Payments', error: 'database unreachable: connection refused (postgres://db:5432)', open: 0, ready: 0 }); await r.fulfill({ response: res, json: j }); });
 			await page.reload(); await page.waitForSelector('#board .card'); await page.click('#bsum'); await visible('#bbody .bi', 'board list');
 			const b = await page.evaluate(() => { const x = [...document.querySelectorAll('#bbody .bi')].find((e) => e.dataset.bd === 'zdown'), d = x && document.getElementById(x.getAttribute('aria-describedby')), m = d?.querySelector('.bmsg'); return x && { tag: x.querySelector('.bx')?.textContent, next: d?.querySelector('.bnext')?.textContent, msg: m?.textContent, whole: m && m.scrollHeight <= m.clientHeight + 1 && m.scrollWidth <= m.clientWidth + 1, retry: !!d?.querySelector('[data-bretry=zdown]'), old: /config error/.test(x.textContent) }; });
 			ok(b && b.tag === 'Can’t open' && /database unreachable/.test(b.msg) && b.whole && /did not answer/.test(b.next) && b.retry && !b.old, `[${tag}] UI-102/UI-125: a broken board reads "Can't open", a plain next step, the whole reason and Retry: ${JSON.stringify(b)}`);
@@ -482,7 +505,7 @@ try {
 				await page.keyboard.press('ArrowUp'); ok(await page.evaluate(() => document.activeElement?.dataset?.bd === 'zdown'), `[${tag}] UI-125: ArrowUp from Retry goes to its board`);
 				await page.keyboard.press('ArrowDown'); ok(await page.evaluate(() => document.activeElement?.dataset?.bretry === 'zdown'), `[${tag}] UI-125: ArrowDown reaches Retry`);
 			}
-			await page.keyboard.press('Escape'); await page.unroute('**/api/boards'); await page.reload(); await page.waitForSelector('#board .card');
+			await page.keyboard.press('Escape'); await off(); await page.reload(); await page.waitForSelector('#board .card');
 		}
 		// UI-74: the switch happens in the page: no reload, no /api/boards; filters drop as a reload did (search and URL params gone); Back returns
 		const boardsReq = []; const onB = (r) => /\/api\/boards$/.test(r.url()) && boardsReq.push(r.url()); page.on('request', onB);
@@ -501,7 +524,16 @@ try {
 		ok(await page.evaluate(() => !document.querySelector('#board .card[data-open^="SM-"]') && !!document.querySelector('#board .card[data-open^="ZQ-"]')), `[${tag}] the second board shows its own tickets, none of the first`);
 		ok((await page.locator('#bbody [aria-current=true]').textContent()).includes('Second board'), `[${tag}] the menu marks the new board`);
 		ok(needsReq.length > 0 && needsReq.every((u) => new URL(u).searchParams.get('board') === 'zsecond'), `[${tag}] after a switch /api/needs should ask board=zsecond: ${needsReq}`);
-		await page.goBack(); // Back: the previous board, with the URL it had (the search came back from it)
+		{ // UI-126: Back moves the address first, then switchBoard waits for meta; a render in that wait (here a poll that finds the left board changed) once wrote that board's view over the entry, dropping q=smoke
+			const mGate = await gate(page, '**/meta'), metaAsked = page.waitForRequest((r) => /\/meta$/.test(r.url()));
+			await page.goBack(); // Back: the previous board, with the URL it had (the search came back from it)
+			await metaAsked;
+			const zid = JSON.parse(cliB('create', '--prefix', 'ZQ', '--title', 'changed while Back waits')).id;
+			await Promise.all([page.waitForResponse((r) => /\/api\/b\/zsecond\/tickets$/.test(r.url())), page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))]);
+			await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r)))); // the poll painted
+			ok(await page.evaluate(() => /[?&]q=smoke/.test(location.search)), `[${tag}] UI-126: a render while Back waits for meta rewrote the address: ${await page.evaluate(() => location.search)}`);
+			await mGate.off(); cliB('delete', zid);
+		}
 		await page.waitForFunction((t) => document.getElementById('appTitle').textContent === t, title0);
 		await page.waitForFunction(() => /[?&]q=smoke/.test(location.search) && document.getElementById('q').value === 'smoke');
 		await page.waitForSelector('#board .card', { state: 'attached' });
@@ -746,10 +778,10 @@ try {
 			await page.keyboard.press('Escape');
 			await page.waitForFunction(() => !document.querySelector('#dT .dctx'));
 			// a server started before this page (no `rules` / `budget` in /knowledge) says "restart it" instead of hanging on "Reading docs"
-			await page.route('**/knowledge', async (r) => { const res = await r.fetch(); const j = await res.json(); delete j.rules; delete j.budget; await r.fulfill({ response: res, json: j }); });
+			const offK = await stub(page, '**/knowledge', async (r) => { const res = await r.fetch(); const j = await res.json(); delete j.rules; delete j.budget; await r.fulfill({ response: res, json: j }); });
 			await page.click('[data-drefresh]');
 			await page.waitForFunction(() => (document.querySelector('#dT')?.textContent || '').includes('older than this page'));
-			await page.unroute('**/knowledge');
+			await offK();
 			await page.click('[data-drefresh]');
 			await visible('#dD .dband[data-band="tag:api"]', 'tag band after a restart');
 			// collapse + search: a collapsed band keeps its header (lines end there), a search opens a collapsed group holding a match, Esc clears it
@@ -2122,7 +2154,7 @@ try {
 		{ // UI-81: slow storage notice. This machine is a native disk, so GET meta measures it fast (no notice); a slow Docker Desktop mount is simulated by rewriting meta's storage
 			const real = await page.evaluate(() => fetch('/api/b/zgit/meta').then((r) => r.json()).then((m) => m.storage));
 			ok(real && real.slow === false && 'passes' in real && await page.locator('#storeNote').isHidden(), `native board: no slow storage notice (${JSON.stringify(real)})`);
-			await page.route('**/meta', async (r) => { const res = await r.fetch(); const j = await res.json(); j.storage = { per_file_ms: 0.6, passes: 3, slow: true }; await r.fulfill({ response: res, json: j }); });
+			const offM = await stub(page, '**/meta', async (r) => { const res = await r.fetch(); const j = await res.json(); j.storage = { per_file_ms: 0.6, passes: 3, slow: true }; await r.fulfill({ response: res, json: j }); });
 			await page.reload(); await page.waitForSelector('#storeNote:not([hidden])', { state: 'attached' });
 			if (w <= 600) ok(await page.locator('#storeNote').isHidden(), 'a phone hides the slow storage notice (cards first)');
 			else {
@@ -2134,7 +2166,7 @@ try {
 				await page.reload(); await page.waitForSelector('#board .card', { state: 'attached' });
 				ok(await page.locator('#storeNote').isHidden(), 'the slow storage notice stays dismissed for this board');
 			}
-			await page.unroute('**/meta'); await page.evaluate(() => localStorage.removeItem('unblockd.storeSeen.zgit'));
+			await offM(); await page.evaluate(() => localStorage.removeItem('unblockd.storeSeen.zgit'));
 		}
 		ok(!errs.length, 'browser errors:\n  ' + errs.join('\n  '));
 		await ctx.close();

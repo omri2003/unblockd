@@ -1458,6 +1458,7 @@ function renderPills(){
 const VIEWK=['board','graph','docs','map','roadmap'], DEPS=['ALL','FREE','BLOCKED'];
 function urlWrite(){ // the view lives in the address bar (non-default values only): a link reproduces it. replaceState, so no history spam; ?board= and #ID stay
   const g=state.view==='graph',u=new URLSearchParams(location.search),sk=g?'showGraph':'showBoard';
+  if((u.get('board')||BOARD0).replace(/[^a-z0-9_-]/g,'')!==BOARD) return; // UI-126: Back/Forward already moved the address to another board's entry while switchBoard waits for its meta: a render now (a poll finding this board changed) must not write this board's view over it
   const v={view:state.view==='board'?'':state.view,q:state.q,pillar:state.pillar==='ALL'?'':state.pillar,owner:state.owner==='ALL'?'':state.owner,me:mineOn()?'1':'',agent:state.agent==='ALL'?'':state.agent,parent:state.parent==='ALL'?'':state.parent,comp:state.comp==='ALL'?'':state.comp,milestone:state.ms==='ALL'?'':state.ms==='NONE'?'-':state.ms,
     priority:state.prio.join(','),show:state[sk]===(g?'dim':'only')?'':state[sk],group:state.group==='none'?'':state.group,layout:state.view==='board'&&state.layout==='list'?'list':'',dep:g&&state.dep!=='ALL'?state.dep:''};
   for(const k in v)v[k]?u.set(k,v[k]):u.delete(k);
@@ -2239,7 +2240,7 @@ function renderBoard(){
 // ---------- drawer ----------
 let lastFocus=null;
 function openDrawer(html,keepScroll){document.body.classList.remove('peek');const d=$('drawer'),np=!$('npanel').hidden,ch=!$('chat').hidden&&$('chat').contains(document.activeElement);if(np)closeNeeds(true);if(!$('chat').hidden)closeChat(true);if(d.hidden)lastFocus=np?$('needsBadge'):ch?askBtn():document.activeElement;const y=d.scrollTop;keepFocus(()=>{d.innerHTML=html;});d.hidden=false;$('scrim').hidden=false;slideAll(d);d.scrollTop=keepScroll?y:0;if(!keepScroll)d.querySelector('[data-close]')?.focus();}
-function closeDrawer(){if(MV.pan&&openId==null)mapClear(true);SPLIT=null;$('drawer').hidden=true;$('scrim').hidden=true;document.body.classList.remove('peek');openId=null;markCur();editing=false;if(location.hash)history.replaceState(null,'',location.pathname+location.search);lastFocus?.focus?.();}
+function closeDrawer(){if(MV.pan&&openId==null)mapClear(true);SPLIT=null;$('drawer').hidden=true;$('scrim').hidden=true;document.body.classList.remove('peek');openId=null;markCur();editing=false;if(location.hash)history.replaceState(null,'',location.pathname+location.search);lastFocus?.focus?.();if($('drawer').contains(document.activeElement))document.activeElement.blur();} // a hidden lastFocus can't take focus: it stayed on the hidden drawer's field until the browser's next frame, and a key pressed then (i, /) counted as typing
 const linkInner=t=>`<span class="tid">${esc(t.id)}</span><span class="status ${t.effective_status}">${NAME[t.effective_status]}</span><span class="lt">${inline(t.title)}</span>`; // one ticket line: the drawer's lists and the form's Blocked by rows (pickRow)
 function linkList(ids){
   if(!ids.length) return '<p class="none">None</p>';
