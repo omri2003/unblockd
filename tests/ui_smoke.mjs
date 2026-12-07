@@ -95,6 +95,14 @@ try {
 	cli('split', 'DOC-1', '--title', 'part one', '--title', 'part two');
 	cli('create', '--prefix', 'HND', '--title', 'closed by hand with no summary of what changed', '--json', '{"owner":"Claude","pillar":"UI"}');
 	cli('update', 'HND-1', '--json', '{"status":"done"}'); // CORE-68: done by hand, no summary: the digest counts it, its Done card / List row is marked
+	// UI-112: one markdown renderer. A 12-column table in the Details, in a note and in a linked doc; a code block, a quote, HTML that must stay text, false tables
+	const NL = String.fromCharCode(10), BS = String.fromCharCode(92), wide = (w) => ['| ' + Array.from({ length: 12 }, (_, i) => w + ' column ' + (i + 1)).join(' | ') + ' |', '|' + '---|'.repeat(12), '| ' + Array.from({ length: 12 }, (_, i) => 'value_' + (i + 1) + ' longish-cell-text').join(' | ') + ' |'].join(NL);
+	await writeFile(join(root, 'example/docs/wide.md'), ['# Wide doc', wide('doc'), '> a quote in a doc'].join(NL));
+	const mdBody = ['Intro with *italics*, snake_case and __init__.py.', wide('body'), '', '> a quoted line', '', '```js', 'const t = "| a | b |";', '|---|---|', '```', '',
+		'<script>window.MDX=1</script> <img src=x onerror="window.MDX=2">', '', 'false | table', 'no separator | here', '', '`x | y`', '`---|---`', '', 'esc ' + BS + '| a', '--- | ---', '',
+		'- one', '  - nested', '#### Level four'].join(NL);
+	const mdId = JSON.parse(cli('create', '--prefix', 'MD', '--title', 'markdown everywhere', '--json', JSON.stringify({ owner: 'Claude', docs: ['docs/wide.md'], body: mdBody }))).id;
+	cli('note', mdId, ['Measured:', wide('note'), '```', 'ab -n 10', '```'].join(NL), '--by', 'backend-1', '--kind', 'finding');
 
 	// 2. server on a free port
 	const port = await new Promise((r) => { const s = createServer().listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
@@ -160,6 +168,29 @@ try {
 		const settle = () => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)); // view cross-fade, map zoom: done (the endless live-dot pulse aside), instead of a fixed pause
 		const refresh = () => backOnTab(page); // what the 4 s poll does, without waiting for it
 
+		const mdCheck = async () => { // UI-112: one markdown renderer for Details, notes and docs: tables scroll in their own box (the page never does), code and quotes, HTML stays text, false tables stay text
+			await page.keyboard.press('Control+k'); await page.fill('#cmdQ', mdId); await page.keyboard.press('Enter');
+			await page.waitForFunction((x) => document.querySelector('#drawer .dhead .tid')?.textContent === x, mdId);
+			const md = await page.evaluate(() => { const b = document.querySelector('#drawer .body'), n = document.querySelector('#drawer ol.nn'), box = (t) => t && { cols: t.querySelectorAll('thead th').length, scrolls: t.scrollWidth > t.clientWidth + 1, inBox: t.getBoundingClientRect().right <= innerWidth + 1 };
+				return { body: box(b.querySelector('.mdt')), note: box(n?.querySelector('.mdt')), tables: b.querySelectorAll('table').length, code: b.querySelector('pre.mdc code')?.textContent, quote: b.querySelector('blockquote.mdq')?.textContent,
+					tags: b.querySelectorAll('script,img').length, xss: window.MDX, text: b.innerText, em: b.querySelector('em')?.textContent, nested: b.querySelectorAll('ul.mdl ul.mdl li').length, h4: !!b.querySelector('h6.mdh.h4'), noteCode: n?.querySelector('pre.mdc')?.textContent, label: n?.querySelector('.nk')?.textContent }; });
+			ok(md.body?.cols === 12 && md.note?.cols === 12, `[${tag}] UI-112: a 12-column table in the Details and in a note: ${JSON.stringify(md)}`);
+			ok(md.tables === 1 && md.code === 'const t = "| a | b |";\n|---|---|' && md.quote === 'a quoted line', `[${tag}] UI-112: a code block and a quote; pipes inside code are no table: ${JSON.stringify(md)}`);
+			ok(md.tags === 0 && md.xss === undefined && md.text.includes('<script>window.MDX=1</script>') && md.text.includes('onerror='), `[${tag}] UI-112: HTML in markdown stays text: ${JSON.stringify(md)}`);
+			ok(/false \| table\nno separator \| here/.test(md.text) && md.text.includes('esc | a') && md.text.includes('--- | ---'), `[${tag}] UI-112: lines with | but no separator row (or an escaped \\|) stay text: ${md.text}`);
+			ok(md.em === 'italics' && md.text.includes('snake_case') && md.nested === 1 && md.h4 && md.noteCode === 'ab -n 10' && md.label === 'Finding:', `[${tag}] UI-112: italics, nested list, h4, a note's code block and kind: ${JSON.stringify(md)}`);
+			if (w <= 600) ok(md.body.scrolls && md.note.scrolls && md.body.inBox, `[${tag}] UI-112: a wide table scrolls inside its own box: ${JSON.stringify(md)}`);
+			await noOverflow('UI-112 drawer with wide tables');
+			await page.evaluate(() => { const d = document.querySelector('#drawer details.kn'); if (d && !d.open) d.querySelector('summary').click(); });
+			await page.locator('#know .kdoc[data-doc="docs/wide.md"]').click();
+			await page.waitForSelector('#docv:not([hidden]) .mdt table');
+			const dv = await page.evaluate(() => { const t = document.querySelector('#docv .mdt'); return { cols: t.querySelectorAll('thead th').length, scrolls: t.scrollWidth > t.clientWidth + 1, quote: document.querySelector('#docv blockquote.mdq')?.textContent }; });
+			ok(dv.cols === 12 && dv.quote === 'a quote in a doc' && (w > 600 || dv.scrolls), `[${tag}] UI-112: the doc viewer renders the same tables: ${JSON.stringify(dv)}`);
+			await noOverflow('UI-112 doc with a wide table');
+			if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ui112-doc-${w}-${theme}.png` });
+			await page.keyboard.press('Escape'); await page.locator('#docv').waitFor({ state: 'hidden' });
+			await page.keyboard.press('Escape'); await page.locator('#drawer').waitFor({ state: 'hidden' });
+		};
 		if (theme === 'dark') { // dark changes colours, not behaviour: the full flow runs in light; here every view and the drawer render with no errors and no overflow
 			await page.goto(base);
 			await page.waitForSelector('.card', { state: 'attached' });
@@ -189,6 +220,7 @@ try {
 				await noOverflow('done drawer');
 				await page.keyboard.press('Escape');
 			}
+			await mdCheck(); // UI-112's tables, code and quotes in dark
 			ok(!errs.length, `[${tag}] browser errors:\n  ` + errs.join('\n  '));
 			await ctx.close();
 			continue;
@@ -462,9 +494,17 @@ try {
 		{ // UI-102: a board that fails to open says "Can't open" with the server's reason (a down database is not a config error)
 			const off = await stub(page, '**/api/boards', async (r) => { const res = await r.fetch(), j = await res.json(); j.push({ id: 'zdown', title: 'Payments', error: 'database unreachable: connection refused (postgres://db:5432)', open: 0, ready: 0 }); await r.fulfill({ response: res, json: j }); });
 			await page.reload(); await page.waitForSelector('#board .card'); await page.click('#bsum'); await visible('#bbody .bi', 'board list');
-			const b = await page.evaluate(() => { const x = [...document.querySelectorAll('#bbody .bi')].find((e) => e.dataset.bd === 'zdown'); return x && { tag: x.querySelector('.bx')?.textContent, hint: x.querySelector('.hint')?.textContent, old: /config error/.test(x.textContent) }; });
-			ok(b && b.tag === 'Can’t open' && /database unreachable/.test(b.hint) && !b.old, `[${tag}] UI-102: a broken board reads "Can't open" with the reason: ${JSON.stringify(b)}`);
+			const b = await page.evaluate(() => { const x = [...document.querySelectorAll('#bbody .bi')].find((e) => e.dataset.bd === 'zdown'), d = x && document.getElementById(x.getAttribute('aria-describedby')), m = d?.querySelector('.bmsg'); return x && { tag: x.querySelector('.bx')?.textContent, next: d?.querySelector('.bnext')?.textContent, msg: m?.textContent, whole: m && m.scrollHeight <= m.clientHeight + 1 && m.scrollWidth <= m.clientWidth + 1, retry: !!d?.querySelector('[data-bretry=zdown]'), old: /config error/.test(x.textContent) }; });
+			ok(b && b.tag === 'Can’t open' && /database unreachable/.test(b.msg) && b.whole && /did not answer/.test(b.next) && b.retry && !b.old, `[${tag}] UI-102/UI-125: a broken board reads "Can't open", a plain next step, the whole reason and Retry: ${JSON.stringify(b)}`);
 			await noOverflow('board list with a broken board');
+			{ // UI-125: Retry asks /api/boards again with the menu still open; arrow keys reach it
+				let n = 0; const onR = (r) => /\/api\/boards$/.test(r.url()) && n++; page.on('request', onR);
+				await page.click('#bbody [data-bretry=zdown]');
+				await page.waitForFunction(() => /Still can’t open Payments/.test(document.getElementById('toasts').textContent) && document.activeElement?.dataset?.bretry === 'zdown'); page.off('request', onR); // the toast comes after the repaint, which put focus back on Retry
+				ok(n === 1 && await page.locator('#bpanel').evaluate((e) => e.open), `[${tag}] UI-125: Retry refetched the boards (${n}) and kept the menu open`);
+				await page.keyboard.press('ArrowUp'); ok(await page.evaluate(() => document.activeElement?.dataset?.bd === 'zdown'), `[${tag}] UI-125: ArrowUp from Retry goes to its board`);
+				await page.keyboard.press('ArrowDown'); ok(await page.evaluate(() => document.activeElement?.dataset?.bretry === 'zdown'), `[${tag}] UI-125: ArrowDown reaches Retry`);
+			}
 			await page.keyboard.press('Escape'); await off(); await page.reload(); await page.waitForSelector('#board .card');
 		}
 		// UI-74: the switch happens in the page: no reload, no /api/boards; filters drop as a reload did (search and URL params gone); Back returns
@@ -997,6 +1037,25 @@ try {
 		await toggle('#apanel', 'Agents panel');
 		await sum('#apanel'); await visible('#apanel .fbody', 'Agents panel');
 		ok(!/\bother\b/i.test(await page.locator('#apanel .fbody').innerText()), `[${tag}] Agents panel should not have an "other" row`);
+		{ // UI-53: every live claim is listed under its profile's row: badge + worker, the ticket (opens the drawer), its last note, the age filled by tickAges
+			const cl = (await page.evaluate(() => fetch('/api/tickets').then((r) => r.json()))).filter((t) => t.claim);
+			await page.waitForFunction((n) => document.querySelectorAll('#apanel .ali').length === n, cl.length); // the panel reads the activity log first (a loading line until then)
+			const li = await page.evaluate(() => [...document.querySelectorAll('#apanel .ali')].map((l) => [l.querySelector('.who').textContent.trim(), l.querySelector('.alt')?.dataset.open, l.querySelector('.aln q')?.textContent || '', l.querySelector('time[data-hb]').textContent, !!l.querySelector('.who .agi'), l.querySelector('time[data-since]').textContent]));
+			ok(li.length === cl.length && cl.every((t) => li.some(([who, id, note, age, badge, since]) => who.startsWith(t.claim.agent) && id === t.id && note === (t.claim.note || '') && /^(live|quiet|busy|overdue)/.test(age) && badge && since)), `[${tag}] UI-53: one row per live claim with worker, ticket, note and age: ${JSON.stringify(li)}`);
+			await noOverflow('Agents panel live list');
+			if (w === 1400 && theme === 'light') { // the 4 s poll leaves the list alone while nothing changed; a new note shows without reopening the panel; the ticket opens the drawer
+				await page.evaluate(() => { document.querySelector('#apanel .alist').dataset.keep = '1'; });
+				const mine = cl.find((t) => t.claim.agent === 'backend-1');
+				await page.waitForTimeout(4500);
+				ok(await page.locator('#apanel .alist[data-keep]').count() === 1, `[${tag}] UI-53: an idle poll re-rendered the live list`);
+				cli('heartbeat', mine.id, '--agent', 'backend-1', '--note', 'smoke: panel follows');
+				await page.waitForFunction(() => [...document.querySelectorAll('#apanel .aln q')].some((q) => q.textContent === 'smoke: panel follows'), null, { timeout: 9000 });
+				await page.click(`#apanel .alt[data-open="${mine.id}"]`);
+				await page.waitForFunction((t) => !document.getElementById('apanel').open && !document.getElementById('drawer').hidden && document.querySelector('#drawer #dTitle')?.textContent === t, mine.title);
+				await page.keyboard.press('Escape'); await page.waitForFunction(() => document.getElementById('drawer').hidden);
+				await sum('#apanel'); await page.waitForSelector('#apanel .alist');
+			}
+		}
 		{ // Profiles and tools: off for every worker, back on for one profile; Undo changes drops the draft (nothing saved: the board is shared by later steps)
 			await page.click('#apanel [data-aptab="tools"]'); await visible('#apanel .tlbox', 'tools tab');
 			const pr = await page.locator('#apanel [data-tp]').first().getAttribute('data-tp');
@@ -1005,8 +1064,17 @@ try {
 			await page.click(`#apanel [data-tp="${pr}"][data-t="read_doc"]`);
 			ok((await page.locator(`#apanel [data-tp="${pr}"][data-t="read_doc"]`).getAttribute('aria-pressed')) === 'true', `[${tag}] tools: ${pr} switches it back on`);
 			await noOverflow('tools tab');
+			{ // UI-123: the profile's badge colour is in the same draft: a swatch + word per colour, one pressed, the box's badge follows; Undo changes drops it too
+				const sw = await page.locator(`#apanel [data-agc^="${pr}:"]`).evaluateAll((bs) => bs.map((b) => [b.textContent.trim(), !!b.querySelector('.agi'), b.getAttribute('aria-pressed')]));
+				ok(sw.length === 7 && sw.every(([t, s]) => t && s) && sw.filter(([, , p]) => p === 'true').length === 1 && sw.map(([t]) => t).join() === 'auto,blue,violet,teal,orange,rose,olive', `[${tag}] UI-123: colour picker = auto + 6 named swatches, one pressed: ${JSON.stringify(sw)}`);
+				await page.click(`#apanel [data-agc="${pr}:violet"]`);
+				ok(await page.locator(`#apanel [data-agc="${pr}:violet"]`).getAttribute('aria-pressed') === 'true' && await page.locator('#apanel [data-tsave]').isEnabled(), `[${tag}] UI-123: picking a colour makes the draft saveable`);
+				ok(await page.evaluate((p) => [...document.querySelectorAll('#apanel .tlbox h4 .agn')].some((h) => h.textContent.trim() === p && h.querySelector('.agi').style.getPropertyValue('--agb') === 'var(--ag1b)'), pr), `[${tag}] UI-123: the profile's badge shows the picked colour`);
+				await noOverflow('colour picker');
+			}
 			await page.click('#apanel [data-treset]');
 			ok((await page.locator('#apanel [data-tb][data-t="read_doc"]').getAttribute('aria-pressed')) === 'true', `[${tag}] tools: Undo changes`);
+			ok(await page.locator(`#apanel [data-agc="${pr}:"]`).getAttribute('aria-pressed') === 'true', `[${tag}] UI-123: Undo changes drops the colour too`);
 			await page.click('#apanel [data-aptab="stats"]');
 		}
 		await sum('#apanel');
@@ -1123,6 +1191,8 @@ try {
 			await page.keyboard.press('Escape'); await page.locator('#drawer').waitFor({ state: 'hidden' });
 		}
 
+		await mdCheck();
+
 		{ // CORE-159: a GitLab merge request (any host, subgroups) is an MR !N pill with the GitLab icon; files link to its diff by sha1(path)
 			const gid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'merged on gitlab', '--json', '{"owner":"Claude"}')).id;
 			cli('claim', '--agent', 'backend-1', '--id', gid);
@@ -1152,6 +1222,7 @@ try {
 		await refresh();
 		await page.waitForFunction(() => document.querySelector('#needsBadge .n')?.textContent === '2'); // this board only: the second board's question is not counted here
 		ok(/needs? you/.test(await page.locator('#needsBadge').textContent()), `[${tag}] Needs badge is in words`);
+		await page.waitForFunction(() => [...document.querySelectorAll('[data-col=pending] .lane')].some((l) => /^parked/i.test(l.innerText)), null, { timeout: 5000 }).catch(() => {}); // the badge can count 2 from a poll that left before the hand-parked ticket was written
 		{ const wl = await page.locator('[data-col=pending] .lane').allInnerTexts(); // the agent question and the hand-parked ticket land in their own Waiting sections
 			ok(['on you', 'on other work', 'parked'].every((x) => wl.some((y) => y.toLowerCase().startsWith(x))), `[${tag}] Waiting sections On you / On other work / Parked: ${wl}`); }
 		ok((await page.getAttribute('#needsBadge', 'title')) === 'Needs you (i)', `[${tag}] badge tooltip`);
