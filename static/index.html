@@ -146,13 +146,13 @@ a.btn{display:inline-block;text-decoration:none}
 .nr:not(.open) .nd-q{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;cursor:pointer}
 .nr:not(.open) .nd-q.w{display:block;overflow:visible}
 .nd-ln{font-size:.82rem;color:var(--muted);margin:2px 0 0;overflow-wrap:anywhere}
-.late{border-left:3px solid var(--cinnabar);padding:2px 0 2px 10px;margin:8px 0} .late h4,.late h3{margin-top:0} .late .nn p{white-space:pre-wrap}
+.late{border-left:3px solid var(--cinnabar);padding:2px 0 2px 10px;margin:8px 0} .late h4,.late h3{margin-top:0} 
 .nd-rs .nd-q{color:var(--ink)} .nd-rs .nd-q b{font-weight:700} .nd-rs .rnv{margin:4px 0 0;padding:2px 8px;border-left:3px solid var(--amber);background:var(--amber-soft);border-radius:4px;font-size:.86rem;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere} .nd-rs .rnv b{color:var(--amber)} .nd-rm{margin:3px 0 0;font-size:.8rem;color:var(--muted)} .nd-rm .prb{margin:0} .nd-rm a{color:var(--jade)} /* UI-88 */
 .nd-q.lt{color:var(--ink)} .nd-q.lt b{color:var(--cinnabar)}
 .nr.open .nd-q{white-space:pre-wrap;color:var(--ink);font-size:.95rem;margin:6px 0 4px}
 .nr-x h4{margin:12px 0 4px;font-size:.8rem;color:var(--muted)} .nr-x p{margin:6px 0 0}
-.nn{list-style:none;margin:0;padding:0;display:grid;gap:7px} .nn li{border-left:2px solid var(--line);padding-left:9px}
-.nn p{margin:1px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.88rem} .nn time{color:var(--muted);font-size:.78rem}
+.nn{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:7px} .nn li{border-left:2px solid var(--line);padding-left:9px}
+.nt{margin:1px 0 0;overflow-wrap:anywhere;font-size:.88rem} .nt p{margin:0 0 4px} .nt>:last-child{margin-bottom:0} .nk{font-weight:700} .nn time{color:var(--muted);font-size:.78rem}
 .nd-f{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0} .nd-f input,.nd-f textarea{flex:1 1 200px;min-width:0;border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:5px 8px}
 .nd-f.rv{align-items:flex-start} .rqd{flex:1 1 200px;min-width:0} .rqd>summary{display:inline-block;cursor:pointer;color:var(--muted);font-size:.88rem;font-weight:600;text-decoration:underline dotted;text-underline-offset:3px;list-style:none;padding:5px 2px} .rqd>summary::-webkit-details-marker{display:none} .rqd[open]>summary{margin-bottom:4px} .rqd>textarea,.rqd>input{display:block;width:100%;margin-bottom:6px;box-sizing:border-box}
 .nd-f textarea{field-sizing:content;min-height:4.4em;max-height:45vh;resize:vertical}
@@ -360,7 +360,23 @@ aside h3{font-size:.82rem;font-weight:700;color:var(--muted);border-top:1px soli
 .body .warn{background:var(--amber-soft);padding:6px 10px;border-radius:var(--r)}
 .dw{list-style:none;margin:0 0 8px;padding:0} .dw li{position:relative;padding-left:1.5em;margin:0 0 3px;overflow-wrap:anywhere} .dw li::before{content:'☐';position:absolute;left:0;color:var(--muted)} .dw.gl li::before{content:'–'} /* guidelines (AI-52): limits on how to work it, not checks */
 .body ul,.body ol{margin:0 0 8px;padding-left:1.3em} .body li{margin:0 0 2px;overflow-wrap:anywhere}
-.body .mdh{font-family:var(--display);font-weight:700;margin:12px 0 4px;font-size:1rem} .body h5.mdh{font-size:.95rem} .body h6.mdh{font-size:.88rem;color:var(--muted)}
+/* markdown (UI-112): one renderer (md / bodyHtml), so a heading, list, quote, code block or table looks the same in docs, Details, results, notes and chat */
+.mdh{font-family:var(--display);font-weight:700;line-height:1.3;margin:14px 0 4px;font-size:.95rem;text-wrap:balance} .mdh:first-child{margin-top:0}
+.mdh.h1{font-size:1.15rem;letter-spacing:-.01em} .mdh.h2{font-size:1.04rem} .mdh.h3{font-size:.97rem} .mdh.h4{font-size:.92rem} .mdh.h5{font-size:.88rem} .mdh.h6{font-size:.76rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.mdl{margin:0 0 8px;padding-left:1.4em} .mdl .mdl{margin:2px 0 0} .mdl li{margin:0 0 2px;overflow-wrap:anywhere} .mdl li::marker{color:var(--muted)} .mdl li>p{margin:2px 0} .mdl li>p:last-child{margin-bottom:0}
+.mdl li.mdk{list-style:none;margin-left:-1.15em} .mdbox{color:var(--muted)}
+.mdq{margin:0 0 10px;padding:1px 0 1px 12px;border-left:3px solid var(--line);color:var(--muted)} .mdq>:last-child{margin-bottom:0} .mdq .mdq{margin-top:4px}
+.mdr{border:0;border-top:1px solid var(--line);margin:14px 0}
+.mdc{margin:0 0 10px;padding:10px 12px;max-width:100%;overflow-x:auto;white-space:pre;tab-size:4;font:.8rem/1.55 var(--mono);color:var(--ink);background:var(--sunk);border:1px solid var(--line);border-radius:var(--r)}
+.mdc code{font-size:inherit;background:none;padding:0;border-radius:0;overflow-wrap:normal}
+/* a table scrolls in its own box (the page never does); shadows on its edges say there is more (they ride the scroll: background-attachment local) */
+.mdt{margin:0 0 10px;max-width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:var(--r);
+  background:linear-gradient(90deg,var(--surface) 40%,transparent) left/24px 100% no-repeat local,linear-gradient(270deg,var(--surface) 40%,transparent) right/24px 100% no-repeat local,
+  radial-gradient(farthest-side at 0 50%,var(--shc2),transparent) left/12px 100% no-repeat scroll,radial-gradient(farthest-side at 100% 50%,var(--shc2),transparent) right/12px 100% no-repeat scroll,var(--surface)}
+.mdt table{border-collapse:collapse;min-width:100%;font-size:.85rem;line-height:1.4}
+.mdt th,.mdt td{padding:6px 10px;text-align:left;vertical-align:top;min-width:5em;max-width:26em;overflow-wrap:anywhere;border-bottom:1px solid var(--line)} .mdt th,.mdt code{overflow-wrap:break-word} /* code and headers break only between words; a column never squeezes under 5em, so a wide table scrolls in its box */
+.mdt th{font-weight:650;color:var(--muted);font-size:.78rem;background:color-mix(in srgb,var(--sunk) 55%,transparent)} .mdt tbody tr:last-child td{border-bottom:0}
+.mdt th+th,.mdt td+td{border-left:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 .body a{color:var(--jade)}
 .toast .idlink{color:inherit} .idlink{background:none;border:0;padding:0;margin:0;font:inherit;font-weight:700;color:var(--jade);cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px}
 .dwarn{display:grid;gap:3px;margin:0 0 12px;font-weight:600;font-size:.9rem}
@@ -374,7 +390,7 @@ aside h3{font-size:.82rem;font-weight:700;color:var(--muted);border-top:1px soli
 aside.dropping{outline:3px dashed var(--jade);outline-offset:-8px}
 .docv,.kb{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);max-height:calc(100% - 32px);overflow-y:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px 20px}
 .docv{z-index:41;width:min(760px,calc(100% - 32px))}
-.docv pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.84rem;background:var(--sunk);padding:10px;border-radius:var(--r)}
+.docv pre:not(.mdc){white-space:pre-wrap;overflow-wrap:anywhere;font-size:.84rem;background:var(--sunk);padding:10px;border-radius:var(--r)}
 .kb{z-index:31;width:min(560px,calc(100% - 32px));padding-bottom:18px}
 .cmdk{position:fixed;z-index:31;top:12vh;left:50%;transform:translateX(-50%);width:min(620px,calc(100% - 32px));max-height:min(520px,76vh);display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 40px rgba(10,16,13,.25);overflow:hidden}
 .cmdk input{border:0;border-bottom:1px solid var(--line);background:none;color:var(--ink);font:inherit;font-size:1.05rem;padding:14px 16px;outline:none}
@@ -536,17 +552,16 @@ form.edit .ddcb input{width:100%;font:700 .95em/calc(1.45em/.95) var(--mono);tex
 @media (min-width:1100px){body.chat-open .wrap{margin-right:420px}}
 .chead{display:flex;align-items:center;gap:8px;padding:14px 16px 10px;border-bottom:1px solid var(--line)}
 .chead h2{font-size:1.05rem;margin-right:auto}
-.clog{flex:1;overflow-y:auto;padding:14px 16px;display:grid;gap:12px;align-content:start}
+.clog{flex:1;overflow-y:auto;padding:14px 16px;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-content:start}
 .cm{max-width:92%;overflow-wrap:anywhere}
 .cm.user{justify-self:end;background:var(--jade-soft);border-radius:10px 10px 2px 10px;padding:8px 11px}
 .cm.bot{justify-self:start}
-.cm.bot p{margin:0 0 8px}.cm.bot p:last-child{margin:0}
+.cm p{margin:0 0 8px}.cm p:last-child{margin:0}
 .cm.err{color:var(--cinnabar)}
 .cm .used{display:block;margin-top:4px;font-size:.76rem;color:var(--muted)}
 .prop{border:1px solid var(--line);background:var(--paper);border-radius:var(--r);padding:8px 10px;margin-top:8px;display:grid;gap:4px}
 .prop .pt{font-weight:600}.prop .pm{font-size:.8rem;color:var(--muted)}.prop .row{display:flex;gap:6px;align-items:center}
 .prop.off{opacity:.55}
-.cm table{border-collapse:collapse;font-size:.88rem}.cm td,.cm th{border:1px solid var(--line);padding:3px 6px;text-align:left}
 .ref{border:1px solid var(--line);background:var(--paper);border-radius:4px;padding:0 5px;font:inherit;font-weight:700;cursor:pointer;color:var(--ink);text-decoration:none;white-space:nowrap}
 .ref:hover{border-color:var(--ink)} .ref.bref{color:var(--slate)}
 .cempty{color:var(--muted);font-size:.9rem}
@@ -1639,9 +1654,14 @@ let NMARK=''; // ids of this board's failed-N-times cards; a change repaints the
 let DLATE=''; // the open drawer's late notes (AI-50) as last drawn: a change re-renders the drawer
 const DRAFTS={}; let NEEDS=[], nLoaded=false, nErr='', NX=null, npSig='', npShown=false, nTok=0, nEtag=null, lastNFocus=null; // NX = the one expanded row's key
 const KIND={question:'Question',review:'Review',proposal:'Proposal',stuck:'Stuck',late_note:'Note after done'}, nkey=(g,i)=>g.id+'/'+i.id;
-const noteLine=n=>{const k=n.kind; return k==='answer'?`Answer to “${n.q}”: ${n.text}`:k==='question'?'Question: '+n.text:k==='rejected'?'Rejected: '+n.text:k==='released'?'Released: '+n.text:k==='complete'?(n.status==='review'?'Finished, for review: ':'Finished: ')+n.text:k==='decision'?'Decision: '+n.text:k==='finding'?'Finding: '+n.text:k==='warning'?'Warning: '+n.text:n.text;}; // a ticket's notes ({by, at, kind, text}, the store's _append_note) in words; claim notes and attempts have text only
+const noteKind=n=>{const k=n.kind; return k==='answer'?`Answer to “${n.q}”:`:k==='question'?'Question:':k==='rejected'?'Rejected:':k==='released'?'Released:':k==='complete'?(n.status==='review'?'Finished, for review:':'Finished:'):k==='decision'?'Decision:':k==='finding'?'Finding:':k==='warning'?'Warning:':'';};
+const noteLine=n=>{const k=noteKind(n); return k?k+' '+n.text:n.text;};
+// a note as markdown (UI-112): its kind in bold leads the first paragraph; cut = the Needs panel's cap, made at a line break so a code block is not cut mid-line
+const noteHtml=(n,cut)=>{let t=String(n.text||''); if(cut&&t.length>cut){t=t.slice(0,cut); const b=t.lastIndexOf('\n'); t=(b>cut/2?t.slice(0,b):t)+' …';}
+  const k=noteKind(n),h=bodyHtml(t,{h:5,none:''}),lab=k&&`<b class="nk">${esc(k)}</b>`;
+  return `<div class="nt">${!lab?h:h.startsWith('<p>')?'<p>'+lab+' '+h.slice(3):`<p>${lab}</p>${h}`}</div>`;}; // a ticket's notes ({by, at, kind, text}, the store's _append_note) in words; claim notes and attempts have text only
 const lateFor=(bd,id)=>NEEDS.find(g=>g.id===bd)?.items.find(i=>i.id===id)?.late||[]; // AI-50: notes that came after the work was finished (Store.late_notes)
-const lateHtml=(late,by,h='h4')=>late.length?`<div class="late"><${h}>${late.length===1?'A note':late.length+' notes'} after ${by?esc(by)+' finished':'it was done'}</${h}><ul class="nn">${late.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(ntime(n.at))}</time>${n.unread?' <span class="hint">· came before it finished, never read by the agent</span>':''}<p>${esc(noteLine(n))}</p></li>`).join('')}</ul></div>`:'';
+const lateHtml=(late,by,h='h4')=>late.length?`<div class="late"><${h}>${late.length===1?'A note':late.length+' notes'} after ${by?esc(by)+' finished':'it was done'}</${h}><ul class="nn">${late.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(ntime(n.at))}</time>${n.unread?' <span class="hint">· came before it finished, never read by the agent</span>':''}${noteHtml(n)}</li>`).join('')}</ul></div>`:'';
 const lateLine=(late,by)=>late.length?`<p class="nd-q lt"><b>${late.length===1?'A note':late.length+' notes'} after ${by?esc(by)+' finished':'it was done'}:</b> ${esc(late[late.length-1].by)}: ${esc(late[late.length-1].text)}</p>`:'';
 // UI-88: a collapsed review row says what was done before its Approve button: summary's first line, the NOT verified part, files + PR
 const revLine=i=>{const r=i.result;if(!r)return '';const [main,nv]=splitNV(r.summary),first=(main.split('\n').map(l=>l.replace(/^[\s#>*-]+/,'').trim()).find(Boolean)||'');
@@ -1673,7 +1693,7 @@ function qsHtml(t,DB){ // the drawer's Questions section: the open one (with the
   return `<h3>Questions <span class="hint">${hint}</span></h3>${open?`<p class="qmeta"><b>${esc(t.asked_by)}</b> asked${t.asked_at?` <time data-since="${esc(t.asked_at)}">${esc(ago(t.asked_at))}</time>`:''} · waiting on you</p><p class="nd-q">${esc(open)}</p><form class="nd-f" data-nform="answer" data-id="${esc(t.id)}">${draftField('da:'+curBoard()+'/'+t.id,'','Your answer…','textarea')}<button class="btn sm" type="submit">Send answer</button></form>`:''}${qPastHtml(t,past)}`;
 }
 function notesHtml(t){const all=(t.notes||[]).filter(n=>!sameAsResult(n,t.result)),ns=oneEach(all.filter(n=>!QKIND.has(n.kind))); if(!ns.length) return '';
-  return `<h3>Notes <span class="hint">${ns.length}${all.some(n=>QKIND.has(n.kind))?' · questions are above':''}</span></h3><ol class="nn">${ns.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(ntime(n.at))}</time>${n.pinned&&!n.superseded_by?' <span class="hint" title="Always sent to the next agent">· pinned</span>':''}${n.superseded_by?` <span class="hint">· replaced by note ${esc(n.superseded_by)}</span>`:''}${repHtml(n)}<p>${esc(noteLine(n))}</p></li>`).join('')}</ol>`;}
+  return `<h3>Notes <span class="hint">${ns.length}${all.some(n=>QKIND.has(n.kind))?' · questions are above':''}</span></h3><ol class="nn">${ns.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(ntime(n.at))}</time>${n.pinned&&!n.superseded_by?' <span class="hint" title="Always sent to the next agent">· pinned</span>':''}${n.superseded_by?` <span class="hint">· replaced by note ${esc(n.superseded_by)}</span>`:''}${repHtml(n)}${noteHtml(n)}</li>`).join('')}</ol>`;}
 async function loadNeeds(){ // ETag: an idle poll costs headers only; ?board= = this board only (API-18: every board cost ~1 s per call)
   if(!BOARDS.length) return; const tok=++nTok;
   try{ const r=await fetch('/api/needs?board='+encodeURIComponent(curBoard()),{cache:'no-store',headers:nEtag?{'If-None-Match':nEtag}:{}}); if(r.status===304||tok!==nTok) return; if(!r.ok){ nErr='the server answered '+r.status; if(!$('npanel').hidden) renderNeedsPanel(); return; } const j=await r.json(); if(tok!==nTok) return; NEEDS=j; nLoaded=true; nErr=''; nEtag=r.headers.get('ETag'); } // the tag moves WITH the data: a superseded request must not leave a tag whose data was dropped (later polls would 304 forever)
@@ -1761,7 +1781,7 @@ function needsRow(g,i){
   const notes=oneEach((i.notes||[]).filter(n=>!(i.kind==='question'&&isAsk(n,i.waiting_on))&&!sameAsResult(n,i.result))).slice(-3);
   const dw=((i.done_when||[]).length?`<h4>Done when</h4><ul class="dw">${i.done_when.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>`:'')+glHtml(i.guidelines);
   const late=i.late||[],lby=i.kind==='review'?i.result?.by||'the agent':'',lx=lateHtml(late,lby); // a done ticket: "after it was done" (it may have been approved since)
-  const x=open?`<div class="nr-x">${lx}${i.kind==='late_note'?`<h4>Result</h4>${resultHtml(i.result,1)||'<p class="none">No result recorded.</p>'}`:''}${i.kind==='review'?`<h4>Result</h4>${resultHtml(i.result,0,i.pr)||'<p class="none">No result recorded.</p>'}`:''}${i.kind==='proposal'?`${dw}<h4>Details</h4><div class="body">${bodyHtml((i.body||'').slice(0,3000))||'<p class="none">No details.</p>'}</div>`:dw}${notes.length&&i.kind!=='late_note'?`<h4>Latest notes</h4><ul class="nn">${notes.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(hm(new Date(n.at)))}</time>${repHtml(n)}<p>${esc(noteLine(n).length>900?noteLine(n).slice(0,900)+'…':noteLine(n))}</p></li>`).join('')}</ul>`:''}${i.kind==='stuck'||i.kind==='late_note'?'':`<p>${openBtn('btn ghost sm')}</p>`}</div>`:'';
+  const x=open?`<div class="nr-x">${lx}${i.kind==='late_note'?`<h4>Result</h4>${resultHtml(i.result,1)||'<p class="none">No result recorded.</p>'}`:''}${i.kind==='review'?`<h4>Result</h4>${resultHtml(i.result,0,i.pr)||'<p class="none">No result recorded.</p>'}`:''}${i.kind==='proposal'?`${dw}<h4>Details</h4><div class="body">${bodyHtml((i.body||'').slice(0,3000))||'<p class="none">No details.</p>'}</div>`:dw}${notes.length&&i.kind!=='late_note'?`<h4>Latest notes</h4><ul class="nn">${notes.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(hm(new Date(n.at)))}</time>${repHtml(n)}${noteHtml(n,900)}</li>`).join('')}</ul>`:''}${i.kind==='stuck'||i.kind==='late_note'?'':`<p>${openBtn('btn ghost sm')}</p>`}</div>`:'';
   const ob=i.open_blockers||[],mb=i.missing_blockers||[],obl=ob.map(b=>`${b.id} (${NAME[b.effective_status]||b.effective_status})`).join(', '),obi=ob.map(b=>b.id).join(', ');
   const why=[ob.length&&`In progress but blocked by ${obl}. Move it back to To do? It will wait for ${obi} automatically.`,
     !ob.length&&i.stale_days!=null&&`In progress for ${i.stale_days} days with no update. Still being worked on? Release it so someone can pick it up.`,
@@ -2206,29 +2226,76 @@ function linkList(ids){
 }
 const partsHtml=t=>t.children?.length?`<h3>Parts${t.progress?.total?` <span class="prog" title="${t.progress.done} of ${t.progress.total} parts done"><i><b style="width:${100*t.progress.done/t.progress.total}%"></b></i>${t.progress.done}/${t.progress.total}</span>`:''}</h3>${linkList(t.children)}`:'';
 const ID_RE=/(^|[^:\w])([A-Z][A-Z0-9]*|\d[A-Z])-(\d+[a-z]?)/g;
-// Escape first, always. Code spans and links are lifted out into placeholders (so nothing inside them is re-processed), then the rest is escaped and decorated.
-function md(src){
+// THE markdown renderer (UI-112): docs viewer, ticket Details, result summary, notes and chat all go through md() (inline) and bodyHtml() (blocks).
+// Escape first, always: no HTML passes through. Code spans and links are lifted out into placeholders (so nothing inside them is re-processed),
+// then the rest is escaped and decorated. pre(text, put) = a caller's own inline links (chat's board refs, the doc viewer's repo links), never run inside code.
+function md(src,pre){
   const hold=[],put=h=>'\0'+(hold.push(h)-1)+'\0';
   let t=String(src??'').replace(/\0/g,'');
   t=t.replace(/`([^`]+)`/g,(m,c)=>put(`<code>${esc(c)}</code>`));
+  if(pre) t=pre(t,put);
   t=t.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,(m,a,u)=>put(`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(a)}</a>`));
-  t=esc(t).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');
+  t=esc(t.replace(/\\\|/g,'|')).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/(^|[^\w])__([^\s_](?:[^_\n]*[^\s_])?)__(?!\w)/g,'$1<strong>$2</strong>')
+    .replace(/(^|[^\w*])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?![\w*])/g,'$1<em>$2</em>').replace(/(^|[^\w])_([^\s_](?:[^_\n]*[^\s_])?)_(?!\w)/g,'$1<em>$2</em>') // snake_case, __init__ and 2*3*4 stay as typed
+    .replace(/~~([^~\n]+)~~/g,'<del>$1</del>');
   t=t.replace(ID_RE,(m,a,p,n)=>{const id=p+'-'+n;return BY.has(id)?`${a}<button type="button" class="idlink" data-open="${esc(id)}">${esc(id)}</button>`:m;});
   return t.replace(/\0(\d+)\0/g,(m,i)=>hold[i]);
 }
-function bodyHtml(b){
-  const out=[]; let para=[],list=null;
-  const fp=()=>{if(para.length){const p=para.join('\n').trim();out.push(`<p${p.startsWith('⚠')?' class="warn"':''}>${md(p).replace(/\n/g,'<br>')}</p>`);para=[];}};
-  const fl=()=>{if(list){out.push(`<${list.t}>${list.items.map(i=>`<li>${md(i)}</li>`).join('')}</${list.t}>`);list=null;}};
-  for(const line of String(b||'').replace(/\r/g,'').split('\n')){
-    let m;
-    if(!line.trim()){fp();fl();continue;}
-    if(m=line.match(/^\s*[-*]\s+(.*)$/)){fp();if(!list||list.t!=='ul'){fl();list={t:'ul',items:[]};}list.items.push(m[1]);continue;}
-    if(m=line.match(/^\s*\d+\.\s+(.*)$/)){fp();if(!list||list.t!=='ol'){fl();list={t:'ol',items:[]};}list.items.push(m[1]);continue;}
-    if(m=line.match(/^(#{1,3})\s+(.*)$/)){fp();fl();const h=3+m[1].length;out.push(`<h${h} class="mdh">${md(m[2])}</h${h}>`);continue;}
-    fl();para.push(line);
+const MD_DEPTH=6; // quotes / lists nested deeper read as text (a line of 5,000 '>' must not blow the stack)
+const mdInd=l=>{let n=0;for(const c of l){if(c===' ')n++;else if(c==='\t')n+=4-n%4;else break;}return n;};
+const mdDedent=(l,n)=>{let i=0,c=0;while(i<l.length&&c<n&&(l[i]===' '||l[i]==='\t')){c+=l[i]==='\t'?4-c%4:1;i++;}return l.slice(i);};
+function mdCells(l){ // a table row's cells: split on | outside `code` and not escaped (\|); null = no such pipe, so not a row
+  const s=l.trim(),cells=[];let cur='',code=false,pipe=false,first=false,last=false;
+  for(let i=0;i<s.length;i++){const c=s[i];last=false;
+    if(c==='\\'&&s[i+1]==='|'){cur+='\\|';i++;continue;}
+    if(c==='`')code=!code;
+    if(c==='|'&&!code){pipe=true;if(i===0)first=true;last=true;cells.push(cur);cur='';continue;}
+    cur+=c;}
+  if(!pipe) return null;
+  cells.push(cur); if(first)cells.shift(); if(last)cells.pop();
+  return cells.map(c=>c.trim());
+}
+const MD_LI=/^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+function mdBlocks(lines,o,d){
+  const out=[],L=o.h||4; let para=[]; // L: the tag a "#" heading gets (the drawer's own sections are h3)
+  const fp=()=>{if(para.length){const p=para.join('\n').trim();out.push(`<p${p.startsWith('⚠')?' class="warn"':''}>${md(p,o.pre).replace(/\n/g,'<br>')}</p>`);para=[];}};
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i]; let m;
+    if(!line.trim()){fp();continue;}
+    if((m=line.match(/^( {0,3})(`{3,}|~{3,})(.*)$/))&&!(m[2][0]==='`'&&m[3].includes('`'))){ // fenced code: escaped as is; no closing fence = runs to the end
+      fp();const end=new RegExp('^ {0,3}'+m[2][0]+'{'+m[2].length+',}\\s*$'),code=[],lang=m[3].trim().split(/\s/)[0];
+      for(i++;i<lines.length&&!end.test(lines[i]);i++)code.push(mdDedent(lines[i],m[1].length));
+      out.push(`<pre class="mdc"${lang?` data-lang="${esc(lang)}"`:''}><code>${esc(code.join('\n'))}</code></pre>`);continue;}
+    if(m=line.match(/^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/)){fp();const h=Math.min(6,L-1+m[1].length);out.push(`<h${h} class="mdh h${m[1].length}">${md(m[2],o.pre)}</h${h}>`);continue;}
+    if(/^ {0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)){fp();out.push('<hr class="mdr">');continue;}
+    if(/^ {0,3}>/.test(line)&&d<MD_DEPTH){fp();const q=[];for(;i<lines.length&&/^ {0,3}>/.test(lines[i]);i++)q.push(lines[i].replace(/^ {0,3}> ?/,''));i--;
+      out.push(`<blockquote class="mdq">${mdBlocks(q,o,d+1)}</blockquote>`);continue;}
+    const hc=mdCells(line),sc=hc&&hc.length&&i+1<lines.length&&mdCells(lines[i+1]);
+    if(sc&&sc.length===hc.length&&sc.every(c=>/^:?-+:?$/.test(c))){ // a table needs its |---| row with the same column count; anything else stays text
+      fp();const al=sc.map(c=>c.endsWith(':')?(c.startsWith(':')?' style="text-align:center"':' style="text-align:right"'):''),rows=[];
+      for(i+=2;i<lines.length&&lines[i].trim();i++){const r=mdCells(lines[i]);if(!r)break;rows.push(r);}i--;
+      const cell=(tg,c,k)=>`<${tg}${al[k]}>${md((c||'').replace(/\\\|/g,'|'),o.pre)}</${tg}>`,name=hc[0].replace(/[`*_\\]/g,'').trim();
+      out.push(`<div class="mdt" tabindex="0" role="region" aria-label="${esc(name?'Table: '+name:'Table')}"><table><thead><tr>${hc.map((c,k)=>cell('th',c,k)).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${hc.map((x,k)=>cell('td',r[k],k)).join('')}</tr>`).join('')}</tbody></table></div>`);continue;}
+    if(MD_LI.test(line)&&d<MD_DEPTH){ // a list: items at its first item's indent; deeper lines (a nested list, more text, code) belong to the item above
+      fp();const base=mdInd(line),items=[];
+      for(;i<lines.length;i++){const l=lines[i],lm=l.match(MD_LI),ind=mdInd(l);
+        if(!l.trim()){let k=i+1;while(k<lines.length&&!lines[k].trim())k++;if(k<lines.length&&(mdInd(lines[k])>=base+2||(MD_LI.test(lines[k])&&mdInd(lines[k])>=base))){items.at(-1).sub.push('');continue;}break;}
+        if(lm&&ind<base+2&&ind>=base){const t=/\d/.test(lm[2])?'ol':'ul';items.push({t,n:parseInt(lm[2]),text:lm[3],sub:[]});continue;}
+        if(ind>=base+2){items.at(-1).sub.push(l);continue;}
+        break;}
+      i--;
+      for(let k=0;k<items.length;){const t=items[k].t,g=[];while(k<items.length&&items[k].t===t)g.push(items[k++]);
+        out.push(`<${t} class="mdl"${t==='ol'&&g[0].n!==1?` start="${g[0].n}"`:''}>${g.map(it=>{const s=it.sub,n=Math.min(...s.filter(x=>x.trim()).map(mdInd)),
+          box=it.text.match(/^\[([ xX])\]\s+(.*)$/);
+          return `<li${box?' class="mdk"':''}>${box?`<span class="mdbox" role="img" aria-label="${box[1]===' '?'Not done':'Done'}">${box[1]===' '?'☐':'☑'}</span> `:''}${md(box?box[2]:it.text,o.pre)}${s.some(x=>x.trim())?mdBlocks(s.map(x=>mdDedent(x,n)),o,d+1):''}</li>`;}).join('')}</${t}>`);}
+      continue;}
+    para.push(line);
   }
-  fp();fl();return out.join('')||'<p class="none">No details yet.</p>';
+  fp();return out.join('');
+}
+// o: {pre: inline links (see md), h: the tag a "#" heading gets (4), none: what an empty text shows}
+function bodyHtml(b,o={}){
+  return mdBlocks(String(b||'').replace(/\r/g,'').split('\n'),o,0)||(o.none??'<p class="none">No details yet.</p>');
 }
 function mentions(t){ const seen=new Set([t.id,...t.blocked_by,...t.blocks]); const out=[];
   [t.body||'',...(t.notes||[]).map(n=>n.text)].join('\n').replace(ID_RE,(m,a,p,n)=>{const id=p+'-'+n;if(BY.has(id)&&!seen.has(id)){seen.add(id);out.push(id);}}); return out; }
@@ -2349,7 +2416,7 @@ function editForm(t){
     skills:`${Object.keys(CFG.skills||{}).length?`<div class="full lbl"><span class="lt">Skills <span class="hint">registered in unblockd.json; the worker loads them on top of the board's</span></span>${pickHtml('f-skills',t.skills||[],{reg:'skills'})}</div>`:''}`,
     mcp:`${Object.keys(CFG.mcp||{}).length?`<div class="full lbl"><span class="lt">MCP servers <span class="hint">registered in unblockd.json; the worker's harness must provide them</span></span>${pickHtml('f-mcp',t.mcp||[],{reg:'mcp'})}</div>`:''}`,
     waiting:`<label class="full" for="f-waiting">Waiting on<input id="f-waiting" maxlength="1000" value="${esc(t.waiting_on)}"></label>`,
-    body:`<label class="full${R('body')}" for="f-body"><span class="lt">Details${S('body')} <span class="hint">blank line = new paragraph, \`code\`, **bold**</span></span><textarea id="f-body">${esc(t.body||(SC?.body_template||''))}</textarea></label>`};
+    body:`<label class="full${R('body')}" for="f-body"><span class="lt">Details${S('body')} <span class="hint">markdown: **bold**, \`code\`, lists, tables</span></span><textarea id="f-body">${esc(t.body||(SC?.body_template||''))}</textarea></label>`};
   F.meta=`<div class="full frow">${isNew?F.prefix:F.status}${F.owner}${F.priority}</div>`; // one line: prefix (New ticket; it has no status: it starts in To do) or status (edit), then owner and priority together
   // UI-10: a new ticket shows the few fields a person fills every time; the rest folds under More. A schema board's required fields never hide there
   F.am=`<div class="full frow2">${F.pillar}${F.ms}</div>`; // Area | Milestone side by side (edit form)
@@ -3920,26 +3987,10 @@ const CH={log:[],busy:false,on:null,others:new Map(),ac:null};
 const chatKey=()=>'unblockd.chat.'+(BOARD||'default');
 const chatLoad=()=>{CH.log=store.get(chatKey(),[]);};
 const chatSave=()=>store.set(chatKey(),CH.log.slice(-40));
-function chatHtml(text){
-  // cross-board refs become links before markdown runs; same-board #IDs are linked by md() itself
-  const hold=[];const put=h=>'\u0001'+(hold.push(h)-1)+'\u0001';
-  let t=String(text||'').replace(/\u0001/g,'');
-  t=t.replace(/(^|[^\w/#])#([a-z0-9][a-z0-9_-]*)\/([A-Z0-9]+-\d+[a-z]?)\b/g,(m,a,b,id)=>b===curBoard()?`${a}${id}`:a+put(`<a class="ref" href="?board=${encodeURIComponent(b)}#${encodeURIComponent(id)}">${esc(b)}/${esc(id)}</a>`));
-  t=t.replace(/(^|[^\w@])@([a-z0-9][a-z0-9_-]*)\b/g,(m,a,b)=>BOARDS.some(o=>o.id===b)?a+put(`<a class="ref bref" href="?board=${encodeURIComponent(b)}">@${esc(b)}</a>`):m);
-  t=t.replace(/(^|[^\w/])#([A-Z0-9]+-\d+[a-z]?)\b/g,'$1$2'); // "#BUG-10" -> "BUG-10", which md() links
-  return chatMd(t).replace(/\u0001(\d+)\u0001/g,(m,i)=>hold[i]);
-}
-function chatMd(t){ // bodyHtml + simple pipe tables, since answers often compare tickets
-  const lines=t.split('\n'),out=[];let buf=[];
-  const flush=()=>{if(buf.length){out.push(bodyHtml(buf.join('\n')));buf=[];}};
-  for(let i=0;i<lines.length;i++){
-    if(/^\s*\|.*\|\s*$/.test(lines[i])&&/^\s*\|[\s:|-]+\|\s*$/.test(lines[i+1]||'')){
-      flush();const row=l=>l.trim().replace(/^\||\|$/g,'').split('|').map(c=>md(c.trim()));
-      const head=row(lines[i]);i+=2;const body=[];while(i<lines.length&&/^\s*\|.*\|\s*$/.test(lines[i]))body.push(row(lines[i++]));i--;
-      out.push(`<table><tr>${head.map(c=>`<th>${c}</th>`).join('')}</tr>${body.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table>`);
-    } else buf.push(lines[i]);
-  }
-  flush();return out.join('').replace('<p class="none">No details yet.</p>','');
+function chatHtml(text){ // the one renderer, plus cross-board refs as links; same-board #IDs are linked by md() itself
+  return bodyHtml(text,{none:'',pre:(t,put)=>t.replace(/(^|[^\w/#])#([a-z0-9][a-z0-9_-]*)\/([A-Z0-9]+-\d+[a-z]?)\b/g,(m,a,b,id)=>b===curBoard()?`${a}${id}`:a+put(`<a class="ref" href="?board=${encodeURIComponent(b)}#${encodeURIComponent(id)}">${esc(b)}/${esc(id)}</a>`))
+    .replace(/(^|[^\w@])@([a-z0-9][a-z0-9_-]*)\b/g,(m,a,b)=>BOARDS.some(o=>o.id===b)?a+put(`<a class="ref bref" href="?board=${encodeURIComponent(b)}">@${esc(b)}</a>`):m)
+    .replace(/(^|[^\w/])#([A-Z0-9]+-\d+[a-z]?)\b/g,'$1$2')}); // "#BUG-10" -> "BUG-10", which md() links
 }
 function renderChat(){
   const log=$('clog');
@@ -4060,10 +4111,8 @@ function relPath(from,to){ // "docs/HANDOFF.md" + "MECHANICS.md" -> "docs/MECHAN
   return out.join('/');
 }
 function docHtml(text,path){ // markdown; links to other repo files open in this viewer
-  const hold=[];const put=h=>'\u0001'+(hold.push(h)-1)+'\u0001';
-  const t=String(text).replace(/\u0001/g,'').replace(/\[([^\]]+)\]\((?!https?:|mailto:|#)([^)\s]+)\)/g,(m,label,to)=>
-    path?put(`<button type="button" class="kdoc" data-doc="${esc(relPath(path,to))}">${esc(label)}</button>`):m);
-  return bodyHtml(t).replace(/\u0001(\d+)\u0001/g,(m,i)=>hold[i]);
+  return bodyHtml(text,{pre:path&&((t,put)=>t.replace(/\[([^\]]+)\]\((?!https?:|mailto:|#)([^)\s]+)\)/g,(m,label,to)=>
+    put(`<button type="button" class="kdoc" data-doc="${esc(relPath(path,to))}">${esc(label)}</button>`)))});
 }
 async function viewDoc(path,file){
   const id=openId; let d;
