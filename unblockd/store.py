@@ -312,7 +312,10 @@ def refuse_open_bind(host: str, token: str | None) -> None:
 	                 "or set UNBLOCKD_ALLOW_OPEN=1 if the port is only reachable by you (e.g. published on 127.0.0.1 by Docker).")
 
 
-AGENT_KEYS = {"name", "tags", "pillars", "model", "instructions", "docs", "skills", "mcp", "tools", "tools_off", "lease_minutes"}
+AGENT_KEYS = {"name", "tags", "pillars", "model", "instructions", "docs", "skills", "mcp", "tools", "tools_off", "lease_minutes", "color"}
+# a profile's badge colour (UI-123), in the order of the UI's --ag0..--ag5 tokens (static/index.html AGC; tests/test_tools.py checks they match);
+# none set = picked from a hash of the profile name
+AGENT_COLORS = ("blue", "violet", "teal", "orange", "rose", "olive")
 # what a `--tools worker` server keeps: every tool WORK_LOOP.md tells a worker to call (tests/test_tools.py checks it, AI-41)
 WORKER_TOOLS = ("claim_next", "claim_ticket", "heartbeat", "add_note", "complete", "release", "ask_human", "read_doc", "get_ticket",
                 "create_ticket", "create_tickets", "split_ticket", "update_ticket", "arch_set_edge", "arch_remove_edge", "agents_now")
@@ -375,6 +378,8 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 			raise TicketError(f"{CONFIG_FILE}: agent {ag['name']}: tags, pillars, docs, skills and mcp are lists of strings")
 		if set(ag) - AGENT_KEYS:
 			raise TicketError(f"{CONFIG_FILE}: agent {ag['name']}: unknown key(s) {', '.join(sorted(set(ag) - AGENT_KEYS))}. Allowed: {', '.join(sorted(AGENT_KEYS))}")
+		if ag.get("color") is not None and ag["color"] not in AGENT_COLORS:
+			raise TicketError(f"{CONFIG_FILE}: agent {ag['name']}: {_color_rule()}")
 		if "lease_minutes" in ag and not _minutes(ag["lease_minutes"]):
 			raise TicketError(f"{CONFIG_FILE}: agent {ag['name']}: lease_minutes must be a positive number of minutes (e.g. 30), at most 1440")
 	for k in ("lease_minutes", "lease_max_minutes"):
@@ -414,6 +419,10 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 		agents = [o["name"] for o in cfg["owners"] if o.get("kind") == "agent"]
 		cfg["default_owner"] = (agents or [cfg["owners"][0]["name"]])[0]
 	return cfg
+
+
+def _color_rule() -> str:
+	return f"color must be one of {', '.join(AGENT_COLORS)}, or null (picked from the profile name)"
 
 
 def _minutes(v) -> bool:
@@ -739,13 +748,14 @@ class Store:
 	def tools_view(self) -> dict:
 		"""What the Agents panel shows: every tool, the default and current base set, and per profile its additions, removals and result."""
 		base = list(self.config.get("worker_tools") or WORKER_TOOLS)
-		return {"all": list(MCP_TOOLS), "default": list(WORKER_TOOLS), "base": base,
-		        "profiles": [{"name": a["name"], "tools": a.get("tools") or [], "tools_off": a.get("tools_off") or [],
+		return {"all": list(MCP_TOOLS), "default": list(WORKER_TOOLS), "base": base, "colors": list(AGENT_COLORS),
+		        "profiles": [{"name": a["name"], "tools": a.get("tools") or [], "tools_off": a.get("tools_off") or [], "color": a.get("color"),
 		                      "effective": self.worker_tools(a["name"])} for a in self.config["agents"]]}
 
 	def set_tools(self, base: list[str], profiles: dict, by: str = "human") -> dict:
-		"""Save the worker tool sets to unblockd.json: `base` = every worker's set, `profiles` = {name: {tools: [...], tools_off: [...]}}
-		(only the differences from base are stored). Only these keys are rewritten; the rest of the file stays as it is (re-indented)."""
+		"""Save the worker tool sets to unblockd.json: `base` = every worker's set, `profiles` = {name: {tools: [...], tools_off: [...], color?}}
+		(only the differences from base are stored; `color` = the profile's badge colour, one of AGENT_COLORS or None = from the name,
+		changed only when the key is sent). Only these keys are rewritten; the rest of the file stays as it is (re-indented)."""
 		by = str(by or "human").strip()[:40] or "human"
 		if self.profile_of(by):  # a worker must not widen its own tool set (same rule as update_board)
 			raise TicketError(f"the worker tool sets are the owner's to change, and {by!r} is a worker: tell the human which tool you need (release with missing=, or ask_human)")
@@ -765,6 +775,9 @@ class Store:
 		unknown = [p for p in profiles if p not in names]
 		if unknown:
 			raise TicketError(f"unknown profile(s) {', '.join(unknown)}: profiles are {', '.join(names) or 'none'}")
+		for p, ch in profiles.items():
+			if isinstance(ch, dict) and ch.get("color") is not None and ch["color"] not in AGENT_COLORS:
+				raise TicketError(f"{p}: {_color_rule()}")
 		def run():
 			raw = self.backend.read_config()[0] or {}
 			old = json.loads(json.dumps(raw))  # for the config event's before / after
@@ -783,7 +796,12 @@ class Store:
 						ag[k] = v
 					else:
 						ag.pop(k, None)
-			self._save_config(raw, by, "worker tools", before=old)
+				if "color" in ch:
+					if ch["color"]:
+						ag["color"] = ch["color"]
+					else:
+						ag.pop("color", None)
+			self._save_config(raw, by, "worker tools and badge colours", before=old)
 		self._locked(run)
 		return self.tools_view()
 
