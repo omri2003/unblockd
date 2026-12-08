@@ -115,6 +115,7 @@ if not (STATIC / "index.html").is_file():
 	STATIC = STATIC.parent.parent / "static"  # a checkout (and the image, where compose mounts ./static)
 BOARDS = bd.from_env()
 MAX_BODY = 1_000_000
+DRAIN_MAX = 64 * 2**20  # CORE-116: a refused body up to this size is read and dropped first, so the client gets the 400 (not a reset)
 RAW_IMAGE = ("image/png", "image/jpeg", "image/webp", "image/gif", "application/octet-stream")  # an image upload's raw body (CORE-101)
 
 
@@ -214,6 +215,9 @@ class Handler(BaseHTTPRequestHandler):
 		self.send_header("Cache-Control", "no-store")
 		self.send_header("X-Content-Type-Options", "nosniff")
 		self.send_header("Content-Security-Policy", "frame-ancestors 'none'")  # no clickjacking; nothing else restricted (the UI is inline)
+		if getattr(self, "_close", False):  # a refused body (CORE-116): this connection ends after the reply
+			self.send_header("Connection", "close")
+			self.close_connection = True
 		self.end_headers()
 		self.wfile.write(data)
 
@@ -230,11 +234,24 @@ class Handler(BaseHTTPRequestHandler):
 		if n < 0:
 			raise st.TicketError("bad Content-Length")
 		if n > limit:
-			raise st.TicketError("request too large")
+			self._refuse(n, f"request too large: {n / 2**20:.1f} MB, this route takes up to {limit / 2**20:.1f} MB")
 		try:
 			return json.loads(self.rfile.read(n) or b"{}")
 		except json.JSONDecodeError as e:
 			raise st.TicketError(f"body is not JSON: {e}")
+
+	def _refuse(self, n: int, msg: str):
+		"""A body too big for its route (CORE-116): read and drop it (up to DRAIN_MAX) before answering, then close the connection.
+		Answering with the body still unread made the OS reset the socket (Windows: always; Linux: sometimes), so the client got
+		WinError 10053 / ECONNRESET instead of the message. Past DRAIN_MAX nothing more is read: the reply may then be lost."""
+		left = n if n <= DRAIN_MAX else 0
+		while left > 0:
+			chunk = self.rfile.read(min(left, 65536))
+			if not chunk:
+				break
+			left -= len(chunk)
+		self._close = True
+		raise st.TicketError(msg)
 
 	def _session(self, b: dict):
 		"""The worker session id of a claim / heartbeat / release / complete (CORE-88): body key `session`, else header X-Unblockd-Session."""
@@ -285,7 +302,7 @@ class Handler(BaseHTTPRequestHandler):
 		if n < 0:
 			raise st.TicketError("bad Content-Length")
 		if n > limit:
-			raise st.TicketError(f"the image is {n / 2**20:.1f} MB; this board takes images up to {limit / 2**20:g} MB (board setting image_max_mb)")
+			self._refuse(n, f"the image is {n / 2**20:.1f} MB; this board takes images up to {limit / 2**20:g} MB (board setting image_max_mb)")
 		return self.rfile.read(n)
 
 	def _image(self, data: bytes, ctype: str, name: str, fixed: bool = True):
