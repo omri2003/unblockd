@@ -1523,7 +1523,7 @@ try {
 				await writeFile(join(ed, 'before/board-light-1400.png'), png(200, 30, 30)); await writeFile(join(ed, 'after/board-light-1400.png'), png(30, 160, 60)); await writeFile(join(ed, 'drawer-light-1400.png'), png(30, 30, 200));
 				const eid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'with evidence', '--json', '{"owner":"Claude"}')).id; cli('claim', '--agent', 'backend-1', '--id', eid);
 				cli('attach-image', eid, join(ed, 'drawer-light-1400.png'), '--by', 'backend-1');
-				cli('complete', eid, '--agent', 'backend-1', '--summary', 'made it green', '--pair', join(ed, 'before/board-light-1400.png'), join(ed, 'after/board-light-1400.png'), 'The board, light');
+				cli('complete', eid, '--agent', 'backend-1', '--summary', 'made it green', '--plain', 'The board is green now.', '--pair', join(ed, 'before/board-light-1400.png'), join(ed, 'after/board-light-1400.png'), 'The board, light');
 				await rm(join(root, 'example/tickets/.unblockd/media', eid, JSON.parse(cli('get', eid)).result.evidence[0].before)); // gone from this server, never loaded by this browser (no cached copy)
 				await refresh(); await page.keyboard.press('Escape');
 				await page.waitForFunction((i) => document.querySelector(`[data-open="${i}"]`), eid); await page.evaluate((i) => document.querySelector(`#board [data-open="${i}"]`).click(), eid);
@@ -1532,6 +1532,8 @@ try {
 				await page.waitForFunction(() => [...document.querySelectorAll('#drawer .evp img')].every((i) => i.complete), null, { timeout: 5000 }).catch(() => {});
 				ok((await shown()) === 'after:true', `[${tag}] UI-98: After shows the after image, loaded: ${await shown()}`);
 				ok((await page.innerText('#drawer .evp figcaption')) === 'The board, light', `[${tag}] UI-98: the pair's caption`);
+				ok((await page.innerText('#drawer .rbox .rplain')) === 'The board is green now.' && !(await page.locator('#drawer .rbox details.rtech').evaluate((d) => d.open)), `[${tag}] AI-77: plain words first, the technical summary folded`);
+				await page.click('#drawer .rbox details.rtech > summary'); ok((await page.innerText('#drawer .rbox details.rtech .rsum')).includes('made it green'), `[${tag}] AI-77: Technical opens to the summary`);
 				await page.click('#drawer .evp [data-evside="before"]'); // its image is gone: the pair says so in its place, never a broken picture
 				await page.waitForFunction(() => /^Stored on the server that took the upload, not here: board-light-1400\./.test(document.querySelector('#drawer .evp .evmiss:not([hidden])')?.textContent || '') && !document.querySelector('#drawer .evp img[data-ev]:not([hidden])'), null, { timeout: 5000 }).catch(() => ok(false, `[${tag}] UI-98 / CORE-104: Before shows the before side, and its missing image as text saying where it is`));
 				for (let k = errs.length - 1; k >= 0; k--) if (/status of 404/.test(errs[k])) errs.splice(k, 1); // the missing image's 404, on purpose

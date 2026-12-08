@@ -566,9 +566,10 @@ def complete(id: str, agent: str | None = None, summary: str = "", files: list[s
              handoff: str | None = None, principal: str | None = None, request_id: str | None = None, followup: dict | None = None,
              closes: list[str] | None = None, touched: list[str] | None = None, next: bool = False, branch: str | None = None, board: str | None = None, by: str | None = None,
              usage: dict | None = None, tests: list[str] | None = None, images: list[str] | None = None, not_verified: list[str] | None = None,
-             worked_minutes: int | None = None, evidence: list[dict] | None = None) -> dict:
+             worked_minutes: int | None = None, evidence: list[dict] | None = None, plain: str | None = None) -> dict:
 	"""Finish your claimed ticket (agent = your worker name, by= is accepted too): status done (review on boards that require a human look),
-	summary appended to its body. summary = cause -> fix -> tests, and what was NOT verified. Also stored as the ticket's `result`: files =
+	summary appended to its body. plain = what changed, for the owner: 1-3 plain sentences on one line (<= 400 chars), no code names;
+	the board shows it first (expected on review boards). summary = the technical part: cause -> fix -> tests, and what was NOT verified. Also stored as the ticket's `result`: files =
 	paths you changed, refs = PR / commit / URL, handoff = what tickets waiting on this one must know; they get it in their context as
 	`upstream`. Pass the same principal you claimed with. Evidence: tests = ["<command> -> <its last line>"], images = [screenshot paths],
 	not_verified = [what you did not check]; required on boards whose context.rules.require_evidence is set (tests or images, plus
@@ -596,7 +597,7 @@ def complete(id: str, agent: str | None = None, summary: str = "", files: list[s
 	evidence = _inline_evidence(BOARDS.get(board), id, agent, evidence) if evidence else evidence
 	done = BOARDS.get(board).complete(id, agent, summary, files=files, refs=refs, handoff=handoff, principal=principal,
 	                                  request_id=request_id, followup=followup, session=SESSION, closes=closes, touched=touched, usage=usage,
-	                                  tests=tests, images=images, not_verified=not_verified, worked_minutes=worked_minutes, evidence=evidence)
+	                                  tests=tests, images=images, not_verified=not_verified, worked_minutes=worked_minutes, evidence=evidence, plain=plain)
 	ack = _ack(done)
 	if evidence and (ev := (done.get("result") or {}).get("evidence")):  # AI-76: the pairs as stored (full names), so the worker sees they landed
 		ack["evidence"] = [{k: p[k] for k in ("before", "after", "caption") if k in p} for p in ev]

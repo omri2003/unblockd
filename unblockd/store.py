@@ -198,7 +198,7 @@ FIELDS = {
 }
 
 
-RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified", "evidence", "merge"}  # merge = what approved work waits for: {pr} | {branches}, merged_at / merged_by once merged (CORE-102)  # evidence = before / after image pairs (AI-72)  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
+RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified", "evidence", "merge", "plain"}  # plain = the owner's summary in plain words (AI-77)  # merge = what approved work waits for: {pr} | {branches}, merged_at / merged_by once merged (CORE-102)  # evidence = before / after image pairs (AI-72)  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
 CLOSES_MAX = 20  # tickets one complete(closes=) may close (AI-57)
 USAGE_KEYS = {"input", "output", "cache_read", "cache_write", "model", "source", "from", "to"}  # complete(usage=) (AI-65)
 USAGE_COUNTERS = ("input", "output", "cache_read", "cache_write")
@@ -3599,7 +3599,8 @@ class Store:
 	             refs: list[str] | None = None, handoff: str | None = None, principal: str | None = None, request_id: str | None = None,
 	             followup: dict | None = None, session: str | None = None, closes: list[str] | None = None,
 	             touched: list[str] | None = None, usage: dict | None = None, tests: list[str] | None = None, images: list[str] | None = None,
-	             not_verified: list[str] | None = None, worked_minutes: int | None = None, evidence: list[dict] | None = None) -> dict:
+	             not_verified: list[str] | None = None, worked_minutes: int | None = None, evidence: list[dict] | None = None,
+	             plain: str | None = None) -> dict:
 		"""Finish a claimed ticket: status done (or review when the board's `review` is on), summary appended to the body (dated, signed).
 		Also stored as `result` {summary, files, refs, handoff, by, at}: files = paths changed, refs = PR / commit / URL, handoff = what a
 		downstream ticket must know. `result.principal` = the human the claim was made for (copied from the claim). Tickets that wait on this one get it in their context() as `upstream`.
@@ -3618,8 +3619,13 @@ class Store:
 		worked_minutes (AI-40) = how long the work itself took, when the claim also covered waiting: logged on the complete event.
 		evidence = [{before?, after, caption}] (AI-72): before / after = images on this ticket (media.py; name or a label only one image
 		has), stored as result.evidence with the full names; a missing, ambiguous or non-image reference refuses the complete before
-		anything changes. Pairs count as images for require_evidence; plain images=[...] stays valid."""
+		anything changes. Pairs count as images for require_evidence; plain images=[...] stays valid.
+		plain (AI-77) = 1-3 plain sentences for the owner (what changed for you, docs/writing-tickets.md), one line <= PLAIN_MAX:
+		result.plain, shown first by the board with the summary folded under Technical; on a review board its absence is a warning."""
 		_check_result_input("complete", summary, files, refs, handoff)
+		if plain is not None and not (isinstance(plain, str) and plain.strip() and len(plain.strip()) <= PLAIN_MAX and "\n" not in plain.strip()):
+			raise TicketError(f"plain must be 1-3 plain sentences on one line, up to {PLAIN_MAX} chars: what changed, said to the owner, no code names "
+			                  "(the technical part stays in summary)")
 		evidence = _evidence_input(evidence)
 		closes = _closes_input(tid, closes)
 		if touched is not None:
@@ -3634,7 +3640,7 @@ class Store:
 				                  + {"tests": '["python -m unittest -> OK (412 tests)"]', "images": '["shots/after-board.png"]', "not_verified": '["a real Docker host"]'}[name])
 		used = _check_usage(usage) if usage is not None else None  # refused before anything changes
 		result = {"summary": summary.strip(), "files": [x.strip() for x in files or []], "refs": [x.strip() for x in refs or []],
-		          "handoff": (handoff or "").strip(), "by": agent, "at": _now(), **({"usage": used} if used else {}),
+		          "handoff": (handoff or "").strip(), "by": agent, "at": _now(), **({"usage": used} if used else {}), **({"plain": plain.strip()} if plain else {}),
 		          **{k: [x.strip() for x in v] for k, v in (("tests", tests), ("images", images), ("not_verified", not_verified)) if v is not None}}
 		def done():
 			if (seen := self._seen_request(agent, request_id, "complete", tid) or self._repeat(tid, agent, "complete")):
@@ -3697,6 +3703,9 @@ class Store:
 			out["warnings"] = clash + out.get("warnings", [])
 		if touched and (tw := self._touched_warnings(out)):
 			out["warnings"] = out.get("warnings", []) + tw
+		if not plain and self.config["review"] and out.get("status") == "review" and not out.get("already"):  # AI-77: the owner reads this first
+			out["warnings"] = out.get("warnings", []) + [f"{tid} is waiting for review without plain=: pass 1-3 plain sentences saying what changed "
+			                                             "for the owner (docs/writing-tickets.md); the board shows them above the technical summary"]
 		if ew := self._evidence_warnings(out, given=bool(evidence)):
 			out["warnings"] = out.get("warnings", []) + ew
 		if closes and (ids := (out.get("result") or {}).get("closes")):
@@ -4114,6 +4123,7 @@ def _ts(iso: str) -> float:
 WEEK_DAYS = {"monday": 0, "sunday": 6, "saturday": 5}  # config week_start -> Python weekday() of that day (API-25)
 
 
+PLAIN_MAX = 400  # complete(plain=): the plain-words summary (AI-77)
 _VIEWS_HOW = 'evidence_views must be a list of up to 10 view names like ["light-1400", "dark-1400", "light-390"] (a-z, 0-9, -)'
 
 

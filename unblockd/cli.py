@@ -7,7 +7,7 @@
     python -m unblockd.cli heartbeat ID --agent A [--note "now: writing tests"] [--until 2026-11-21T18:30:00+00:00]   # --until: a long run ends then (capped at lease_max_minutes)
     python -m unblockd.cli release ID --agent A [--reason "..."] [--next]
     python -m unblockd.cli ask ID --agent A --question "what only a human can decide" [--next]   # releases the claim, waits on a human
-    python -m unblockd.cli complete ID --agent A --summary "cause -> fix -> tests; not verified: ..." [--file PATH]... [--ref PR_OR_URL]... [--handoff "what dependents must know"] [--followup '{"title": "rest", "blocked_by": ["CORE-68"]}'] [--closes ID]... [--touched PATH]... [--usage JSON] [--test "CMD -> LAST LINE"]... [--image PATH]... [--pair BEFORE AFTER CAPTION]... [--not-verified TEXT]... [--next]
+    python -m unblockd.cli complete ID --agent A --summary "cause -> fix -> tests; not verified: ..." [--plain "what changed, in plain words"] [--file PATH]... [--ref PR_OR_URL]... [--handoff "what dependents must know"] [--followup '{"title": "rest", "blocked_by": ["CORE-68"]}'] [--closes ID]... [--touched PATH]... [--usage JSON] [--test "CMD -> LAST LINE"]... [--image PATH]... [--pair BEFORE AFTER CAPTION]... [--not-verified TEXT]... [--next]
     python -m unblockd.cli usage-from-transcript --ticket ID --transcript SESSION.jsonl [--since ISO] [--until ISO]   # token counters for complete --usage, summed from a Claude Code transcript since the claim
         # --next (complete / release / ask): also claim the next ticket (with --principal / --branch): prints {"done": ..., "next": <what claim prints>}
         # env UNBLOCKD_SESSION (claim / heartbeat / release / complete): an id of this worker's session; another session under the same name is warned (CORE-88)
@@ -225,11 +225,11 @@ class Remote:
 	def add_note(self, tid, by, text, kind="note", pin=False, reply_to=None, supersedes=None, request_id=None):
 		return self._call("POST", f"/tickets/{tid}/notes", {"by": by, "text": text, "kind": kind, "pin": pin, "reply_to": reply_to, "supersedes": supersedes, "request_id": request_id})
 	def complete(self, tid, agent, summary, files=None, refs=None, handoff=None, principal=None, request_id=None, followup=None, session=None, closes=None, touched=None, usage=None,
-	             tests=None, images=None, not_verified=None, worked_minutes=None, evidence=None):
+	             tests=None, images=None, not_verified=None, worked_minutes=None, evidence=None, plain=None):
 		return self._call("POST", f"/tickets/{tid}/complete", {"agent": agent, "summary": summary, "files": files, "refs": refs, "handoff": handoff, "principal": principal, "request_id": request_id,
 		                                                       **({"followup": followup} if followup is not None else {}), **_ses(session), **({"closes": closes} if closes else {}), **({"touched": touched} if touched is not None else {}),
 		                                                       **({"usage": usage} if usage is not None else {}),
-		                                                       **{k: v for k, v in (("tests", tests), ("images", images), ("not_verified", not_verified), ("worked_minutes", worked_minutes), ("evidence", evidence)) if v is not None}})
+		                                                       **{k: v for k, v in (("tests", tests), ("images", images), ("not_verified", not_verified), ("worked_minutes", worked_minutes), ("evidence", evidence), ("plain", plain)) if v is not None}})
 	def context(self, tid): return self._call("GET", f"/tickets/{tid}/context")
 	def knowledge(self): return self._call("GET", "/knowledge")
 	def read_doc(self, path): return self._call("GET", "/doc", path=path)
@@ -455,6 +455,7 @@ def main(argv: list[str] | None = None) -> int:
 	cp.add_argument("--pair", nargs=3, action="append", metavar=("BEFORE", "AFTER", "CAPTION"),
 	                help="a before / after pair of images (repeatable, AI-72): each an image on the ticket (name or label) or a local file, "
 	                     "uploaded first (its file name = its label: what it shows, e.g. drawer-light-1400.png); BEFORE - = nothing before"),
+	cp.add_argument("--plain", help="what changed, for the owner: 1-3 plain sentences on one line, no code names (AI-77; the summary keeps the technical part)")
 	cp.add_argument("--not-verified", action="append", help="what you did not check (repeatable; \"\" = nothing left unverified)")
 	cp.add_argument("--followup", help="JSON {title, done_when?, blocked_by?, body?, priority?, touches?}: the part left to do becomes its own ticket, ready once blocked_by is done")
 	sub.add_parser("agents")
@@ -649,7 +650,7 @@ def main(argv: list[str] | None = None) -> int:
 			                 tests=a.test, images=a.image, not_verified=a.not_verified, worked_minutes=a.worked_minutes,
 			                 **({"evidence": _pairs(s, url, a.id, a.agent, a.pair)} if a.pair else {}),
 			                 **({"closes": a.closes} if a.closes else {}), **({"touched": a.touched} if a.touched else {}), **({"followup": json.loads(a.followup)} if a.followup else {}),
-			                 **({"usage": _json_arg("--usage", a.usage)} if a.usage else {}))
+			                 **({"usage": _json_arg("--usage", a.usage)} if a.usage else {}), **({"plain": a.plain} if a.plain else {}))
 		elif a.cmd == "agents-md":
 			board = a.board or (os.environ.get("UNBLOCKD_BOARD") or "default" if url else s.config["id"])
 			text = bd.agents_md(board, a.dir)

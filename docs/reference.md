@@ -254,6 +254,7 @@ complete(id, agent, summary)   or   release(id, agent, reason)
   `require_evidence` (config) a complete without a test line or image, or without `not_verified`, is refused before anything changes,
   and the error says what to pass; tickets with an exempt tag (default `no-evidence`) need none. `context.rules.require_evidence` =
   `{exempt_tags}` or `null`.
+- **Plain words first** (AI-77): `complete(..., plain="The board now says when work waits for your review.")`: 1-3 sentences on one line (<= 400 chars), no code names, stored as `result.plain`; the drawer and the Needs you review row show it first and fold `summary` under *Technical* (NOT verified stays visible; old results show the summary as before). On a review board a complete without it answers with a warning (never refused). MCP `plain`, CLI `--plain`, REST body key `plain`, `Remote`. How to write it: docs/writing-tickets.md.
 - **Before / after pairs** (AI-72): work a person checks by eye ends with image pairs, not an HTML page:
   `complete(..., evidence=[{"before": "drawer-light-1400.<hash>.webp", "after": "drawer-light-1400.<hash>.webp", "caption": "Empty sections are one chip row"}])`.
   `before` / `after` name images on the ticket (see Images on tickets: the full name, or a label only one image has); `before` is left
