@@ -16,7 +16,7 @@ Shorter agent docs, same meaning. Built on the idea of caveman-compress (juliusb
 2. Rewrite. Either:
    - headless: `python .claude/skills/unblockd-compress/compress.py SOURCE <scratch>/OUT.md [--facts facts.txt]` (uses your `claude` CLI login, one automatic fix round), or
    - yourself: follow `docs/writing-for-agents.md` (the style guide) and `RULES.md` (what check.py enforces), write the result to `<scratch>/OUT.md`.
-3. Check: `python .claude/skills/unblockd-compress/check.py SOURCE <scratch>/OUT.md [--facts facts.txt]`. FAIL = keep the original or fix only what it names. Read every warning.
+3. Check: `python .claude/skills/unblockd-compress/check.py SOURCE <scratch>/OUT.md [--facts facts.txt]` (the same checker as `python -m unblockd.cli doc-check`, which lives in `unblockd/doccheck.py`). FAIL = keep the original or fix only what it names. Read every warning.
 4. Show the person: the token saving, the warnings, and a diff (`git diff --no-index SOURCE OUT.md`). Replace SOURCE only after they say yes.
 
 ## Rules

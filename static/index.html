@@ -159,6 +159,15 @@ a.btn{display:inline-block;text-decoration:none}
 .nr.open .nd-f textarea{flex-basis:100%;order:-1;background:var(--surface)}
 .prl{display:inline-flex;flex-wrap:wrap;align-items:center;gap:0 6px;margin:4px 0 6px;padding:2px 10px;border:1px solid var(--line);border-radius:99px;font-size:.8rem;font-weight:700;background:var(--surface);text-decoration:none} .prl:hover{border-color:var(--ink)} .prl svg{flex:none} .prl .s{font-weight:600;color:var(--muted)} .prl .s.m{color:var(--plum)} .prl .s.bad{color:var(--cinnabar)} .prl.bad{border-color:var(--cinnabar)} /* UI-111: a result's PR, under its summary */
 .rbox{border:1px solid var(--line);border-left:3px solid var(--plum);border-radius:6px;padding:6px 10px;margin:8px 0} .rbox p{margin:0 0 4px;overflow-wrap:anywhere} .rbox ul{margin:0 0 4px;padding-left:1.2em} .rbox li{overflow-wrap:anywhere} .rbox a{color:var(--jade)} .rbox h5{margin:4px 0 2px;font-size:.75rem;font-weight:600;color:var(--muted)}
+.lnk{background:none;border:0;padding:0;font:inherit;color:var(--jade);text-decoration:underline;cursor:pointer}
+.tag.dhm,.dn .tag.dhm{color:var(--amber);font-weight:700} .tag.dhs,.dn .tag.dhs{color:var(--plum);font-weight:700}
+.dstale{margin:.3rem 0;padding:4px 10px;border-left:3px solid var(--plum);background:var(--plum-soft);border-radius:4px;font-size:.88rem;overflow-wrap:anywhere}
+.dmark{margin:.3rem 0;padding:6px 10px;border-left:3px solid var(--amber);background:var(--amber-soft);border-radius:4px;font-size:.88rem;overflow-wrap:anywhere} .dmark p{margin:0 0 .35rem}
+.dmf{display:grid;gap:.3rem;margin:.3rem 0;font-size:.88rem} .dmf span{display:flex;flex-wrap:wrap;gap:.4rem} .dmf input{flex:1 1 12rem;min-width:0;min-height:var(--ctl)} /* one control height with its button */
+.wlist{list-style:none;padding:0;margin:.5rem 0;display:grid;gap:.5rem} .wlist>li{padding:8px 10px;border-radius:var(--r);background:var(--surface);box-shadow:var(--sh1)} .wlist>li.busy{opacity:.7}
+.wlist label{display:flex;gap:.5rem;align-items:center;font-weight:600;min-height:32px} .wlist label code{overflow-wrap:anywhere;min-width:0} .wlist input[type=checkbox]{width:18px;height:18px;flex:none}
+.wlist>li>.tag{margin-left:1.6rem} .wlist>li>.tag+.tag{margin-left:.5rem} .wlist .tag.wsp{color:var(--ink);font-weight:700} .wwhy{margin:.25rem 0 .2rem 1.6rem;padding:0;font-size:.86rem} .wm{margin:0 0 0 1.6rem;font-size:.8rem;color:var(--muted)} .wgo{position:sticky;bottom:0;background:var(--surface);padding:.5rem 0;margin:0}
+.rbox .dck{list-style:none;padding:0;margin:.2rem 0 .4rem;font-size:.88rem;font-variant-numeric:tabular-nums} .rbox .dck li{display:flex;flex-wrap:wrap;gap:0 .45em;align-items:baseline;padding:.12rem 0} .rbox .dck code{overflow-wrap:anywhere} .rbox .dck .dv{font-size:.76rem;font-weight:600;padding:0 .4em;border-radius:999px;border:1px solid var(--line)} .rbox .dck .dv.ok{color:var(--jade);border-color:var(--jade)} .rbox .dck .dv.bad{color:var(--cinnabar);border-color:var(--cinnabar)} .rbox .dck .dd{color:var(--muted)}
 .rbox .usg{display:flex;flex-wrap:wrap;gap:0 .35em;font-variant-numeric:tabular-nums;font-size:.88rem} .rbox .usg i{font-style:normal;color:var(--muted)} .rbox .usg-s{font-size:.78rem;color:var(--muted)}
 .rsum{margin:2px 0 6px} .rsum ul,.rsum ol{margin:0 0 4px} .rsum.fold{max-height:9.6em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 55%,transparent);mask-image:linear-gradient(#000 55%,transparent)} .rbox .rmore{margin:0 0 6px} .rbox .rnv{margin:4px 0 6px;padding:4px 8px;border-left:3px solid var(--amber);background:var(--amber-soft);border-radius:4px} .rnv b{color:var(--amber)} /* UI-79 */
 /* digest rows (UI-55, design C "Outcome rows"): every row is a flattened ticket. ONE grid for the whole list (subgrid), so
@@ -984,7 +993,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
   <section class="roadwrap" id="roadWrap" hidden aria-label="Roadmap"></section>
   <section class="docswrap" id="docsWrap" hidden aria-label="What agents read">
     <div class="dprob" id="dProb" role="group" aria-label="Problems"></div>
-    <div class="dtools"><input type="search" id="dQ" class="dq" placeholder="Search tickets and docs (/)" aria-label="Search tickets and docs" autocomplete="off"><span class="dqn" id="dQn" aria-live="polite"></span><button type="button" class="btn ghost sm" id="dShutAll" data-dshutall>Collapse all</button><button type="button" class="btn ghost sm" data-drefresh>Refresh</button>
+    <div class="dtools"><input type="search" id="dQ" class="dq" placeholder="Search tickets and docs (/)" aria-label="Search tickets and docs" autocomplete="off"><span class="dqn" id="dQn" aria-live="polite"></span><button type="button" class="btn ghost sm" data-dworth title="Docs with a problem, ranked: tick some and make one ticket to improve them">Worth improving <b id="dWn"></b></button><button type="button" class="btn ghost sm" id="dShutAll" data-dshutall>Collapse all</button><button type="button" class="btn ghost sm" data-drefresh>Refresh</button>
       <details class="dhow" data-how="docs"><summary>How to read this view</summary><div class="dleg">
       <span><i class="sw" style="border:2px solid var(--ink);border-radius:50%"></i>A band is one rule in unblockd.json: one line per ticket it reaches (two tags, two lines)</span>
       <span><i class="sw" style="border:1px dashed var(--muted);border-radius:3px"></i>Also in this band, listed above</span>
@@ -1896,6 +1905,9 @@ document.addEventListener('click',e=>{const b=e.target.closest?.('[data-rmore]')
   b.previousElementSibling?.classList.toggle('fold',!on); b.textContent=on?'Show less':'Show more'; b.setAttribute('aria-expanded',on);});
 // AI-65: token counters measured by a hook / orchestrator / person (result.usage), shown only when present. check: tk(950)==='950', tk(18420)==='18k', tk(2140)==='2.1k', tk(1284300)==='1.3M'
 const tk=n=>n<1e3?String(n):n<1e4?(n/1e3).toFixed(1).replace(/\.0$/,'')+'k':n<1e6?Math.round(n/1e3)+'k':(n/1e6).toFixed(1).replace(/\.0$/,'')+'M';
+// AI-71: an improve ticket's docs, tokens before -> after (estimated, chars / 4) and the checker's verdict (policy docs must PASS to complete)
+const docChecksHtml=d=>!Array.isArray(d)||!d.length?'':`<h5>Doc sizes</h5><ul class="dck">${d.map(c=>{const has=c.before!=null&&c.after!=null, pct=has&&c.before?Math.round(100*(c.after-c.before)/c.before):null;
+  return `<li><code>${esc(c.path)}</code>${has?`<span title="${Number(c.before).toLocaleString()} -> ${Number(c.after).toLocaleString()} tokens (estimated: characters / 4)">≈${tk(c.before)} → ≈${tk(c.after)} tokens</span>${pct?`<span class="dd">${pct>0?'+':'−'}${Math.abs(pct)}%</span>`:''}`:'<span class="dd">not checked</span>'}${c.verdict?`<span class="dv ${c.verdict==='PASS'?'ok':'bad'}">checker ${esc(c.verdict)}</span>`:''}<span class="dd">${esc(c.type||'')}</span></li>`;}).join('')}</ul>`;
 const usageHtml=u=>{ if(!u||typeof u!=='object'||u.input==null) return '';
   const part=(k,l)=>u[k]==null?'':`<span title="${Number(u[k]).toLocaleString()} ${l}"><b>${tk(u[k])}</b> ${l}</span>`, win=u.from&&u.to?Date.parse(u.to)-Date.parse(u.from):null;
   const src=[u.model,u.source?`measured by ${u.source}`:'',win!=null&&win>=0?`over ${dur(win)}`:''].filter(Boolean).map(esc).join(' · ');
@@ -1924,7 +1936,7 @@ const fileLink=refs=>{ // the best ref a file can be shown at: a PR (its diff), 
   if(m=find(/^(https:\/\/[^/\s]+\/[^\s?#]+?)\/-\/(?:commit|tree)\/([^\s?#]+?)\/?(?:[?#]|$)/)) return {how:`the file at ${m[2].length>=40?m[2].slice(0,7):m[2]}`,href:f=>`${m[1]}/-/blob/${m[2]}/${encPath(f)}`}; // GitLab-style /-/commit/<sha> or /-/tree/<branch>
   return null;};
 const fileLi=(f,L)=>!L||!f||/[*?[\]]|^\/|(^|\/)\.\.(\/|$)|^[a-z]+:/i.test(f)?`<li><code>${esc(f)}</code></li>`:`<li><a class="rfile" href="${esc(L.href(f))}" target="_blank" rel="noopener" title="${esc(`Open ${L.how}`)}"><code>${esc(f)}</code></a></li>`; // globs, absolute or odd paths stay plain
-const resultHtml=(r,done,pr)=>!r?'':(P=>`<div class="rbox">${sumHtml(r)}${prPill(P,pr)}${(w=>w.main||w.muted?`<p class="hint">${esc(w.main)}${w.muted?`${w.main?' ':''}<span>(${w.muted})</span>`:''}</p>`:'')(whoLine(r,done))}${r.files?.length?(L=>`<h5>Files changed</h5><ul>${r.files.map(f=>fileLi(f,L)).join('')}</ul>`)(fileLink(r.refs)):''}${(R=>R.length?`<h5>References</h5><ul>${R.map(x=>/^https?:\/\//.test(x)?`<li><a href="${esc(x)}" target="_blank" rel="noopener">${esc(x)}</a></li>`:`<li><code>${esc(x)}</code></li>`).join('')}</ul>`:'')((r.refs||[]).filter(x=>x!==P?.ref))}${r.handoff?`<h5>Handoff</h5><p>${md(r.handoff)}</p>`:''}${usageHtml(r.usage)}<span class="hint">${esc(r.by||'')} ${esc(r.at?hm(new Date(r.at)):'')}</span></div>`)(prRef(r.refs));
+const resultHtml=(r,done,pr)=>!r?'':(P=>`<div class="rbox">${sumHtml(r)}${prPill(P,pr)}${(w=>w.main||w.muted?`<p class="hint">${esc(w.main)}${w.muted?`${w.main?' ':''}<span>(${w.muted})</span>`:''}</p>`:'')(whoLine(r,done))}${r.files?.length?(L=>`<h5>Files changed</h5><ul>${r.files.map(f=>fileLi(f,L)).join('')}</ul>`)(fileLink(r.refs)):''}${(R=>R.length?`<h5>References</h5><ul>${R.map(x=>/^https?:\/\//.test(x)?`<li><a href="${esc(x)}" target="_blank" rel="noopener">${esc(x)}</a></li>`:`<li><code>${esc(x)}</code></li>`).join('')}</ul>`:'')((r.refs||[]).filter(x=>x!==P?.ref))}${docChecksHtml(r.doc_checks)}${r.handoff?`<h5>Handoff</h5><p>${md(r.handoff)}</p>`:''}${usageHtml(r.usage)}<span class="hint">${esc(r.by||'')} ${esc(r.at?hm(new Date(r.at)):'')}</span></div>`)(prRef(r.refs));
 // Agent stats (#apanel): fetched when the panel opens or the range changes, never on the 4 s poll. One row per profile.
 let AP={days:store.get('agentDays',7),ev:null,err:'',tab:pickOf(store.get('agentTab','stats'),['stats','tools'],'stats'),tl:null,draft:null,terr:'',more:false}, apTok=0;
 const profOf=a=>(CFG.agents||[]).map(p=>p.name).filter(p=>a===p||a.startsWith(p+'-')).sort((x,y)=>y.length-x.length)[0]||'Not in a profile';
@@ -2486,7 +2498,8 @@ document.addEventListener('click',e=>{ const b=e.target.closest?.('[data-sugt]')
 for(const ev of['input','change']) document.addEventListener(ev,e=>{ if(e.target.closest?.('#editForm .rq-l')) markReq();
   if(['f-title','f-body','f-done'].includes(e.target.id)) hintsSoon();
   if(e.target.id==='f-prefix'){ const p=$('f-pillar'),v=e.target.value.trim().toUpperCase(); if(p&&(!p.value||p.dataset.auto)&&(PILLARS.includes(v)||p.dataset.auto)){ p.value=PILLARS.includes(v)?v:''; p.dataset.auto=p.value?'1':''; markReq(); } } }); // the pillar follows the prefix until picked by hand
-document.addEventListener('change',e=>{ if(e.target.id==='f-pillar') delete e.target.dataset.auto; });
+document.addEventListener('change',e=>{ if(e.target.id==='f-pillar') delete e.target.dataset.auto;
+  if(e.target.matches?.('[data-wpick]')){e.target.checked?WSEL.add(e.target.value):WSEL.delete(e.target.value);const b=document.querySelector('[data-dimprove]'),n=WSEL.size;if(b)b.disabled=!n;const l=$('wSel');if(l)l.textContent=n?`${n} doc${n>1?'s':''} ticked`:'Tick the docs to put in one ticket';} });
 async function submitForm(f){
   const m=$('fMsg'); m.className='msg'; m.textContent='Saving…';
   const data={title:$('f-title').value,status:$('f-status')?.value||'todo',priority:$('f-priority').value||null,owner:$('f-owner').value,
@@ -2593,6 +2606,9 @@ document.addEventListener('click',async e=>{
   if(b=g('[data-dnode]')){openDocNode(b.dataset.dnode);return;}
   if(b=g('[data-dprob]')){DV.f=DV.f===b.dataset.dprob?null:b.dataset.dprob;renderDocs();return;}
   if(g('[data-drefresh]')){loadDocs();return;}
+  if(g('[data-dworth]')){openWorth();return;}
+  if(g('[data-dimprove]')){dImprove();return;}
+  if(b=g('[data-dunmark]')){dMark(b.dataset.dunmark,'',true);return;}
   if(b=g('[data-dshut]')){dShut(b.dataset.dshut,!!b.dataset.didle);document.querySelector(`#dStage [data-dshut="${CSS.escape(b.dataset.dshut)}"]`)?.focus();return;}
   if(g('[data-dshutall]')){dShutAll();return;}
   if(g('[data-anew]')){mapNew();return;}
@@ -2669,6 +2685,7 @@ document.addEventListener('keydown',e=>{ if(e.key==='Enter'&&(e.ctrlKey||e.metaK
 document.addEventListener('input',e=>{ const k=e.target.dataset?.draft; if(k) DRAFTS[k]=e.target.value; if(e.target.matches?.('textarea[data-draft]')) growTa(e.target); if(e.target.closest?.('#splitForm')) SPLITD={text:$('sp-t').value,seq:$('sp-seq').checked}; });
 document.addEventListener('submit',e=>{ if(e.target.dataset.nform){e.preventDefault();submitNeeds(e.target);return;}
   if(e.target.dataset.aform){e.preventDefault();archSubmit(e.target);return;}
+  if(e.target.dataset.dmark!=null){e.preventDefault();dMark(e.target.dataset.dmark,e.target.r.value.trim(),false);return;}
   const h={splitForm:submitSplit,editForm:submitForm,boardForm:submitBoard}[e.target.id]; if(h){e.preventDefault();h(e.target);} });
 // p, then 0-3 or - : set the priority of the open ticket (else the focused card). p alone shows a hint for 1.5 s.
 // Map editing: Esc leaves a connection form (not the whole panel); typing in the new-component title derives the key until the key is edited by hand
@@ -3198,6 +3215,9 @@ const DPROB=[['nodocs',['ticket without docs','tickets without docs'],g=>g.no_do
   ['big',['doc too big to send','docs too big to send'],g=>dBig(g),'bad','Docs bigger than the context budget: agents get the path only, never the text. Split or shorten them.','nothing too big to send'],
   ['hubs',['hub doc','hub docs'],g=>g.hubs,'','Docs read by the most tickets (2 or more; board-wide docs excluded). Changing one affects many tickets.'],
   ['orphans',['orphan doc','orphan docs'],g=>g.orphans,'','Docs that only another doc links to. No ticket makes an agent read them.'],
+  ['marked',['doc marked for improvement','docs marked for improvement'],g=>(g.marked||[]).map(m=>m.path),'','Docs a person marked because something in them confuses. Click a doc to read why or clear it; Worth improving lists them first.'],
+  ['stale',['doc may be out of date','docs may be out of date'],g=>g.stale||[],'','The files these docs describe (a Map note\'s paths, or the files a doc names) changed in 3 or more commits since the doc last did (from git). They may say something that is no longer true.'],
+  ['costly',['costly doc','costly docs'],g=>(g.costly||[]).map(c=>c.path),'','The docs that cost the most: estimated tokens × the open tickets that read them, 50k tokens or more across their claims.'],
   ['suggest',['ticket could get a doc','tickets could get a doc'],g=>dSugIds(g),'','Tickets without docs where a doc of this repo clearly names what they touch (the exact path, or it in a heading or a link). Click a ticket to see why and add it.']];
 const dSugIds=g=>Object.keys(g.suggest||{}).filter(id=>!g.suggest[id][0]?.weak); // tickets with a real suggestion (weak matches: only in the preview)
 const dBig=g=>g.docs.filter(d=>!d.builtin&&!d.image&&d.kind!=='skill'&&d.size>g.budget).map(d=>d.path); // a skill is never inlined, so never too big
@@ -3243,6 +3263,7 @@ function dSets(f){ // what a problem filter, a selected ticket / band or a hover
   else if(f==='big')dBig(g).forEach(p=>{d.add(p);g.reads.forEach(r=>{if(r.doc===p)t.add(r.ticket);});});
   else if(f==='hubs')g.hubs.forEach(h=>{d.add(h.path);g.reads.forEach(r=>{if(r.doc===h.path)t.add(r.ticket);});});
   else if(f==='suggest')dSugIds(g).forEach(id=>{t.add(id);g.suggest[id].forEach(x=>d.add(x.path));});
+  else if(f==='marked'||f==='stale'||f==='costly')DPROB.find(p=>p[0]===f)[2](g).forEach(p=>{d.add(p);g.reads.forEach(r=>{if(r.doc===p)t.add(r.ticket);});});
   else if(f==='orphans')g.orphans.forEach(x=>{d.add(x);g.links.forEach(l=>{if(l.to===x)d.add(l.from);});});
   return {t,d,a,k,id};
 }
@@ -3430,7 +3451,7 @@ function renderDocs(){
   const noop=(p,b)=>(b.via==='tag'||b.via==='profile')&&brdWhole.has(dFile(p)); // the board already sends the whole file to every ticket (a section of it is dropped too), so this entry does nothing
   const canGo=(p,b)=>noop(p,b)?`<span class="dwarn soft" title="${esc(dFile(p))} is in the board's docs, so every open ticket already gets it. This entry in ${esc(bandRule(b))} adds nothing and can go.">can go</span>`:'';
   const dRow=(p,b)=>{const d=byP.get(p)||{path:p};if(b.via==='skill')return `<li><button type="button" class="dn dk sk${bad.has(p)?' bad':''}" data-dnode="${esc(p)}" data-n="d:${esc(p)}"><i class="mk" title="${bad.has(p)?'Broken: the skill file is gone':'Skill: the agent harness loads it, unblockd only names it'}"></i>${dPath(p)}${d.skill?`<span class="tag" title="Skill name in unblockd.json">${esc(d.skill)}</span>`:''}${dSkSz(d)}<span class="tag rc">${d.readers?'×'+d.readers:''}</span></button></li>`;
-    return `<li><button type="button" class="dn dk${bad.has(p)?' bad':''}${hubs.has(p)?' hub':''}${d.linked_only?' orph':''}${d.image?' img':''}${b.via==='board'&&!bad.has(p)?' brd':''}" data-dnode="${esc(p)}" data-n="d:${esc(p)}"><i class="mk" title="${bad.has(p)?'Broken reference':b.via==='board'?'Board-wide: every ticket reads it':hubs.has(p)?'Hub: read by '+d.readers+' tickets':d.linked_only?'Only linked from another doc':d.image?'Image: sent as a path':'Doc'}"></i>${dPath(p)}${d.builtin?'<span class="tag">built-in</span>':''}${p.includes('#')&&!d.builtin?'<span class="tag" title="Only this section is sent, with the doc&#39;s outline (its headings)">section</span>':''}${canGo(p,b)}${dMeter(d,B)}<span class="tag rc">${d.readers?'×'+d.readers:''}</span></button></li>`;};
+    return `<li><button type="button" class="dn dk${bad.has(p)?' bad':''}${hubs.has(p)?' hub':''}${d.linked_only?' orph':''}${d.image?' img':''}${b.via==='board'&&!bad.has(p)?' brd':''}" data-dnode="${esc(p)}" data-n="d:${esc(p)}"><i class="mk" title="${bad.has(p)?'Broken reference':b.via==='board'?'Board-wide: every ticket reads it':hubs.has(p)?'Hub: read by '+d.readers+' tickets':d.linked_only?'Only linked from another doc':d.image?'Image: sent as a path':'Doc'}"></i>${dPath(p)}${d.builtin?'<span class="tag">built-in</span>':''}${p.includes('#')&&!d.builtin?'<span class="tag" title="Only this section is sent, with the doc&#39;s outline (its headings)">section</span>':''}${canGo(p,b)}${dHealthTags(d,g)}${dMeter(d,B)}<span class="tag rc">${d.readers?'×'+d.readers:''}</span></button></li>`;};
   const gLine=b=>b.also.length?`<li class="galso"><span class="gl">${b.via==='skill'?'Also a doc, listed above:':'Also sent, listed above:'}</span>${b.also.map(p=>{const h=bands.find(x=>x.docs.includes(p));
     return `<button type="button" class="dn gchip" data-dnode="${esc(p)}" data-n="g:${esc(b.key)}|${esc(p)}" title="${esc(p)}: listed under ${esc(h?bandShort(h):'')}; this rule sends it too."><span class="gp"><i>${esc(dDir(p))}</i>${esc(dBase(p))}</span>${canGo(p,b)}</button>`;}).join('')}</li>`:''; // UI-65: one line of chips, full paths
   D_.innerHTML=bands.length?bands.map(b=>{const n=b.via==='board'?g.tickets.length:b.tickets.length,m=b.docs.length+b.also.length,an='a:'+b.key,port=b.via==='tag'||b.via==='profile'||b.via==='skill',sk=b.via==='skill';
@@ -3443,6 +3464,7 @@ function renderDocs(){
   $('dQn').textContent=q?(nt||nd?`${nt} ticket${nt===1?'':'s'}, ${nd} doc${nd===1?'':'s'}`:'No match'):'';
   const anyOpen=[...document.querySelectorAll('#dStage [data-dshut]')].some(b=>b.getAttribute('aria-expanded')==='true');
   $('dShutAll').textContent=anyOpen?'Collapse all':'Expand all';
+  $('dWn').textContent=(g.worth_improving||[]).length||'';
   markDocs();
 }
 function markDocs(){ // classes + lines only; cheap, runs on hover
@@ -3475,16 +3497,57 @@ function markDocs(){ // classes + lines only; cheap, runs on hover
     out+=`<path class="l${s?' s':''}" d="M${A[2]},${A[1]}C${x+bulge},${A[1]} ${x+bulge},${B_[1]} ${B_[2]},${B_[1]}"/>`;}
   svg.innerHTML=out;
 }
-function openDocNode(path){ // side panel for one doc: who reads it, what it links to, why it is broken
+function openDocNode(path,keep){ // side panel for one doc: who reads it, what it links to, why it is broken, its health (AI-70)
   const g=DV.data,d=g&&g.docs.find(x=>x.path===path);if(!d)return;
   const rd=g.reads.filter(r=>r.doc===path),to=g.links.filter(l=>l.from===path).map(l=>l.to),from=g.links.filter(l=>l.to===path).map(l=>l.from);
   const dl=a=>a.length?`<ul class="dlist">${a.map(p=>`<li><button type="button" class="kdoc" data-dnode="${esc(p)}">${esc(p)}</button></li>`).join('')}</ul>`:'<p class="hint">None.</p>';
   openId=null;openDrawer(`<div class="dhead"><h2 id="dTitle" style="margin:0;font-size:1.05rem;overflow-wrap:anywhere;font-family:var(--mono)">${esc(path)}</h2><span class="sp"><button type="button" class="btn ghost" data-close>Close</button></span></div>
     <p class="hint">${dKind[d.builtin?'builtin':d.kind]}${d.kind==='skill'?` <code>${esc(d.skill||'')}</code>: the agent harness loads it. unblockd sends workers its name and path, never its text, and it is not in the context budget`:''}${d.builtin?' (the worker protocol, shipped with unblockd; every ticket reads it through the MCP prompt)':''}${d.size!=null?`, ${Math.max(1,Math.round(d.size/1000))}k`:''}${d.linked_only?'. No ticket reads it; only another doc links here.':''}</p>
     ${d.error?`<p class="msg err">Broken: ${esc(d.error)}. Fix the path in the docs list of the ticket, profile or board that names it.</p>`:`<p><button type="button" class="btn sm" data-doc="${esc(path)}">View file</button></p>`}
+    ${dHealthPanel(d)}
     <h3 class="dh3">Read by ${rd.length} ticket${rd.length===1?'':'s'}</h3>
     ${rd.length?`<ul class="dlist">${rd.map(r=>{const t=g.tickets.find(x=>x.id===r.ticket);return `<li><button type="button" data-open="${esc(r.ticket)}"><span class="tid">${esc(r.ticket)}</span> ${inline(t?t.title:'')}</button><span class="ksrc">${esc(r.via==='tag'?'tag #'+r.from:r.via==='profile'?'profile '+r.from:r.via==='skill'?'skill, from '+(r.from==='board'?'the board':r.from==='profile'?'its profile':'the ticket'):dKind[r.via]||r.via)}</span></li>`;}).join('')}</ul>`:'<p class="hint">No open ticket.</p>'}
-    <h3 class="dh3">Links to</h3>${dl(to)}<h3 class="dh3">Linked from</h3>${dl(from)}`);
+    <h3 class="dh3">Links to</h3>${dl(to)}<h3 class="dh3">Linked from</h3>${dl(from)}`,keep);
+}
+// Doc health (AI-33, AI-70): marked / stale / costly come from GET /knowledge (found with no AI). A doc's panel marks it for improvement or clears
+// the mark; Worth improving (drawer) lists every doc with a problem, the person ticks some and Improve these makes ONE ticket. Nothing runs on its own.
+const WSEL=new Set(); // ticked in Worth improving; kept while the panel is reopened after a write
+const dReload=async()=>{try{DV.data=await jf(API+'/knowledge');DV.ctx={};if(DV.sel&&DV.sel.startsWith('t:'))dLoadCtx(DV.sel.slice(2));}catch(e){DV.err=e.message||'Could not load';}if(state.view==='docs')renderDocs();}; // after a write: never the early return of a loadDocs() already under way (its answer may predate the write)
+const dTkn=n=>'≈'+tk(Math.round(n)); // a token count (already in tokens) as the Docs view shows sizes
+const dHealthTags=(d,g)=>`${d.mark?`<span class="tag dhm" title="${esc('Marked for improvement by '+d.mark.by+(d.mark.reason?': '+d.mark.reason:''))}">marked</span>`:''}${d.stale?`<span class="tag dhs" title="${esc(`${d.stale.paths.join(', ')}${d.stale.more?' and '+d.stale.more+' more':''} changed in ${d.stale.commits} commits since this doc did: it may be out of date`)}">stale</span>`:''}${(g.costly||[]).some(c=>c.path===d.path)?`<span class="tag" title="${esc(`${dTkn(d.tokens)} tokens × ${d.readers} open tickets = ${dTkn(d.cost)} tokens across their claims`)}">costly</span>`:''}`;
+function dHealthPanel(d){ // the doc's panel: what it costs, whether it may be stale, its mark (or the form to mark it)
+  if(d.builtin||d.image||d.kind==='skill'||d.error)return '';
+  const m=d.mark,s=d.stale;
+  return `<h3 class="dh3">Doc health</h3>${d.tokens!=null?`<p class="hint">${dTkn(d.tokens)} tokens × ${d.readers} open ticket${d.readers===1?'':'s'} = <b>${dTkn(d.cost)} tokens</b> across their claims.</p>`:''}
+    ${s?`<p class="dstale"><b>May be out of date.</b> ${esc(s.paths.join(', '))}${s.more?` and ${s.more} more`:''} changed in ${s.commits} commits since this doc last changed (<time datetime="${esc(s.since)}">${esc(hm(new Date(s.since)))}</time>).</p>`:''}
+    ${m?`<div class="dmark"><p><b>Marked for improvement</b> by ${esc(m.by)} <time datetime="${esc(m.at)}">${esc(hm(new Date(m.at)))}</time>${m.reason?`: “${esc(m.reason)}”`:''}${m.ticket?` · in <button type="button" class="lnk" data-open="${esc(m.ticket)}">${esc(m.ticket)}</button>`:''}</p><button type="button" class="btn ghost sm" data-dunmark="${esc(d.path)}">Clear mark</button></div>`
+      :`<form class="dmf" data-dmark="${esc(d.path)}"><label for="dmR">Something wrong with it? Mark it, and it is listed first in Worth improving.</label><span><input id="dmR" name="r" maxlength="300" autocomplete="off" placeholder="What confuses you (optional)"><button class="btn" type="submit">Mark for improvement</button></span></form>`}`;
+}
+async function dMark(path,reason,clear,quiet){
+  const was=(DV.data?.marked||[]).find(x=>x.path===path); // Undo puts back what was there
+  try{await jf(API+'/knowledge/marks','POST',{path,reason:reason||'',clear:!!clear});}catch(e){toast(e.message,{err:1});return;}
+  await dReload();if(!$('drawer').hidden&&$('dTitle')?.textContent===path)openDocNode(path,true);
+  if(!quiet)toast(clear?`Mark cleared on ${path}`:`Marked ${path} for improvement`,{undo:()=>was?dMark(path,was.reason||'',false,true):dMark(path,'',true,true)});
+}
+function openWorth(keep){ // the ranked list; Improve these = ONE ticket for the ticked docs
+  const g=DV.data,w=g?.worth_improving||[];if(!g)return;
+  for(const p of [...WSEL])if(!w.some(i=>i.path===p&&!i.ticket))WSEL.delete(p);
+  const TY={policy:'policy',reference:'reference',architecture:'architecture note'};
+  openId=null;openDrawer(`<div class="dhead"><h2 id="dTitle" style="margin:0;font-size:1.1rem">Worth improving</h2><span class="sp"><button type="button" class="btn ghost" data-close>Close</button></span></div>
+    <p class="hint">Docs with a problem: the ones people marked first, then docs that may be out of date, then the biggest. Tick the ones to fix and press <b>Improve these</b>: it makes one ticket for an agent with the reason per doc and how to fix each kind (a doc over the whole context budget is split into sections first, since shortening alone saves only a few percent; policy docs get shorter and must pass the checker; big references are split by section; architecture notes are checked against the code). Nothing changes until someone works that ticket.</p>
+    ${w.length?`<ul class="wlist">${w.map(i=>`<li class="${i.ticket?'busy':''}"><label><input type="checkbox" data-wpick value="${esc(i.path)}"${WSEL.has(i.path)?' checked':''}${i.ticket?' disabled':''}><code>${esc(i.path)}</code></label><span class="tag">${TY[i.type]||esc(i.type)}</span>${i.split?'<span class="tag wsp" title="Bigger than the whole context budget: split it into sections (tickets name path#heading) before shortening it">split first</span>':''}
+      <ul class="wwhy">${i.reasons.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>
+      <p class="wm">${i.tokens?`${dTkn(i.tokens)} tokens × ${i.readers} reader${i.readers===1?'':'s'}`:''}${i.saving?` · saves about ${dTkn(i.saving)} tokens across claims (estimate)`:''}${i.ticket?` · being improved in <button type="button" class="lnk" data-open="${esc(i.ticket)}">${esc(i.ticket)}</button>`:''}</p></li>`).join('')}</ul>
+      <p class="wgo"><button type="button" class="btn" data-dimprove${WSEL.size?'':' disabled'}>Improve these</button> <span class="hint" id="wSel" aria-live="polite">${WSEL.size?`${WSEL.size} doc${WSEL.size>1?'s':''} ticked`:'Tick the docs to put in one ticket'}</span></p>`
+      :`<p class="none">Nothing needs work: no doc is marked, out of date, too big or costly. Mark one from its panel (click a doc) when something in it confuses you.</p>`}`,keep);
+}
+async function dImprove(){
+  const paths=[...WSEL];if(!paths.length)return;
+  let r;try{r=await jf(API+'/knowledge/improve','POST',{paths,prefix:qaPrefix()});}catch(e){toast(e.message,{err:1});return;}
+  const id=r.ticket.id;WSEL.clear();await load(true);await dReload();openWorth(true);
+  const m=document.createElement('span');m.append(`Created ${id}: improve ${paths.length} doc${paths.length>1?'s':''} `);
+  const o=document.createElement('button');o.type='button';o.className='lnk';o.dataset.open=id;o.textContent='Open';m.append(o);
+  toast(m,{undo:async()=>{try{await api('DELETE','/'+encodeURIComponent(id));await load(true);await dReload();if(!$('drawer').hidden&&$('dTitle')?.textContent==='Worth improving')openWorth(true);toast(`${id} deleted`);}catch(e){toast('Undo failed: '+e.message,{err:1});}}});
 }
 $('dQ').addEventListener('input',e=>{DV.q=e.target.value;if(DV.data)renderDocs();});
 {const st=$('dStage');

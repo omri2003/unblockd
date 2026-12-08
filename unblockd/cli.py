@@ -18,6 +18,10 @@
     python -m unblockd.cli context ID              # docs + attached files to read before working ID
     python -m unblockd.cli knowledge               # open tickets with no doc of their own (+ suggested docs) and broken doc refs
     python -m unblockd.cli doc PATH                # one file from the project repo
+    python -m unblockd.cli doc-mark PATH [--reason TEXT] [--by NAME] [--clear]   # mark a doc for improvement (doc health), or clear the mark
+    python -m unblockd.cli doc-check PATH --base REV [--id ID --agent NAME] | doc-check OLD NEW [--facts F]   # the rewrite checker (an improve ticket's policy docs must PASS)
+    python -m unblockd.cli doc-health              # Worth improving: docs by problem and cost, with the reason and estimated saving
+    python -m unblockd.cli doc-improve PATH... [--prefix P] [--by NAME]   # Improve these: ONE ticket for those docs (reasons + the rule per doc type)
     python -m unblockd.cli attach ID FILE [--name N]   # attach a local text file to a ticket
     python -m unblockd.cli get ID
     python -m unblockd.cli create --prefix BUG --title "..." [--component KEY]... [--guideline TEXT]... [--skill NAME]... [--mcp NAME]... [--json '{"priority": "P1", ...}'] [--agent A]   # --agent: strict schema, may park as a proposal
@@ -226,7 +230,38 @@ class Remote:
 	def write_doc(self, path, text, expected=None, by="human"):
 		return self._call("PUT", "/docs/" + urllib.parse.quote(path), {"text": text, "by": by}, headers={"If-Match": expected} if expected else None)
 	def read_docs(self, paths): return self._call("GET", "/docs?" + urllib.parse.urlencode([("path", p) for p in paths]))
+	def mark_doc(self, path, by="human", reason="", clear=False): return self._call("POST", "/knowledge/marks", {"path": path, "by": by, "reason": reason, "clear": clear})
+	def doc_check(self, tid, path, old, new, agent, facts=()): return self._call("POST", f"/tickets/{tid}/doc-check", {"path": path, "old": old, "new": new, "agent": agent, "facts": list(facts)})
+	def improve_docs(self, paths, by="human", prefix=None): return self._call("POST", "/knowledge/improve", {"paths": paths, "by": by, "prefix": prefix})
 	def attach(self, tid, name, content): return self._call("POST", f"/tickets/{tid}/files", {"name": name, "content": content})
+
+
+def _doc_check(s, a, url) -> dict:
+	"""doc-check: old / new from two files, or PATH's text at --base (git show) and now; with --id the board records it (AI-71)."""
+	if a.base:
+		if a.new:
+			raise st.TicketError("give PATH --base REV, or OLD NEW: not both")
+		import subprocess  # noqa: PLC0415
+		r = subprocess.run(["git", "show", f"{a.base}:./{a.path}"], capture_output=True)
+		if r.returncode:
+			raise st.TicketError(f"git show {a.base}:./{a.path} failed: {r.stderr.decode('utf-8', 'replace').strip()[:300]}")
+		old, new, path = r.stdout.decode("utf-8", "replace").replace("\r\n", "\n"), Path(a.path).read_text(encoding="utf-8"), a.path  # read_text reads CRLF as LF too
+	elif a.new:
+		if a.id:
+			raise st.TicketError("--id records the check for one doc of an improve ticket: use PATH --base REV, so the path is the doc's")
+		old, new, path = Path(a.path).read_text(encoding="utf-8"), Path(a.new).read_text(encoding="utf-8"), a.new
+	else:
+		raise st.TicketError("doc-check needs PATH --base REV (the old text from git) or OLD NEW (two files)")
+	facts = Path(a.facts).read_text(encoding="utf-8").splitlines() if a.facts else []
+	path = path.replace("\\", "/").removeprefix("./")
+	if a.id:
+		got = s.doc_check(a.id, path, old, new, a.agent, facts) if url else kn.doc_check(s, a.id, path, old, new, a.agent, facts)
+	else:
+		got = kn.doc_check(None, None, path, old, new, a.agent, facts)
+	if got["verdict"] != "PASS":
+		print(json.dumps(got, indent=2, ensure_ascii=False))
+		raise SystemExit(1)
+	return got
 
 
 def blind(g: dict) -> dict:
@@ -425,6 +460,23 @@ def main(argv: list[str] | None = None) -> int:
 	sub.add_parser("context").add_argument("id")
 	sub.add_parser("knowledge", help="tickets that would start blind (no doc of their own) and broken doc references")
 	sub.add_parser("doc", help="print a repo doc; several paths = one reply {docs} within the board's context_budget").add_argument("path", nargs="+")
+	dm = sub.add_parser("doc-mark", help="mark a doc for improvement (shown in the Docs view; cleared when its improve ticket is done), or --clear the mark")
+	dm.add_argument("path")
+	dm.add_argument("--reason", default="", help="one line: what is wrong with the doc")
+	dm.add_argument("--by", default="human")
+	dm.add_argument("--clear", action="store_true")
+	dc = sub.add_parser("doc-check", help="the rewrite checker: did the new text keep every heading, code block, path, number and must / never / not? exit 1 on FAIL")
+	dc.add_argument("path", help="the doc (with --base: its new text is this file) or the OLD file")
+	dc.add_argument("new", nargs="?", help="the NEW file (without --base)")
+	dc.add_argument("--base", help="a git revision holding the old text (git show REV:./PATH)")
+	dc.add_argument("--facts", help="a file of phrases, one per line, the new text must still hold")
+	dc.add_argument("--id", help="the improve ticket: record the result for its complete gate and review")
+	dc.add_argument("--agent", default=os.environ.get("UNBLOCKD_AGENT") or "human")
+	sub.add_parser("doc-health", help="Worth improving: docs with a problem (marked, stale, too big, costly) by problem and cost, with reasons and estimated saving")
+	di = sub.add_parser("doc-improve", help="Improve these: ONE ticket for the given docs, with the reason per doc and the rule per doc type")
+	di.add_argument("path", nargs="+")
+	di.add_argument("--prefix")
+	di.add_argument("--by", default="human")
 	at = sub.add_parser("attach")
 	at.add_argument("id")
 	at.add_argument("file")
@@ -609,6 +661,14 @@ def main(argv: list[str] | None = None) -> int:
 				out = s.read_docs(a.path) if url else kn.read_docs(s, a.path)
 			else:
 				out = s.read_doc(a.path[0]) if url else kn.read_doc(s, a.path[0])
+		elif a.cmd == "doc-mark":
+			out = s.mark_doc(a.path, a.by, a.reason, a.clear) if url else kn.mark_doc(s, a.path, a.by, a.reason, a.clear)
+		elif a.cmd == "doc-check":
+			out = _doc_check(s, a, url)
+		elif a.cmd == "doc-health":
+			out = {"worth_improving": (s.knowledge() if url else kn.graph(s))["worth_improving"]}
+		elif a.cmd == "doc-improve":
+			out = s.improve_docs(a.path, a.by, a.prefix) if url else kn.improve_docs(s, a.path, a.by, a.prefix)
 		elif a.cmd == "attach":
 			f = Path(a.file)
 			out = (s.attach if url else lambda *x: kn.attach(s, *x))(a.id, a.name or f.name, f.read_text(encoding="utf-8"))

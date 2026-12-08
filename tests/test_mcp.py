@@ -443,7 +443,7 @@ class ActorNameTest(unittest.TestCase):
 	"""API-17: every tool that names who is acting takes `agent` and `by`; agent wins; neither is refused."""
 	ACTORS = {"create_ticket", "create_tickets", "accept_ticket", "update_ticket", "update_tickets", "split_ticket", "delete_ticket", "claim_next", "claim_ticket",
 	          "heartbeat", "ask_human", "add_note", "answer", "approve_ticket", "reject", "report_ticket", "release", "complete", "arch_add_component",
-	          "arch_update_component", "arch_delete_component", "arch_set_edge", "arch_remove_edge", "update_board"}
+	          "arch_update_component", "arch_delete_component", "arch_set_edge", "arch_remove_edge", "update_board", "mark_doc", "improve_docs", "doc_check"}
 
 	def setUp(self):
 		from unblockd import mcp_server as m

@@ -175,7 +175,7 @@ FIELDS = {
 }
 
 
-RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified"}  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
+RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified", "doc_checks"}  # doc_checks = improve ticket gate (AI-71); closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
 CLOSES_MAX = 20  # tickets one complete(closes=) may close (AI-57)
 USAGE_KEYS = {"input", "output", "cache_read", "cache_write", "model", "source", "from", "to"}  # complete(usage=) (AI-65)
 USAGE_COUNTERS = ("input", "output", "cache_read", "cache_write")
@@ -318,14 +318,14 @@ AGENT_KEYS = {"name", "tags", "pillars", "model", "instructions", "docs", "skill
 AGENT_COLORS = ("blue", "violet", "teal", "orange", "rose", "olive")
 # what a `--tools worker` server keeps: every tool WORK_LOOP.md tells a worker to call (tests/test_tools.py checks it, AI-41)
 WORKER_TOOLS = ("claim_next", "claim_ticket", "heartbeat", "add_note", "complete", "release", "ask_human", "read_doc", "get_ticket",
-                "create_ticket", "create_tickets", "split_ticket", "update_ticket", "arch_set_edge", "arch_remove_edge", "agents_now")
+                "create_ticket", "create_tickets", "split_ticket", "update_ticket", "arch_set_edge", "arch_remove_edge", "agents_now", "doc_check")
 HUMAN_TOOLS = ("answer", "reject", "accept_ticket", "approve_ticket")  # WORK_LOOP names them only to say a worker can't use them
 TOOL_RE = re.compile(r"^[a-z][a-z_]{0,39}$")
 # every tool the MCP server has (test_mcp checks this matches it): what the Agents panel offers and set_tools accepts
 MCP_TOOLS = ("accept_ticket", "add_note", "agents_now", "answer", "approve_ticket", "arch_add_component", "arch_delete_component",
              "arch_remove_edge", "arch_set_edge", "arch_update_component", "architecture_map", "ask_human", "attach_file", "board_info",
-             "claim_next", "claim_ticket", "complete", "create_board", "create_ticket", "create_tickets", "delete_ticket", "detach_file", "get_context",
-             "get_ticket", "heartbeat", "knowledge_graph", "list_boards", "list_tickets", "needs_you", "next_ready", "read_doc", "reject", "release",
+             "claim_next", "claim_ticket", "complete", "create_board", "create_ticket", "create_tickets", "delete_ticket", "detach_file", "doc_check", "get_context",
+             "get_ticket", "heartbeat", "improve_docs", "knowledge_graph", "list_boards", "list_tickets", "mark_doc", "needs_you", "next_ready", "read_doc", "reject", "release",
              "report_ticket", "roadmap", "split_ticket", "update_board", "update_ticket", "update_tickets", "work_plan")
 BATCH_MAX = 50  # tickets per create_many
 UPDATE_MAX = 200  # tickets per update_many (the UI's bulk bar sends its whole selection in one request)
@@ -2026,6 +2026,8 @@ class Store:
 		refs = [x["id"] for x in self._raw().values() if tid in x.get("blocked_by", []) or x.get("parent") == tid]
 		self.backend.delete(tid)  # and its attachments
 		self._drop_claim(tid, "ticket deleted")
+		from . import knowledge  # noqa: PLC0415 (knowledge imports store)
+		knowledge.forget_ticket(self, tid)  # AI-71: a reused id must not inherit an improve ticket's docs, checks or gate
 		self._log("deleted", tid, agent, t["title"] + (f" (rejected: {reason.strip()})" if reason.strip() else ""))
 		return {**t, "referenced_by": refs}  # still list it in blocked_by / parent: not edited, now dangling
 
@@ -3124,6 +3126,9 @@ class Store:
 			if (seen := self._seen_request(agent, request_id, "complete", tid) or self._repeat(tid, agent, "complete")):
 				return seen
 			self._check_evidence(self._fresh(tid), tests, images, not_verified)  # before the claim is touched (retake writes)
+			from . import knowledge  # noqa: PLC0415 (knowledge imports store)
+			if (checked := knowledge.doc_gate(self, tid)):  # AI-71: an improve ticket's policy docs passed the checker; sizes before / after
+				result["doc_checks"] = checked
 			c = self._holder(tid, agent, principal, retake=True, session=session)
 			clash[:] = [c["clash"]] if c.get("clash") else []
 			if c.get("principal"):

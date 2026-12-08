@@ -44,6 +44,9 @@ POST   tickets/<id>/reject               {"by"?, "reason"}  review -> todo with 
 POST   tickets/<id>/complete             {"agent", "summary", "files"?: [paths], "refs"?: [PR/commit/URL], "handoff"?: text, "principal"?, "followup"?: {title, done_when?, blocked_by?, body?, priority?, touches?}, "closes"?: [ids], "touched"?: [paths], "usage"?: {input, output, cache_read?, cache_write?, model?, source, from?, to?}, "tests"?: ["cmd -> last line"], "images"?: [paths], "not_verified"?: [...], "worked_minutes"?: int}  also stored as the ticket's `result`; followup = the rest as a new ticket; closes = other tickets this work finished (done under it, all or nothing); touched = paths really edited (warns on ones outside touches, CORE-47)
 POST   tickets/<id>/split                {"titles": [...], "sequential"?, "by"?}  too big: make children, the parent waits on them -> {"parent", "children"}
 GET    tickets/<id>/context              docs + attached files to read before working it (?content=0: each doc's `sent` without its text; a sent doc over a third of the budget also gets `outline` + `outline_chars`; when a doc did not fit, `fits_budget` = the smallest budget that sends all)
+POST   knowledge/marks                   {"path", "by"?, "reason"?, "clear"?}  mark a doc for improvement (doc health) or clear the mark -> {mark?, marks}
+POST   tickets/<id>/doc-check            {"path", "old", "new", "agent"?, "facts"?}  run the doc checker, recorded for the improve ticket's complete gate -> {path, verdict, errors, warnings, before, after}
+POST   knowledge/improve                 {"paths", "by"?, "prefix"?}  Improve these: ONE ticket for those docs -> 201 {ticket, docs}
 GET    knowledge                         who reads what: tickets, docs, ticket->doc (with the tag / profile it came from) and doc->doc edges, the rules that send docs, plus no_docs / broken / hubs / orphans
 GET    files                             project file paths (no .git / node_modules / tickets/, capped at 3000): what the form suggests for docs and touches
 GET    tools                             worker tool sets: {all, default, base, colors, profiles: [{name, tools, tools_off, color, effective}]}
@@ -333,6 +336,12 @@ class Handler(BaseHTTPRequestHandler):
 				                                        branch=b.get("branch"), wait_s=b.get("wait_s") or 0, session=self._session(b)))
 			if method == "GET" and rest == ["knowledge"]:
 				return self._send(200, kn.graph(store))
+			if method == "POST" and rest == ["knowledge", "marks"]:  # AI-68: a person marks a doc for improvement
+				b = self._body()
+				return self._send(200, kn.mark_doc(store, b.get("path"), str(b.get("by") or "human"), b.get("reason") or "", bool(b.get("clear"))))
+			if method == "POST" and rest == ["knowledge", "improve"]:  # AI-69: Improve these
+				b = self._body()
+				return self._send(201, kn.improve_docs(store, b.get("paths"), str(b.get("by") or "human"), b.get("prefix") or None))
 			if method == "GET" and rest == ["files"]:
 				return self._send(200, kn.repo_files(store))
 			if method == "GET" and rest == ["tools"]:
@@ -384,6 +393,9 @@ class Handler(BaseHTTPRequestHandler):
 				if method == "DELETE" and len(rest) == 4:
 					return self._send(200, kn.detach(store, tid, rest[3]))
 				return self._send(405, {"error": "method not allowed"})
+			if method == "POST" and len(rest) == 3 and rest[0] == "tickets" and rest[2] == "doc-check":  # AI-71
+				b = self._body()
+				return self._send(200, kn.doc_check(store, rest[1], b.get("path"), b.get("old"), b.get("new"), str(b.get("agent") or b.get("by") or "human"), b.get("facts") or []))
 			if method == "POST" and len(rest) == 3 and rest[0] == "tickets" and rest[2] in ("claim", "heartbeat", "release", "ask", "complete"):
 				b, tid, act = self._body(), rest[1], rest[2]
 				agent = str(b.get("agent", ""))

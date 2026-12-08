@@ -10,7 +10,7 @@ Prompt `work_loop(board, profile)` and resource `unblockd://work-loop`: the work
 Prompt `plan_from_spec(board, path)`: read a spec doc, propose at most 10 linked tickets (challenged first: steelman, premortem, overlap), create them after the human approves.
 Tools: list_boards, create_board, board_info, work_plan, next_ready, list_tickets, get_ticket,
 create_ticket, create_tickets, needs_you, accept_ticket, approve_ticket, report_ticket, update_ticket, update_tickets, split_ticket, delete_ticket, for workers claim_next, claim_ticket, heartbeat,
-release, ask_human, add_note, answer, reject, complete, agents_now, roadmap, and for knowledge get_context, knowledge_graph, architecture_map, arch_add_component, arch_update_component, arch_delete_component, arch_set_edge, arch_remove_edge, read_doc, attach_file, detach_file. Every ticket tool takes board= (default: the first board).
+release, ask_human, add_note, answer, reject, complete, agents_now, roadmap, and for knowledge get_context, knowledge_graph, mark_doc, improve_docs, doc_check, architecture_map, arch_add_component, arch_update_component, arch_delete_component, arch_set_edge, arch_remove_edge, read_doc, attach_file, detach_file. Every ticket tool takes board= (default: the first board).
 Errors come back as tool errors with a plain message (bad id, bad field, unknown board...).
 """
 from __future__ import annotations
@@ -607,6 +607,30 @@ def knowledge_graph(board: str | None = None) -> dict:
 	"""Who reads what: open tickets, the docs their context would hold, ticket->doc and doc->doc edges, and the problems:
 	`no_docs` (tickets with no task-specific doc), `broken` (missing / outside / non-text refs + their tickets), `hubs`, `orphans`."""
 	return kn.graph(BOARDS.get(board))
+
+
+@tool
+def mark_doc(path: str, reason: str = "", clear: bool = False, agent: str | None = None, board: str | None = None, by: str | None = None) -> dict:
+	"""Mark a doc for improvement (doc health; shown in the Docs view's Worth improving list) with a one-line reason (max 300 chars):
+	what confused you. clear=true removes the mark. A mark is cleared by itself when the improve ticket made for it is done."""
+	return kn.mark_doc(BOARDS.get(board), path, _who(agent, by), reason, clear)
+
+
+@tool
+def improve_docs(paths: list[str], prefix: str | None = None, agent: str | None = None, board: str | None = None, by: str | None = None) -> dict:
+	"""Improve these (doc health): create ONE ticket for the given docs (from knowledge_graph's `worth_improving`), listing each doc with
+	why it was picked and the rule per doc type (policy: shorter, checker must pass; reference: split by section; architecture: check
+	contracts against the code). Use it when a person asks for it; nothing should pick docs on its own. Returns {ticket, docs}."""
+	return kn.improve_docs(BOARDS.get(board), paths, _who(agent, by), prefix)
+
+
+@tool
+def doc_check(id: str, path: str, old: str, new: str, facts: list[str] | None = None, agent: str | None = None, board: str | None = None, by: str | None = None) -> dict:
+	"""On an improve ticket (Improve these): check your rewrite of one of its docs. old / new = the doc's whole text before and after your
+	change. The checker refuses a rewrite that lost a heading, code block, `code`, URL, path, number or a must / never / not word (and any
+	of `facts`). The result is recorded: complete() on that ticket needs a PASS for every policy doc, and the review shows the tokens
+	before / after. FAIL = restore what it names. Returns {path, verdict, errors, warnings, before, after}."""
+	return kn.doc_check(BOARDS.get(board), id, path, old, new, _who(agent, by), facts or [])
 
 
 @tool

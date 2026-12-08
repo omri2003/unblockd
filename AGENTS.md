@@ -43,7 +43,8 @@ unblockd/notify.py      Webhook notifications (UNBLOCKD_WEBHOOK), one daemon thr
 unblockd/hooks/usage.py Optional Claude Code PreToolUse hook: token usage for complete(usage=) (AI-65); never blocks.
 unblockd/chat.py        Messages API over urllib, read-only tool loop, #ID / @board resolution.
 unblockd/knowledge.py   Docs linked to tickets, attachments, `context()` (bundle a worker reads), knowledge graph, architecture notes + their writes.
-.claude/skills/unblockd-compress/  Skill: shorter agent docs; check.py refuses a rewrite that lost a fact.
+unblockd/doccheck.py    The rewrite checker (AI-71): refuses a rewrite that lost a heading, code, path, number or rule word. CLI `doc-check`, MCP `doc_check`.
+.claude/skills/unblockd-compress/  Skill: shorter agent docs; its check.py runs unblockd/doccheck.py.
 docs/arch/              This repo's own architecture notes, one per component; keep their Connections lines true.
 static/index.html       The whole UI, one file, vanilla JS. Before designing or reviewing a change to it, load `.claude/skills/unblockd-design/SKILL.md` + `UI-REFERENCE.md`; keep both true when the UI changes.
 tests/                  stdlib unittest; tests/__init__.py points `UNBLOCKD_SYSTEM_DB` at a temp file per run (never ~/.unblockd); tests/contract.py = THE connector contract.
