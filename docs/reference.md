@@ -327,8 +327,11 @@ alone). The work loop uses it for every context doc without content and every sk
 
 **Editing the map** (no files to touch; the server writes the notes, so it is committed and reviewed in git like tickets): **+ Component** in the toolbar (or `a`) asks for a title (the key, the note's file name, follows it as a slug and is fixed once saved), a summary and the paths (one glob per line). A component's panel has **Edit** (title, summary, paths), **⋯ Delete component…** (asks first and says how many connections go; refused while an open ticket lists it in `components`, with the tickets named) and, on each connection line, a pencil (edit the contract: Enter saves, Esc cancels) and a x (remove, with Undo). **+ Connection** picks the component it links to and takes the contract (what crosses the edge; empty asks once). Lines under *In* edit the other component's note. Agents do the same with `arch_*` tools (below).
 
-**Editing docs** (API-20; the backend for in-app editing): `GET docs/<path>` returns the doc's text and `sha` (sha256 of its
-bytes); `PUT docs/<path> {"text", "by"?}` with `If-Match: <sha>` writes it under the board lock, so of two saves from the same sha one
+**Editing docs** (API-20; CORE-95 is the editor): in the Docs view, **+ New doc** (toolbar) writes a new `.md` / `.txt` doc, and a doc's
+**Edit** (its panel, or the viewer opened by View file) edits one. Ctrl+Enter saves; Cancel or Esc keeps your unsaved text until you
+open Edit again (**Discard it** drops it). A save that lost a race keeps your text, shows the version saved since, and the next Save
+replaces it. On a folder board the doc is a file in the repo, left uncommitted; on a database board it is stored in the database.
+`GET docs/<path>` returns the doc's text, `sha` (sha256 of its bytes) and `stored` (`repo` | `database`); `PUT docs/<path> {"text", "by"?}` with `If-Match: <sha>` writes it under the board lock, so of two saves from the same sha one
 wins and the other gets 409 with the current `content` and `sha` to merge into. No If-Match = create: the file must not exist and its
 folder must. Only `.md` and `.txt` inside the project (after symlinks; no `..`), never under the tickets folder or `.git`, never by a worker (a name like `backend-1`), at most
 300000 bytes, valid UTF-8. A file that used CRLF keeps CRLF and a final newline it had stays (a browser sends LF); unchanged text is not

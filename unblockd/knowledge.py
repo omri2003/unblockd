@@ -520,8 +520,13 @@ def _doc_path(store, path: str) -> tuple[Path, str]:
 	return p, p.relative_to(base).as_posix()
 
 
+def _stored(store) -> str:
+	return "database" if _mirrored(store) else "repo"
+
+
 def get_doc(store, path: str) -> dict:
-	"""A doc to edit: {path, content, sha, size} (GET docs/<path>). Same rules as write_doc, so what you can open you can save."""
+	"""A doc to edit: {path, content, sha, size, stored} (GET docs/<path>). Same rules as write_doc, so what you can open you can save.
+	stored = "repo" (a file in the project, edits stay uncommitted) | "database" (a database board, CORE-94): the editor says which (CORE-95)."""
 	p, rel = _doc_path(store, path)
 	if not p.is_file():
 		raise TicketError(f"no file {rel} in the project (PUT docs/{rel} without If-Match creates it)")
@@ -532,7 +537,7 @@ def get_doc(store, path: str) -> dict:
 		text = data.decode("utf-8")
 	except UnicodeDecodeError as e:
 		raise TicketError(f"{rel} is not valid UTF-8 (first bad byte at offset {e.start}): re-save it as UTF-8 before editing it here")
-	return {"path": rel, "content": text, "sha": doc_sha(data), "size": len(data)}
+	return {"path": rel, "content": text, "sha": doc_sha(data), "size": len(data), "stored": _stored(store)}
 
 
 def _same_endings(text: str, old: bytes) -> str:
@@ -550,7 +555,7 @@ def write_doc(store, path: str, text: str, expected: str | None = None, by: str 
 	(GET docs/<path>): a different one = Conflict carrying the current text and sha (REST 409). No `expected` = create: the file must
 	not exist and its folder must. Under the board lock, so of two writes from the same sha one wins. Line endings and a final newline
 	are kept (_same_endings); an unchanged doc is not written. Logs one `doc` event. Edits stay uncommitted (review them in git).
-	Returns {path, sha, size, created, unchanged?}."""
+	Returns {path, sha, size, created, stored (see get_doc), unchanged?}."""
 	p, rel = _doc_path(store, path)
 	if not isinstance(text, str):
 		raise TicketError("text must be the doc's whole content as a string")
@@ -582,7 +587,7 @@ def write_doc(store, path: str, text: str, expected: str | None = None, by: str 
 		if len(data) > MAX_FILE:
 			raise TicketError(f"{rel} would be {len(data)} bytes; docs up to {MAX_FILE} can be written here")
 		if data == old:
-			return {"path": rel, "sha": doc_sha(data), "size": len(data), "created": False, "unchanged": True}
+			return {"path": rel, "sha": doc_sha(data), "size": len(data), "created": False, "stored": _stored(store), "unchanged": True}
 		tmp = p.with_name(f".{p.name}.unblockd-tmp")
 		try:
 			tmp.write_bytes(data)
@@ -595,7 +600,7 @@ def write_doc(store, path: str, text: str, expected: str | None = None, by: str 
 		_COMPS.clear()  # an architecture note written this way shows on the Map at once
 		_HAS.clear()
 		store._log("doc", None, by, f"{'create' if old is None else 'edit'} {rel}")
-		return {"path": rel, "sha": doc_sha(data), "size": len(data), "created": old is None}
+		return {"path": rel, "sha": doc_sha(data), "size": len(data), "created": old is None, "stored": _stored(store)}
 	return _write_locked(store, run)
 
 

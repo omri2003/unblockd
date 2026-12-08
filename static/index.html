@@ -391,6 +391,15 @@ aside.dropping{outline:3px dashed var(--jade);outline-offset:-8px}
 .docv,.kb{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);max-height:calc(100% - 32px);overflow-y:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px 20px}
 .docv{z-index:41;width:min(760px,calc(100% - 32px))}
 .docv pre:not(.mdc){white-space:pre-wrap;overflow-wrap:anywhere;font-size:.84rem;background:var(--sunk);padding:10px;border-radius:var(--r)}
+/* CORE-95: the doc editor (same panel as the viewer) */
+.doced{display:flex;flex-direction:column;gap:8px}
+.doced .dlab{display:flex;flex-direction:column;gap:4px;font-size:.85rem;color:var(--muted)}
+.doced input,.doced .dta{border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:7px 9px;font-family:var(--mono);font-size:.85rem;color:var(--ink);box-shadow:var(--sh1)}
+.doced .dta{min-height:min(52vh,460px);resize:vertical;line-height:1.45;tab-size:4;white-space:pre-wrap;overflow-wrap:anywhere}
+.doced .dfoot{display:flex;align-items:center;gap:10px;flex-wrap:wrap} .doced .dfoot .hint{flex:1 1 220px;margin:0}
+.doced .dkept{margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.doced .dthey summary{cursor:pointer;font-size:.85rem;color:var(--muted)} .doced .dthey pre{max-height:30vh;overflow:auto;margin:6px 0 0}
+.doced input{min-height:var(--ctl)}
 .kb{z-index:31;width:min(560px,calc(100% - 32px));padding-bottom:18px}
 .cmdk{position:fixed;z-index:31;top:12vh;left:50%;transform:translateX(-50%);width:min(620px,calc(100% - 32px));max-height:min(520px,76vh);display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 40px rgba(10,16,13,.25);overflow:hidden}
 .cmdk input{border:0;border-bottom:1px solid var(--line);background:none;color:var(--ink);font:inherit;font-size:1.05rem;padding:14px 16px;outline:none}
@@ -984,7 +993,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
   <section class="roadwrap" id="roadWrap" hidden aria-label="Roadmap"></section>
   <section class="docswrap" id="docsWrap" hidden aria-label="What agents read">
     <div class="dprob" id="dProb" role="group" aria-label="Problems"></div>
-    <div class="dtools"><input type="search" id="dQ" class="dq" placeholder="Search tickets and docs (/)" aria-label="Search tickets and docs" autocomplete="off"><span class="dqn" id="dQn" aria-live="polite"></span><button type="button" class="btn ghost sm" id="dShutAll" data-dshutall>Collapse all</button><button type="button" class="btn ghost sm" data-drefresh>Refresh</button>
+    <div class="dtools"><input type="search" id="dQ" class="dq" placeholder="Search tickets and docs (/)" aria-label="Search tickets and docs" autocomplete="off"><span class="dqn" id="dQn" aria-live="polite"></span><button type="button" class="btn ghost sm" id="dShutAll" data-dshutall>Collapse all</button><button type="button" class="btn ghost sm" data-drefresh>Refresh</button><button type="button" class="btn ghost sm" data-docnew title="Write a new doc in the project (or the board's database)">+ New doc</button>
       <details class="dhow" data-how="docs"><summary>How to read this view</summary><div class="dleg">
       <span><i class="sw" style="border:2px solid var(--ink);border-radius:50%"></i>A band is one rule in unblockd.json: one line per ticket it reaches (two tags, two lines)</span>
       <span><i class="sw" style="border:1px dashed var(--muted);border-radius:3px"></i>Also in this band, listed above</span>
@@ -3481,7 +3490,7 @@ function openDocNode(path){ // side panel for one doc: who reads it, what it lin
   const dl=a=>a.length?`<ul class="dlist">${a.map(p=>`<li><button type="button" class="kdoc" data-dnode="${esc(p)}">${esc(p)}</button></li>`).join('')}</ul>`:'<p class="hint">None.</p>';
   openId=null;openDrawer(`<div class="dhead"><h2 id="dTitle" style="margin:0;font-size:1.05rem;overflow-wrap:anywhere;font-family:var(--mono)">${esc(path)}</h2><span class="sp"><button type="button" class="btn ghost" data-close>Close</button></span></div>
     <p class="hint">${dKind[d.builtin?'builtin':d.kind]}${d.kind==='skill'?` <code>${esc(d.skill||'')}</code>: the agent harness loads it. unblockd sends workers its name and path, never its text, and it is not in the context budget`:''}${d.builtin?' (the worker protocol, shipped with unblockd; every ticket reads it through the MCP prompt)':''}${d.size!=null?`, ${Math.max(1,Math.round(d.size/1000))}k`:''}${d.linked_only?'. No ticket reads it; only another doc links here.':''}</p>
-    ${d.error?`<p class="msg err">Broken: ${esc(d.error)}. Fix the path in the docs list of the ticket, profile or board that names it.</p>`:`<p><button type="button" class="btn sm" data-doc="${esc(path)}">View file</button></p>`}
+    ${d.error?`<p class="msg err">Broken: ${esc(d.error)}. Fix the path in the docs list of the ticket, profile or board that names it.</p>`:`<p><button type="button" class="btn sm" data-doc="${esc(path)}">View file</button>${!d.builtin&&DOC_EDIT.test(path)?` <button type="button" class="btn ghost sm" data-docedit="${esc(path)}">Edit</button>`:''}</p>`}
     <h3 class="dh3">Read by ${rd.length} ticket${rd.length===1?'':'s'}</h3>
     ${rd.length?`<ul class="dlist">${rd.map(r=>{const t=g.tickets.find(x=>x.id===r.ticket);return `<li><button type="button" data-open="${esc(r.ticket)}"><span class="tid">${esc(r.ticket)}</span> ${inline(t?t.title:'')}</button><span class="ksrc">${esc(r.via==='tag'?'tag #'+r.from:r.via==='profile'?'profile '+r.from:r.via==='skill'?'skill, from '+(r.from==='board'?'the board':r.from==='profile'?'its profile':'the ticket'):dKind[r.via]||r.via)}</span></li>`;}).join('')}</ul>`:'<p class="hint">No open ticket.</p>'}
     <h3 class="dh3">Links to</h3>${dl(to)}<h3 class="dh3">Linked from</h3>${dl(from)}`);
@@ -4144,13 +4153,62 @@ async function viewDoc(path,file){
   const id=openId; let d;
   try{d=await jf(file?`${API}/tickets/${encodeURIComponent(id)}/files/${encodeURIComponent(file)}`:`${API}/doc?path=${encodeURIComponent(path)}`);}
   catch(e){d={content:e.message,err:true};}
-  const name=file||path, md=/\.md$/i.test(name);
-  $('docv').innerHTML=`<div class="dhead"><h2 id="docT" style="margin:0;font-size:1.1rem;overflow-wrap:anywhere">${esc(name)}</h2><span class="sp"><button type="button" class="btn ghost sm" data-docclose>Close</button></span></div>
+  const name=file||path, md=/\.md$/i.test(name), whole=String(path||'').split('#')[0];
+  const canEdit=!file&&!d.err&&DOC_EDIT.test(whole)&&!/^unblockd:/.test(whole); // CORE-95: a repo / database doc (.md, .txt); never an attachment or the built-in protocol
+  $('docv').innerHTML=`<div class="dhead"><h2 id="docT" style="margin:0;font-size:1.1rem;overflow-wrap:anywhere">${esc(name)}</h2><span class="sp">${canEdit?`<button type="button" class="btn sm" data-docedit="${esc(whole)}">Edit</button>`:''}<button type="button" class="btn ghost sm" data-docclose>Close</button></span></div>
     ${d.links?.length?`<p class="hint">Links to: ${d.links.map(l=>`<button type="button" class="kdoc" data-doc="${esc(l)}">${esc(l)}</button>`).join(' ')}</p>`:''}
     <div class="body">${d.err?`<p class="msg err">${esc(d.content)}</p>`:md?docHtml(d.content,file?'':(d.path||path)):`<pre>${esc(d.content)}</pre>`}</div>`;
   $('docv').hidden=false;$('docvScrim').hidden=false;$('docv').scrollTop=0;$('docv').querySelector('[data-docclose]').focus();
 }
 function closeDoc(){$('docv').hidden=true;$('docvScrim').hidden=true;}
+// CORE-95: create and edit a doc in the same panel (GET / PUT docs/<path>, If-Match = the sha it was opened at). The text lives in
+// DRAFTS['dv:<path>'] (or 'dv:+' for a new doc), its base sha in DOCB, so Esc, Cancel or a reload of the panel keeps it until Save or
+// Discard. A 409 keeps the draft, shows the text saved since and takes its sha: the next Save is a conscious overwrite.
+const DOC_EDIT=/\.(md|txt)$/i, DOCB={}; let DOCE=null; // DOCE = {path, isNew, sha, stored, theirs, err} of the open editor
+const docUrl=p=>`${API}/docs/${String(p).split('/').map(encodeURIComponent).join('/')}`;
+const docKey=e=>`dv:${curBoard()}:${e.isNew?'+':e.path}`, DPATH=()=>`dv:${curBoard()}:+path`; // per board: two boards may hold the same path
+async function docEdit(path){
+  let d={content:'',sha:null,stored:''};
+  if(path){try{d=await jf(docUrl(path));}catch(e){toast(e.message,{err:1});return;}}
+  DOCE={path:path||'',isNew:!path,sha:d.sha,stored:d.stored,theirs:null,err:''};
+  const k=docKey(DOCE);
+  const b=DOCB[k];
+  if(b&&k in DRAFTS&&DRAFTS[k]!==b.text){DOCE.sha=b.sha;DOCE.kept=true;} // an unsaved edit from before: keep it, against the sha it started from
+  else{DRAFTS[k]=d.content;DOCB[k]={sha:d.sha,text:d.content};}
+  docEditPaint();
+}
+function docEditPaint(){
+  const e=DOCE,k=docKey(e),where=e.stored==='database'?"Saved in the board's database; agents get the new text on their next claim.":e.stored==='repo'?'Saved as a file in the project, not committed: commit it with your code.':'';
+  $('docv').innerHTML=`<div class="dhead"><h2 id="docT" style="margin:0;font-size:1.1rem;overflow-wrap:anywhere">${e.isNew?'New doc':'Edit '+esc(e.path)}</h2><span class="sp"><button type="button" class="btn ghost sm" data-doccancel>Cancel</button></span></div>
+    <form class="doced" id="docEd" novalidate>
+      ${e.isNew?`<label class="dlab">Path<input id="docPath" data-draft="${esc(DPATH())}" value="${esc(DRAFTS[DPATH()]||'')}" placeholder="docs/guide.md" autocomplete="off" spellcheck="false" aria-describedby="docPh"></label><span class="hint" id="docPh">A .md or .txt file, named from the project's top folder.</span>`:''}
+      ${e.kept?`<p class="hint dkept">Your unsaved edit from before. <button type="button" class="btn ghost sm" data-docdiscard>Discard it</button></p>`:''}
+      ${e.theirs!=null?`<div class="msg err" role="alert">Someone saved this doc after you opened it. Your text is below; theirs is here. Merge what you need, then Save again to replace theirs.</div><details class="dthey" open><summary>Saved since you opened it</summary><pre>${esc(e.theirs)}</pre></details>`:''}
+      <textarea id="docTa" class="dta" data-draft="${esc(k)}" spellcheck="false" aria-label="${esc(e.isNew?'Text of the new doc':'Text of '+e.path)}">${esc(DRAFTS[k]||'')}</textarea>
+      <p class="msg err" id="docErr" role="alert"${e.err?'':' hidden'}>${esc(e.err)}</p>
+      <div class="dfoot"><span class="hint">${where?esc(where)+' ':''}Ctrl+Enter saves.</span><button type="submit" class="btn">${e.isNew?'Create':'Save'}</button></div>
+    </form>`;
+  $('docv').hidden=false;$('docvScrim').hidden=false;
+  (e.isNew&&!DRAFTS[DPATH()]?$('docPath'):$('docTa')).focus();
+}
+async function docSave(){
+  const e=DOCE;if(!e)return;const k=docKey(e),path=e.isNew?String(DRAFTS[DPATH()]||'').trim():e.path,text=DRAFTS[k]??$('docTa').value;
+  const fail=m=>{e.err=m;const p=$('docErr');p.textContent=m;p.hidden=false;};
+  if(!path)return fail('Name the file first, e.g. docs/guide.md.'),$('docPath').focus();
+  if(!DOC_EDIT.test(path))return fail('Only .md and .txt docs can be written here: end the path with .md or .txt.');
+  let r;
+  try{r=await fetch(docUrl(path),{method:'PUT',cache:'no-store',headers:{'Content-Type':'application/json',...(e.sha?{'If-Match':e.sha}:{})},body:JSON.stringify({text,...by()})});}
+  catch{return fail('The server did not answer: your text is kept here. Try again.');}
+  const j=await r.json().catch(()=>({error:'bad response'}));
+  if(r.status===409){e.theirs=j.content??'(deleted since you opened it)';e.sha=j.sha||null;DOCB[k]={sha:e.sha,text:null};e.err='';e.kept=false;docEditPaint();return;} // keep the draft, show theirs, take their sha
+  if(!r.ok)return fail(j.error||('HTTP '+r.status));
+  delete DRAFTS[k];delete DOCB[k];if(e.isNew)delete DRAFTS[DPATH()];DOCE=null;
+  toast(j.unchanged?`No change to ${j.path}`:`${j.created?'Created':'Saved'} ${j.path}`+(j.stored==='repo'&&!j.unchanged?' (not committed)':''));
+  if(state.view==='docs')loadDocs();
+  viewDoc(j.path);
+}
+$('docv').addEventListener('submit',e=>{if(e.target.id==='docEd'){e.preventDefault();docSave();}});
+$('docv').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='docPath'){e.preventDefault();if(e.ctrlKey||e.metaKey)docSave();else $('docTa').focus();}}); // Enter in the path goes on to the text, Ctrl+Enter saves
 const TEXT_OK=/\.(md|txt|json|ya?ml|toml|ini|cfg|csv|py|gd|js|ts|html|css|sh|ps1|xml|tscn|tres|gdshader)$/i;
 async function attachFiles(files){
   const id=openId;if(!id||!files?.length)return;
@@ -4165,6 +4223,10 @@ document.addEventListener('click',async e=>{
   const g=s=>e.target.closest(s);let b;
   if(b=g('[data-doc],[data-file]')){if(b.disabled)return;const f=b.dataset.file,p=b.dataset.doc;if(f||p){e.preventDefault();viewDoc(p,f);}return;}
   if(g('[data-docclose]')||e.target===$('docvScrim')){closeDoc();return;}
+  if(b=g('[data-docedit]')){e.preventDefault();docEdit(b.dataset.docedit);return;}
+  if(g('[data-docnew]')){e.preventDefault();docEdit(null);return;}
+  if(g('[data-doccancel]')){const p=DOCE&&!DOCE.isNew&&DOCE.path;DOCE=null;p?viewDoc(p):closeDoc();return;} // the draft stays in DRAFTS: Edit brings it back
+  if(g('[data-docdiscard]')&&DOCE){const k=docKey(DOCE);delete DRAFTS[k];delete DOCB[k];docEdit(DOCE.path||null);return;}
   if(g('[data-attach]')){$('kfile').click();return;}
   if(b=g('[data-detach]')){const id=openId;try{await jf(`${API}/tickets/${encodeURIComponent(id)}/files/${encodeURIComponent(b.dataset.detach)}`,'DELETE');toast(`Removed ${b.dataset.detach}`);}catch(er){toast('Remove failed: '+er.message,{err:1});}
     await load(true);loadKnowledge(id);return;}

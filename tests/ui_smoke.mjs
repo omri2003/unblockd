@@ -670,6 +670,24 @@ try {
 				ok((await page.locator('#dT .dctx .dskh').innerText()).startsWith('Skills') && (await page.locator('#dT .dsk .dcard').innerText()).includes('skills/review/SKILL.md') && !(await page.locator('#dT .cbar i').evaluateAll((xs) => xs.some((x) => (x.title || '').includes('SKILL')))), `[${tag}] docs: API-2's preview lists its skill under Skills, outside the budget bar`);
 				await noOverflow('docs preview with skills');
 			}
+			{ // CORE-95: + New doc writes a doc; the viewer's Edit saves it with If-Match; a save that lost a race (409) keeps the draft, shows the text saved since, and the next Save goes through
+				const p = `docs/smoke-${w}.md`, f = join(root, 'example', p);
+				await page.click('[data-docnew]'); await page.waitForSelector('#docPath');
+				await page.fill('#docPath', p); await page.fill('#docTa', '# Smoke\n\none\n');
+				await page.keyboard.press('Control+Enter'); await page.waitForSelector('#docv:not([hidden]) .body');
+				ok((await readFile(f, 'utf8')) === '# Smoke\n\none\n', `[${tag}] docs: + New doc created ${p}`);
+				await page.click('#docv [data-docedit]'); await page.waitForSelector('#docTa');
+				ok((await page.inputValue('#docTa')) === '# Smoke\n\none\n', `[${tag}] docs: Edit opens the doc's text`);
+				await page.fill('#docTa', '# Smoke\n\nmine\n');
+				await writeFile(f, '# Smoke\n\ntheirs\n'); // someone saved it since
+				await page.click('#docEd button[type=submit]'); await page.waitForSelector('#docEd .dthey');
+				ok((await page.inputValue('#docTa')).includes('mine') && (await page.locator('#docEd .dthey pre').innerText()).includes('theirs'), `[${tag}] docs: a 409 keeps the draft and shows the newer text`);
+				await noOverflow('doc editor after a conflict');
+				for (let i = errs.length - 1; i >= 0; i--) if (errs[i].includes('status of 409')) errs.splice(i, 1); // the browser logs the 409 this step provoked
+				await page.click('#docEd button[type=submit]'); await page.waitForSelector('#docv:not([hidden]) .body');
+				ok((await readFile(f, 'utf8')) === '# Smoke\n\nmine\n', `[${tag}] docs: Save after the conflict replaces the newer text`);
+				await page.click('[data-docclose]'); await rm(f);
+			}
 			await page.click('[data-dsel="t:UI-2"]');
 			await page.waitForSelector('#dT .dctx h3');
 			const ctx = await page.locator('#dT .dctx').innerText();
