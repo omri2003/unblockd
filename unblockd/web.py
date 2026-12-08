@@ -15,8 +15,9 @@ GET    next?owner=&pillar=&agent=&tag=&limit=   ready tickets ranked by priority
 GET    plan?per_agent=                   ready tickets grouped by agent profile (work_plan)
 GET    tickets/<id>
 POST   tickets                           {"prefix": "BUG", ...fields}  or  {"id": "BUG-13", ...}; "agent"? = the creating worker (strict schema, proposal gate); a human's ticket may come back with "warnings";
-                                         reply may add "similar" (ids of open look-alikes), "suggested_touches", "docs_checked" (not stored; PATCH adds the last two)
-POST   tickets/hints                     {title?, body?, done_when?, docs?, touches?, id?}  nothing written: what create / update would add -> {"similar"?: [{id, title, status, words, touches}], "suggested_touches"?: [paths], "docs_checked"?: [{path, kind, error?}]}
+                                         reply may add "similar" (ids of open look-alikes), "suggested_touches", "docs_checked" (not stored; PATCH adds the last two),
+                                         "suggested_components" (unmapped open ticket on a board with components, CORE-93; PATCH too; never set by itself)
+POST   tickets/hints                     {title?, body?, done_when?, docs?, touches?, components?, pillar?, prefix?, id?}  nothing written: what create / update would add -> {"similar"?: [{id, title, status, words, touches}], "suggested_touches"?: [paths], "docs_checked"?: [{path, kind, error?}], "suggested_components"?: [keys]}
 POST   tickets/batch                     {"tickets": [{prefix|id, ...fields}, ...], "agent"?}  up to 50, all or nothing; blocked_by / parent may say "#N" (the Nth item) -> {"tickets", "ids": {"#1": id}, "warnings"?}
 POST   tickets/<id>/accept               {"by"?}  accept an agent's proposal (400 unless proposed_by is set)
 POST   tickets/<id>/approve              {"by"?}  review -> done, recording result.approved_by / approved_at (400 unless status is review; not the completer, not a worker)
@@ -53,7 +54,7 @@ PATCH  config                            {"changes": {key: value | null}, "by"?,
 GET    roadmap                           the milestones in order with progress counts, the next one, and the unscheduled counts
 GET    overlaps[?limit=]                 claims refused for overlapping touches: {pairs: [{ticket, holder, agent, files, count, first, last}], pairs_total, refusals, since}
 DELETE overlaps                          the same, then empties the counts
-GET    architecture                      the architecture folder: components (+ open tickets, counts), edges with their contracts, ticket_map, problems
+GET    architecture                      the architecture folder: components (+ open tickets, counts), edges with their contracts, ticket_map, unmapped {ids, doing} (open tickets on no component, CORE-93), problems
 POST   architecture/components           {"key", "title", "summary"?, "paths"?: [globs], "by"?}  new note <folder>/<key>.md (the folder is created) -> the architecture payload
 PATCH  architecture/components/<key>     {"title"?, "summary"?, "paths"?, "by"?}  only the managed parts of the note change
 DELETE architecture/components/<key>?by= 400 while an open ticket lists it in `components`; else deletes the note and the lines in other notes that link to it

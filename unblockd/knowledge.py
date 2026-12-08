@@ -992,6 +992,23 @@ def ticket_components(t: dict, arch: dict) -> list[str]:
 	return keys
 
 
+COMP_SUG_MAX = 3  # suggested_components per reply (CORE-93)
+
+
+def component_suggestions(arch: dict, t: dict, paths: list[str] = ()) -> list[str]:
+	"""Component keys to offer a ticket that maps to none (CORE-93), at most COMP_SUG_MAX: first those whose `paths` overlap `paths`
+	(its touches plus the repo paths its text names), then a key equal to its pillar or id prefix (lowercase: pillar UI -> `ui`).
+	[] when it already maps to one. Chips a person (or agent) accepts: never written to the ticket, because a wrong component is
+	worse than none (one pillar can span several components)."""
+	if not arch["components"] or ticket_components(t, arch):
+		return []
+	out = [c["key"] for c in arch["components"] if any(_overlap(p, g) for p in paths if isinstance(p, str) for g in c["paths"])]
+	tid = t.get("id") or ""
+	names = {x.lower() for x in (t.get("pillar"), tid.split("-")[0] if "-" in tid else "", t.get("prefix")) if isinstance(x, str) and x}
+	out += [c["key"] for c in arch["components"] if c["key"] in names and c["key"] not in out]
+	return out[:COMP_SUG_MAX]
+
+
 DEAD_TTL = 60.0  # seconds a dead_paths answer is reused (CORE-59: it globbed the project on every GET architecture; a warning chip can lag a minute)
 _HAS: dict[tuple[str, str], tuple[float, bool]] = {}  # (project root, glob) -> (when, matches a file)
 
@@ -1024,22 +1041,27 @@ def architecture(store) -> dict:
 	"""What the UI and tools show: components() with, per component, its open `tickets` and `counts`
 	{todo, pending, doing, review} (effective status); plus `ticket_map` {open id: [keys]} and `problems`:
 	no_contract [{from, to}] (edge with no text), dead_paths [{key, glob}] (matches no file), broken_links,
-	cross [{ticket, components}] (open tickets on >= 2 components: blast radius)."""
+	cross [{ticket, components}] (open tickets on >= 2 components: blast radius); `unmapped` {ids, doing} = open tickets on no
+	component, and those of them in progress (CORE-93: the Map's Unmapped count; empty when there are no components)."""
 	arch = components(store)
 	code = linked(store) if _mirrored(store) else root(store)  # a database board's code = its linked repo folder, if any (CORE-94, CORE-96)
 	comps = {c["key"]: c | {"tickets": [], "counts": dict.fromkeys(("todo", "pending", "doing", "review"), 0)} for c in arch["components"]}
-	tmap, cross = {}, []
+	tmap, cross, unmapped = {}, [], {"ids": [], "doing": []}
 	for t in store.list() if arch["components"] else []:
 		if t["status"] == "done":
 			continue
-		if keys := ticket_components(t, arch):
+		if not (keys := ticket_components(t, arch)):  # on no component: the Map's Unmapped count (CORE-93)
+			unmapped["ids"].append(t["id"])
+			if t["effective_status"] == "doing":
+				unmapped["doing"].append(t["id"])
+		else:
 			tmap[t["id"]] = keys
 			if len(keys) > 1:
 				cross.append({"ticket": t["id"], "components": keys})
 			for k in keys:
 				comps[k]["tickets"].append(t["id"])
 				comps[k]["counts"][t["effective_status"]] += 1
-	return {**arch, "components": list(comps.values()), "ticket_map": tmap,
+	return {**arch, "components": list(comps.values()), "ticket_map": tmap, "unmapped": unmapped,
 	        "problems": {"no_contract": [{"from": e["from"], "to": e["to"]} for e in arch["edges"] if not e["text"]],
 	                     "dead_paths": [{"key": c["key"], "glob": g} for c in arch["components"] for g in c["paths"]
 	                               if code is not None and not _has_file(code, g)],

@@ -1050,6 +1050,35 @@ try {
 			await page.waitForFunction(() => document.querySelector('#compSeg [data-comp="api"]')?.getAttribute('aria-pressed') === 'true');
 			ok((await ids()).length === n && n >= 2, `[${tag}] Show N tickets on the board: expected ${n} cards, got ${(await ids()).length}`);
 			await pill('#pills [data-comp]');
+
+			// CORE-93: the Map counts open tickets on no component; Show = the board filtered by comp=- (exactly those)
+			const um = await page.evaluate(() => fetch('/api/architecture').then((r) => r.json()).then((a) => a.unmapped));
+			ok(um.ids.includes('DOC-1') && !um.ids.includes('UI-1') && !um.ids.includes('UI-2'), `[${tag}] unmapped: DOC-1 (no components, no touches), not UI-1 / UI-2; got ${um.ids}`);
+			await page.keyboard.press('m'); await page.waitForFunction(() => document.querySelector('#viewSeg [data-view="map"]')?.getAttribute('aria-pressed') === 'true');
+			await visible('#mProb .munm', 'Unmapped count on the Map');
+			{ const ut = (await page.locator('#mProb .munm').textContent()).replace(/\s+/g, ' ').trim(); ok(ut.startsWith(`Unmapped: ${um.ids.length} ticket`) && ut.includes(um.doing.length ? `(${um.doing.length} in progress)` : 'Show') && (um.doing.length || !ut.includes('in progress')), `[${tag}] Unmapped line: ${ut}`); }
+			await noOverflow('map with the Unmapped count');
+			if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/map-unmapped-${w}-${theme}.png` });
+			await page.click('#mProb .munm [data-showboard="-"]');
+			await page.waitForFunction(() => document.querySelector('#viewSeg [data-view="board"]')?.getAttribute('aria-pressed') === 'true');
+			ok(new URL(page.url()).searchParams.get('comp') === '-', `[${tag}] Show puts comp=- in the URL: ${page.url()}`);
+			ok(JSON.stringify(await ids()) === JSON.stringify([...um.ids].sort()), `[${tag}] comp=- shows exactly the unmapped open tickets: ${await ids()} vs ${um.ids}`);
+			ok((await page.locator('#pills .pill').innerText()).includes('No component'), `[${tag}] comp=- is a removable pill`);
+			if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/board-nocomp-${w}-${theme}.png` });
+			await pill('#pills [data-comp]');
+			ok((await ids()).length === all.length, `[${tag}] removing the No component pill shows everything again`);
+			// suggested components: chips under Components, a click adds one, nothing is set on its own
+			await page.keyboard.press('n'); await visible('#f-title', 'New ticket form');
+			ok((await page.locator('#fMore #f-comp').count()) === 1 && !(await page.evaluate(() => document.getElementById('fMore').open)), `[${tag}] Components folds under More in a new ticket`);
+			await page.fill('#f-title', 'unmapped idea'); await page.fill('#f-body', 'Fix the steps in docs/guide.md.');
+			await visible('#fSugC [data-sugc="docs"]', 'suggested component from a path the body names');
+			ok((await page.locator('#f-comp .pc').count()) === 0, `[${tag}] a suggested component is not set by itself`);
+			await noOverflow('suggested components');
+			if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/form-sugc-${w}-${theme}.png` });
+			await page.click('#fSugC [data-sugc="docs"]');
+			ok((await page.locator('#f-comp .pc').evaluateAll((c) => c.map((x) => x.dataset.id))).join() === 'docs' && await page.evaluate(() => document.getElementById('fMore').open), `[${tag}] the clicked suggestion joins Components, which comes into view`);
+			await page.waitForFunction(() => document.getElementById('fSugC').hidden, null, { timeout: 5000 }); // mapped now: no more suggestions
+			await page.click('#drawer [data-close]'); await page.waitForFunction(() => document.getElementById('drawer').hidden);
 		}
 		await toggle('#spanel', 'Settings panel');
 		await toggle('#apanel', 'Agents panel');

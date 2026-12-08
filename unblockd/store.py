@@ -1219,6 +1219,21 @@ class Store:
 		                                f"tag agent:<{'|'.join(a['name'] for a in ags)}>") if x)
 		return [f"no agent profile takes {t.get('id')}: {how}, or owner a person (claim_next never offers it)"]
 
+	def unmapped(self, t: dict, arch: dict | None = None) -> list[str]:
+		"""CORE-93: a warning when the board has architecture notes and this open ticket maps to none of them (no existing key in
+		`components`, no `touches` inside a component's `paths`): the Map can't show where it works (7 tickets in progress once sat on
+		no component). [] otherwise: boards without architecture (or with no notes yet) never warn. arch = knowledge.components(self),
+		passed by a caller warning on several tickets."""
+		if t.get("status") == "done":
+			return []
+		from . import knowledge  # lazy: knowledge imports store
+		arch = arch if arch is not None else knowledge.components(self)
+		if not arch["components"] or knowledge.ticket_components(t, arch):
+			return []
+		keys = [c["key"] for c in arch["components"]]
+		some = ", ".join(keys[:8]) + (", ..." if len(keys) > 8 else "")
+		return [f"{t.get('id')} is on no Map component: set components ({some}) or touches inside a component's paths, so the Map shows where it works"]
+
 	def is_agent(self, name: str, tid: str | None = None) -> bool:
 		"""Is this author a worker rather than a person? A name that resolves to a profile, an agent owner, the holder of
 		tid's live claim, or a service (github, gitlab). Everyone else (Omri, human, anyone typing in the web board) is a person."""
@@ -1428,7 +1443,7 @@ class Store:
 				raise TicketError(self._schema_refusal(problems))
 			t = self._create(data, tid, pre, proposed_by=agent if strict and self.config["agent_tickets"] == "propose" else "", agent=agent)
 			self._record_request(agent, request_id, "create", t["id"])
-			problems = problems + ([_NO_REPORT.format(id=t["id"])] if t["status"] == "done" else []) + self.unroutable(t)  # a new ticket never has a result
+			problems = problems + ([_NO_REPORT.format(id=t["id"])] if t["status"] == "done" else []) + self.unroutable(t) + self.unmapped(t)  # a new ticket never has a result
 			return {**t, "warnings": problems} if problems else t
 		got = self._locked(run)
 		return self._already(got) if "already" in got else self._with_help(got, new=True)
@@ -1438,22 +1453,40 @@ class Store:
 
 	def hints(self, data: dict, tid: str | None = None) -> dict:
 		"""What create() / update() would add to their reply, for a ticket not saved yet (the New ticket / edit form asks while you type):
-		{similar: [{id, title, status, words, touches}], suggested_touches: [paths], docs_checked: [{path, kind, error?}]}.
+		{similar: [{id, title, status, words, touches}], suggested_touches: [paths], docs_checked: [{path, kind, error?}],
+		suggested_components: [keys]}. data may add components, pillar and prefix (for suggested_components, CORE-93).
 		tid = the ticket being edited (left out of similar). Reads only: the board (cached) and repo_index() (one walk per REPO_TTL)."""
 		if not isinstance(data, dict):
 			raise TicketError("give the ticket fields as an object: {title, body, done_when, docs, touches}")
 		t = {"id": tid or "", **{k: data.get(k) for k in self.HELP_FIELDS}}
 		t["touches"], t["docs"] = [x for x in t["touches"] or [] if isinstance(x, str)], [x for x in t["docs"] or [] if isinstance(x, str)]
-		return self._help(t, similar=True, full=True)
+		t["components"] = [x for x in data.get("components") or [] if isinstance(x, str)]
+		t["pillar"], t["prefix"] = (v if isinstance(v := data.get("pillar"), str) else None), (v if isinstance(v := data.get("prefix"), str) else None)
+		got = self._help(t, similar=True, full=True)
+		return {**got, **({"suggested_components": cs} if (cs := self._comp_help(t, got.get("suggested_touches", []))) else {})}
 
 	def _with_help(self, t: dict, new: bool = False, changed: set | frozenset = frozenset(HELP_FIELDS)) -> dict:
-		"""t (a create / update reply) plus similar (new tickets only: ids), suggested_touches and docs_checked, each only when not empty;
-		a doc agents can't read adds a `warnings` line (an image is listed, not warned)."""
-		if not changed & set(self.HELP_FIELDS):
+		"""t (a create / update reply) plus similar (new tickets only: ids), suggested_touches, docs_checked and suggested_components
+		(an unmapped open ticket on a board with components, CORE-93), each only when not empty; a doc agents can't read adds a
+		`warnings` line (an image is listed, not warned). Nothing here is written to the ticket."""
+		got = self._help(t, similar=new, docs="docs" in changed) if changed & set(self.HELP_FIELDS) else {}
+		if (cs := self._comp_help(t, got.get("suggested_touches", []))):
+			got["suggested_components"] = cs
+		if not got:
 			return t
-		got = self._help(t, similar=new, docs="docs" in changed)
 		warn = [f"docs {d['path']}: {d['error']}" for d in got.get("docs_checked", []) if d.get("error")]
 		return {**t, **got, **({"warnings": t.get("warnings", []) + warn} if warn else {})}
+
+	def _comp_help(self, t: dict, named: list[str]) -> list[str]:
+		"""Component keys to offer an unmapped open ticket (CORE-93): knowledge.component_suggestions over its touches plus the repo
+		paths its text names (`named` = suggested_touches), its pillar and its id prefix. Advice only: never written."""
+		if t.get("status") == "done":
+			return []
+		from . import knowledge  # lazy: knowledge imports store
+		arch = knowledge.components(self)
+		if not arch["components"]:
+			return []
+		return knowledge.component_suggestions(arch, t, [*(t.get("touches") or []), *named])
 
 	def _help(self, t: dict, similar: bool, docs: bool = True, full: bool = False) -> dict:
 		from . import knowledge  # lazy: knowledge imports store
@@ -1675,8 +1708,10 @@ class Store:
 				if proposed:
 					self._log("proposed", t["id"], proposed, t["title"])
 			out = {"tickets": [self.get(x) for x in done], "ids": {f"#{i + 1}": x for i, x in enumerate(done)}}
+			from . import knowledge  # lazy: knowledge imports store
+			arch = knowledge.components(self)  # read once for the batch (CORE-93)
 			for i, t in enumerate(out["tickets"]):
-				if (w := ([_NO_REPORT.format(id=t["id"])] if t["status"] == "done" else []) + self.unroutable(t)):  # done = no summary, as in create() (CORE-83)
+				if (w := ([_NO_REPORT.format(id=t["id"])] if t["status"] == "done" else []) + self.unroutable(t) + self.unmapped(t, arch)):  # done = no summary, as in create() (CORE-83)
 					warns.setdefault(f"#{i + 1}", []).extend(w)
 			return {**out, "warnings": warns} if warns else out
 		return self._locked(run)
@@ -1822,7 +1857,7 @@ class Store:
 			if not (t.get("result") or {}).get("summary"):
 				return {**self.get(t["id"]), "warnings": [_NO_REPORT.format(id=t["id"])]}
 		got = self.get(t["id"])
-		return {**got, "warnings": w} if (w := self.unroutable(got)) else got
+		return {**got, "warnings": w} if (w := self.unroutable(got) + self.unmapped(got)) else got
 
 	def update_many(self, items: list, agent: str | None = None, by: str | None = None) -> dict:
 		"""Change several tickets in ONE locked, all-or-nothing step (re-prioritise, retag, set milestone / parent / components on a

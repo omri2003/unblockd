@@ -132,7 +132,7 @@ def _ack(t: dict) -> dict:
 	"""What a write returns to a worker: enough to know it landed, not the whole ticket again (that cost tokens on every heartbeat)."""
 	return {"ok": True, "id": t["id"], "status": t["status"], "effective_status": t.get("effective_status"), "rev": t.get("rev"),
 	        **({"note": t["notes"][-1]["n"]} if t.get("notes") else {}),
-	        **{k: t[k] for k in ("lease_left_s", "expires_at", "warnings", "already", "first_at", "request_id", "inbox", "followup", "hint", "closed", "suggested_touches", "docs_checked") if k in t}}  # incl. notes it had not read (AI-50)  # lease left / "you no longer hold this": the worker must see them
+	        **{k: t[k] for k in ("lease_left_s", "expires_at", "warnings", "already", "first_at", "request_id", "inbox", "followup", "hint", "closed", "suggested_touches", "docs_checked", "suggested_components") if k in t}}  # incl. notes it had not read (AI-50)  # lease left / "you no longer hold this": the worker must see them
 
 
 SENT: dict[tuple, dict] = {}  # (board, worker) -> {doc path: (content hash, claim number, time sent)}
@@ -339,7 +339,7 @@ def create_ticket(title: str, agent: str | None = None, board: str | None = None
 	never overlap), docs = repo paths to read, done_when = the acceptance criteria (one short line each),
 	guidelines = limits on HOW to work it that are neither background (body) nor the bar for done: "work in branch feat/x", "run
 	`helm lint charts/x` before each push" (max 10 lines of 200 chars; board-wide rules belong in profile instructions or board docs),
-	components = keys of the architecture components (board_info / architecture_map) the work changes: set them, they link the ticket to its notes and the Map (refused when the board has no architecture or the key is unknown).
+	components = keys of the architecture components (board_info / architecture_map) the work changes: set them, they link the ticket to its notes and the Map (refused when the board has no architecture or the key is unknown); left empty with touches on no component, the reply warns and lists suggested_components to pick from (never set for you).
 	skills / mcp = names from board_info's `skills` / `mcp` registry this ticket needs beyond the board's and its profile's (unknown names are refused).
 	milestone = the roadmap version it ships in (a key of board_info's `milestones`), separate from parent.
 	Read board_info first: its `schema` (allowed prefixes with meanings, required fields, allowed tags, body template) is enforced for you and a

@@ -607,6 +607,9 @@ form.edit .ddcb input{width:100%;font:700 .95em/calc(1.45em/.95) var(--mono);tex
 .dprob button{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:6px 12px;cursor:pointer;font-weight:600;text-align:left}
 .dprob button.bad{border-color:var(--cinnabar);color:var(--cinnabar)}
 .dok{align-self:center;font-size:.82rem;color:var(--muted)} /* UI-91: what is all clear, one muted line (no 0 chips) */
+.munm{align-self:center;font-size:.85rem;color:var(--ink)} /* CORE-93: Unmapped N (M in progress) · Show */
+.munm.doing b{color:var(--cinnabar)}
+.dprob .munm button{padding:3px 10px;margin-left:4px;font-size:.82rem}
 .dhow{flex:1 1 100%;min-width:0} .dhow>summary{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:600;color:var(--ink);list-style:none;padding:2px 0} .dhow>summary::-webkit-details-marker{display:none}
 .dhow>summary::before{content:'';width:0;height:0;border:4px solid transparent;border-left:6px solid currentColor;border-right:0;transition:transform .15s ease-out} .dhow[open]>summary::before{transform:rotate(90deg)}
 .dleg{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:6px}
@@ -1189,6 +1192,7 @@ const COMPS=()=>MV.data?.components||[], ctitle=k=>COMPS().find(c=>c.key===k)?.t
 const MSL=()=>CFG.milestones||[], mtitle=k=>MSL().find(m=>m.key===k)?.title||k, msOf=t=>MSL().some(m=>m.key===t.milestone)?t.milestone:''; // the roadmap (config order); a key no longer listed counts as unscheduled
 const tcomps=t=>[...new Set([...(t.components||[]),...(MV.data?.ticket_map?.[t.id]||[])])]; // a ticket's components: explicit first, then those derived from its touches (GET /architecture ticket_map); explicit alone until that arrives
 const ULOCK='<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.8-1"/></svg>'; // UI-110: open lock (Unblocks); LOCK below is the closed one (Blocked by)
+const onMap=t=>{const ks=tcomps(t);return MV.data?ks.some(k=>COMPS().some(c=>c.key===k)):ks.length>0;}; // CORE-93: on a component that still exists (a removed note's key no longer counts), as the Map's Unmapped count
 const LOCK='<svg class="lock" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="5.5" width="8" height="5.5" rx="1" fill="currentColor"/><path d="M4 5.5V4a2 2 0 014 0v1.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
 let TAB=(()=>{try{return sessionStorage.getItem('unblockd.tab')}catch{}})();if(!['todo','doing','pending','review','done'].includes(TAB))TAB='todo'; // mobile: one column at a time, remembered for the session
 const setTab=k=>{TAB=k;try{sessionStorage.setItem('unblockd.tab',k)}catch{}renderBoard();tickAges();};
@@ -1384,8 +1388,8 @@ function renderBar(){
   if(CFG.agents?.length) chips($('agentSeg'),[['ALL','Any agent'],...CFG.agents.map(a=>[esc(a.name),esc(a.name)]),['NONE','Unrouted']],state.agent,'agent');
   const ps=T.filter(t=>t.children?.length).map(t=>t.id); if(LOADED&&state.parent!=='ALL'&&!ps.includes(state.parent)) state.parent='ALL'; // the parent is gone: don't hide everything (only once tickets arrived: init renders with T empty, which dropped every ?parent= link and the remembered choice, UI-25)
   $('parentSeg').hidden=!ps.length; if(ps.length) chips($('parentSeg'),[['ALL','Any'],...ps.map(id=>[esc(id),esc(id)])],state.parent,'parent');
-  const cs=COMPS(); if(state.comp!=='ALL'&&(MV.data||!CFG.architecture)&&!cs.some(c=>c.key===state.comp)) state.comp='ALL'; // the component is gone: do not hide everything
-  $('compSeg').hidden=!cs.length; if(cs.length) chips($('compSeg'),[['ALL','Any'],...cs.map(c=>[esc(c.key),esc(c.title)])],state.comp,'comp');
+  const cs=COMPS(); if(state.comp!=='ALL'&&(MV.data||!CFG.architecture)&&(state.comp==='-'?!cs.length:!cs.some(c=>c.key===state.comp))) state.comp='ALL'; // the component is gone: do not hide everything
+  $('compSeg').hidden=!cs.length; if(cs.length) chips($('compSeg'),[['ALL','Any'],...cs.map(c=>[esc(c.key),esc(c.title)]),['-','No component']],state.comp,'comp'); // '-' = on no component (CORE-93; comp=- in the URL)
   const ms=MSL(); if(state.ms!=='ALL'&&state.ms!=='NONE'&&!ms.some(m=>m.key===state.ms)) state.ms='ALL'; // the milestone is gone: do not hide everything
   $('msSeg').hidden=!ms.length; if(ms.length) chips($('msSeg'),[['ALL','Any'],...ms.map(m=>[esc(m.key),esc(m.title)]),['NONE','Unscheduled']],state.ms,'ms');
   chips($('groupSeg'),GROUPS.filter(g=>(g!=='milestone'||ms.length)&&(g!=='component'||(CFG.architecture&&(COMPS().length||!MV.data)))).map(g=>[g,g[0].toUpperCase()+g.slice(1)]),state.group,'group');
@@ -1413,7 +1417,7 @@ function matches(t){
   if(state.pillar==='OTHER' ? t.pillar : (state.pillar!=='ALL' && t.pillar!==state.pillar)) return false;
   if(state.owner!=='ALL' && t.owner!==state.owner) return false;
   if(mineOn()&&!isMine(t)) return false;
-  if(state.comp!=='ALL' && !tcomps(t).includes(state.comp)) return false;
+  if(state.comp==='-' ? t.status==='done'||onMap(t) : state.comp!=='ALL' && !tcomps(t).includes(state.comp)) return false; // '-' = the Map's Unmapped count: open tickets only (a done ticket's touches are not mapped by GET architecture)
   if(state.ms!=='ALL' && msOf(t)!==(state.ms==='NONE'?'':state.ms)) return false;
   if(state.parent!=='ALL' && t.parent!==state.parent) return false;
   if(state.agent!=='ALL' && (state.agent==='NONE' ? !unrouted(t) : t.agent!==state.agent)) return false;
@@ -1451,7 +1455,7 @@ function activeFilters(){
   if(state.pillar!=='ALL') ps.push([`data-pillar="ALL"`,state.pillar==='OTHER'?'Other':pname(state.pillar)]);
   if(state.owner!=='ALL') ps.push([`data-owner="ALL"`,state.owner]);
   if(mineOn()) ps.push([`data-mine="0"`,'Mine']);
-  if(state.comp!=='ALL') ps.push([`data-comp="ALL"`,'Component: '+ctitle(state.comp)]);
+  if(state.comp!=='ALL') ps.push([`data-comp="ALL"`,state.comp==='-'?'No component':'Component: '+ctitle(state.comp)]);
   if(state.ms!=='ALL') ps.push([`data-ms="ALL"`,state.ms==='NONE'?'Unscheduled':'Milestone: '+mtitle(state.ms)]);
   if(state.parent!=='ALL') ps.push([`data-parent="ALL"`,'Parent: '+state.parent]);
   if(state.agent!=='ALL') ps.push([`data-agent="ALL"`,state.agent==='NONE'?'Unrouted':state.agent]);
@@ -1872,10 +1876,10 @@ async function acceptTicket(bd,id){
 }
 function createdToast(t){ // a human's ticket that breaks the board's schema, or that no agent profile takes (CORE-82), is still created: say what is missing, one click to fix it
   if(!t.warnings?.length) return toast(`Created ${t.id}`);
-  const rt=t.warnings.filter(w=>/^no agent profile takes /.test(w)),sc=t.warnings.filter(w=>!rt.includes(w));
+  const rt=t.warnings.filter(w=>/^no agent profile takes /.test(w)),um=t.warnings.filter(w=>/ is on no Map component: /.test(w)),sc=t.warnings.filter(w=>!rt.includes(w)&&!um.includes(w)); // um: CORE-93
   const req=sc.map(w=>/^(\w+) is required$/.exec(w)?.[1]).filter(Boolean), other=sc.filter(w=>!/^\w+ is required$/.test(w)); // UI-27: required fields by their form label, never the field name (done_when)
   const lab={done_when:'Done when',priority:'Priority',touches:'Touches',docs:'Docs',pillar:CFG.pillar_label||'Pillar',owner:'Owner',parent:'Parent',body:'Details'}, wants=[req.length?`${req.map(f=>lab[f]||f).join(', ')} filled in`:'',...other].filter(Boolean);
-  const n=document.createElement('span'); n.append(`Created ${t.id}.${wants.length?` The board's schema wants ${wants.join('; ')}.`:''}${rt.length?` No agent profile takes it: set its ${CFG.pillar_label.toLowerCase()} or a tag a profile works.`:''} `);
+  const n=document.createElement('span'); n.append(`Created ${t.id}.${wants.length?` The board's schema wants ${wants.join('; ')}.`:''}${rt.length?` No agent profile takes it: set its ${CFG.pillar_label.toLowerCase()} or a tag a profile works.`:''}${um.length?` It is on no Map component: set its Components${t.suggested_components?.length?` (likely ${t.suggested_components.map(ctitle).join(', ')})`:''}.`:''} `);
   const b=document.createElement('button'); b.type='button'; b.dataset.open=t.id; b.textContent='Open'; n.append(b); toast(n);
 }
 async function nPatch(bd,id,ch,back,msg){ // approve / release from the panel; Undo = one PATCH back
@@ -2444,11 +2448,11 @@ function editForm(t){
     docs:`<div class="full lbl${R('docs')}"><span class="lt">Docs${S('docs')} <span class="hint">docs, folders or globs an agent should read; pick one or type a path and press Enter (e.g. <code>docs/notes/combat/</code>)</span></span>${pickHtml('f-docs',t.docs||[],{free:'docs',ph:'Search or a path…',label:'Docs: search docs or type a path'})}</div><div class="full fh fdw" id="fDocW" role="status" hidden></div>`,
     tags:`<div class="full lbl"><span class="lt">Tags <span class="hint">pick or type a new one; <code>agent:name</code> sends it to that agent</span></span>${pickHtml('f-tags',t.tags||[],{free:'tags',ws:1,ph:'Search or add a tag…',label:'Tags: search or add a tag'})}</div>`,
     blocked:`<div class="full lbl"><span class="lt">Blocked by <span class="hint">search by id or title</span></span>${pickHtml('f-blocked',t.blocked_by,{skip:t.id,rows:1})}</div>`,
-    comp:`${COMPS().length?`<div class="full lbl"><span class="lt">Components <span class="hint">the parts of the system it changes; can be several</span></span>${pickHtml('f-comp',t.components||[],{comp:1})}</div>`:''}`,
+    comp:`${COMPS().length?`<div class="full lbl"><span class="lt">Components <span class="hint">the parts of the system it changes; can be several</span></span>${pickHtml('f-comp',t.components||[],{comp:1})}</div>${isNew?'':'<div class="full fh" id="fSugC" hidden></div>'}`:''}`,
     skills:`${Object.keys(CFG.skills||{}).length?`<div class="full lbl"><span class="lt">Skills <span class="hint">registered in unblockd.json; the worker loads them on top of the board's</span></span>${pickHtml('f-skills',t.skills||[],{reg:'skills'})}</div>`:''}`,
     mcp:`${Object.keys(CFG.mcp||{}).length?`<div class="full lbl"><span class="lt">MCP servers <span class="hint">registered in unblockd.json; the worker's harness must provide them</span></span>${pickHtml('f-mcp',t.mcp||[],{reg:'mcp'})}</div>`:''}`,
     waiting:`<label class="full" for="f-waiting">Waiting on<input id="f-waiting" maxlength="1000" value="${esc(t.waiting_on)}"></label>`,
-    body:`<label class="full${R('body')}" for="f-body"><span class="lt">Details${S('body')} <span class="hint">markdown: **bold**, \`code\`, lists, tables</span></span><textarea id="f-body">${esc(t.body||(SC?.body_template||''))}</textarea></label>`};
+    body:`<label class="full${R('body')}" for="f-body"><span class="lt">Details${S('body')} <span class="hint">markdown: **bold**, \`code\`, lists, tables</span></span><textarea id="f-body">${esc(t.body||(SC?.body_template||''))}</textarea></label>${isNew&&COMPS().length?'<div class="full fh" id="fSugC" hidden></div>':''}`}; // CORE-93: a new ticket's Components fold under More, so its suggestions sit in sight, under Details
   F.meta=`<div class="full frow">${isNew?F.prefix:F.status}${F.owner}${F.priority}</div>`; // one line: prefix (New ticket; it has no status: it starts in To do) or status (edit), then owner and priority together
   // UI-10: a new ticket shows the few fields a person fills every time; the rest folds under More. A schema board's required fields never hide there
   F.am=`<div class="full frow2">${F.pillar}${F.ms}</div>`; // Area | Milestone side by side (edit form)
@@ -2481,19 +2485,25 @@ let HT=0,HSEQ=0;
 function hintsSoon(){ if(!$('editForm')) return; clearTimeout(HT); HT=setTimeout(formHints,400); }
 async function formHints(){
   const f=$('editForm'); if(!f) return; const seq=++HSEQ;
-  const body={title:$('f-title').value,body:$('f-body').value,done_when:$('f-done').value.split('\n').map(s=>s.trim()).filter(Boolean),docs:pickIds('f-docs'),touches:pickIds('f-touches'),...(f.dataset.id?{id:f.dataset.id}:{})};
+  const body={title:$('f-title').value,body:$('f-body').value,done_when:$('f-done').value.split('\n').map(s=>s.trim()).filter(Boolean),docs:pickIds('f-docs'),touches:pickIds('f-touches'),...($('f-comp')?{components:pickIds('f-comp')}:{}),pillar:$('f-pillar')?.value||null,prefix:$('f-prefix')?.value.trim().toUpperCase()||null,...(f.dataset.id?{id:f.dataset.id}:{})};
   let h; try{ h=await jf(API+'/tickets/hints','POST',body); }catch{ return; }
   if(seq!==HSEQ||$('editForm')!==f) return; // only the newest answer, and only into the form it was asked for
   const sim=$('fSim'),sg=$('fSugT'),dw=$('fDocW'),s=h.similar||[],t=h.suggested_touches||[],d=h.docs_checked||[];
   if(sim){ sim.hidden=!s.length; sim.innerHTML=s.length?`<p><b>Already on the board?</b> ${s.length>1?'These open tickets look':'This open ticket looks'} alike:</p>${s.map(x=>`<p class="fsr" title="${esc('Same words: '+x.words.join(', ')+(x.touches.length?' · same files: '+x.touches.join(', '):''))}"><span class="tid">${esc(x.id)}</span><span class="fst">${esc(x.title)}</span><span class="fss">${esc(NAME[x.status]||x.status)}</span></p>`).join('')}<p class="hint">If it is the same work, Cancel and add a note there; otherwise create this one anyway.</p>`:''; }
   sg.hidden=!t.length; sg.innerHTML=t.length?`<span>Named in the text, not in Touches yet:</span>${t.map(p=>`<button type="button" class="sgt" data-sugt="${esc(p)}" aria-label="Add ${esc(p)} to Touches">+ ${esc(p)}</button>`).join('')}`:'';
+  const sc=$('fSugC'),c=(h.suggested_components||[]).filter(k=>COMPS().some(x=>x.key===k)); // CORE-93: an unmapped ticket gets likely components as chips, never set by itself
+  if(sc){ sc.hidden=!c.length; sc.innerHTML=c.length?`<span>Not on the Map yet. Likely components:</span>${c.map(k=>`<button type="button" class="sgt" data-sugc="${esc(k)}" aria-label="Add component ${esc(ctitle(k))}">+ ${esc(ctitle(k))}</button>`).join('')}`:''; }
   dw.hidden=!d.length; dw.innerHTML=d.map(x=>x.kind==='image'?`<p><code>${esc(x.path)}</code> is an image: agents get its path, not its content</p>`:`<p class="bad"><code>${esc(x.path)}</code>: ${esc(x.error||x.kind)}</p>`).join('');
 }
 document.addEventListener('click',e=>{ const b=e.target.closest?.('[data-sugt]'); if(!b) return; // a suggested path joins Touches
   const nx=[...b.parentNode.querySelectorAll('[data-sugt]')].find(x=>x!==b); pickAdd($('f-touches'),b.dataset.sugt,true); b.remove();
   if(nx) nx.focus(); else { $('fSugT').hidden=true; $('f-touches').querySelector('.pq').focus(); } });
+document.addEventListener('click',e=>{ const b=e.target.closest?.('[data-sugc]'); if(!b) return; // a suggested component joins Components (CORE-93)
+  const nx=[...b.parentNode.querySelectorAll('[data-sugc]')].find(x=>x!==b),m=$('f-comp').closest('details'); if(m) m.open=true; // the field it joins comes into view
+  pickAdd($('f-comp'),b.dataset.sugc,true); b.remove();
+  if(nx) nx.focus(); else { $('fSugC').hidden=true; $('f-comp').querySelector('.pq').focus(); } });
 for(const ev of['input','change']) document.addEventListener(ev,e=>{ if(e.target.closest?.('#editForm .rq-l')) markReq();
-  if(['f-title','f-body','f-done'].includes(e.target.id)) hintsSoon();
+  if(['f-title','f-body','f-done','f-prefix','f-pillar'].includes(e.target.id)) hintsSoon();
   if(e.target.id==='f-prefix'){ const p=$('f-pillar'),v=e.target.value.trim().toUpperCase(); if(p&&(!p.value||p.dataset.auto)&&(PILLARS.includes(v)||p.dataset.auto)){ p.value=PILLARS.includes(v)?v:''; p.dataset.auto=p.value?'1':''; markReq(); } } }); // the pillar follows the prefix until picked by hand
 document.addEventListener('change',e=>{ if(e.target.id==='f-pillar') delete e.target.dataset.auto; });
 async function submitForm(f){
@@ -3626,6 +3636,8 @@ function renderMap(){
   $('mProb').innerHTML=MPROB.filter(p=>d.problems[p[2]].length).map(([k,l,key,bad,tip])=>{const n=d.problems[key].length;
     return `<button type="button" class="${bad?'bad':''}" data-mprob="${k}" aria-pressed="false" title="${esc(tip)}">${bad?'⚠ ':''}${n} ${l[n===1?0:1]}</button>`;}).join('');
   if(!$('mProb').firstChild)$('mProb').innerHTML='<span class="dok">✓ Every edge has a contract, no dead paths or broken links</span>'; // UI-91: one muted all-clear line, never zero chips
+  const um=d.unmapped||{ids:[],doing:[]},un=um.ids.length,ud=um.doing.length; // CORE-93: open tickets on no component, so work the Map can't show is counted, not hidden
+  if(un)$('mProb').insertAdjacentHTML('beforeend',`<span class="munm${ud?' doing':''}" title="Open tickets with no Components and no Touches inside a component's paths: the map can't show where they work">Unmapped: <b>${un}</b> ticket${un===1?'':'s'}${ud?` (${ud} in progress)`:''} <button type="button" data-showboard="-" aria-label="Show the ${un} unmapped ticket${un===1?'':'s'} on the board">Show</button></span>`);
   if(MV.f&&!$('mProb').querySelector(`[data-mprob="${MV.f}"]`))MV.f=null; // its problem is gone
   const seen=new Map();MV.links=[];
   d.edges.forEach(e=>{const k=[e.from,e.to].sort().join('|'),l=seen.get(k);
