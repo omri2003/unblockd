@@ -17,12 +17,14 @@ import fnmatch
 import hashlib
 import os
 import re
+import shutil
 import stat
 import string
+import subprocess
 import time
 from pathlib import Path
 
-from .store import Conflict, TicketError, _overlap
+from .store import Conflict, TicketError, _now, _overlap
 
 TEXT_EXT = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".csv", ".py", ".gd",
             ".js", ".ts", ".html", ".css", ".sh", ".ps1", ".xml", ".tscn", ".tres", ".gdshader", ""}
@@ -1511,6 +1513,421 @@ def suggest(store, no_docs: list[str], tickets: list[dict], rules: list[dict], b
 	return out
 
 
+# Doc health (AI-33 part 1, AI-68): signals found with NO AI, cheap enough for every GET knowledge. A person reads them in the Docs view and
+# picks what to improve; nothing rewrites a doc by itself (docs carry the rules and are reviewed in git).
+CHARS_PER_TOKEN = 4  # rough tokens of English prose; the same estimate as the unblockd-compress checker
+COSTLY_MIN = 50_000  # tokens x readers from which a doc is "costly" (a 10k-char doc read by 20 open tickets)
+COSTLY_MAX = 5       # costly docs listed
+PROSE_EXT = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".csv"}  # doc health looks at these; other TEXT_EXT files are code
+
+
+def _is_code(rel: str) -> bool:
+	"""A code file a ticket lists in its docs (store.py): read like a doc, but never costly, stale or worth improving as one."""
+	suffix = Path(rel.partition("#")[0]).suffix.lower()
+	return suffix in TEXT_EXT and suffix not in PROSE_EXT
+STALE_COMMITS = 3    # a doc is stale when the files it describes changed in this many commits since the doc last did
+STALE_LOG = 500      # newest commits read for it (one `git log` per HEAD change)
+STALE_TTL = 60.0     # seconds HEAD is trusted before `git rev-parse` asks again (a commit can show a minute late)
+MARKS = "doc_marks"  # runtime doc: {path: {path, by, at, reason, ticket?}}
+MARK_REASON = 300    # chars, one line
+_GIT: dict[str, tuple] = {}  # project root -> (checked at, HEAD sha or None, {file: [commit index, newest first]}, [commit dates])
+
+
+def tokens(size: int | None) -> int:
+	return max(1, round((size or 0) / CHARS_PER_TOKEN))
+
+
+def _git(base: Path, *args) -> str | None:
+	try:
+		r = subprocess.run(["git", "-c", "safe.directory=*", *args], cwd=base, capture_output=True, text=True, encoding="utf-8",
+		                   errors="replace", timeout=20, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+	except (OSError, subprocess.TimeoutExpired):
+		return None
+	return r.stdout if r.returncode == 0 else None
+
+
+def _git_log(base: Path) -> tuple:
+	"""(head, {file: [commit indices, newest first]}, [commit ISO dates]) of the newest STALE_LOG commits touching the project, paths
+	relative to it; (None, {}, []) without git or a repo. HEAD is asked again after STALE_TTL, the log only when HEAD moved."""
+	key, now = str(base), time.monotonic()
+	hit = _GIT.get(key)
+	if hit and now - hit[0] < STALE_TTL:
+		return hit[1:]
+	head = ((_git(base, "rev-parse", "HEAD") or "").strip() or None) if shutil.which("git") else None
+	if hit and head and hit[1] == head:
+		_GIT[key] = (now, *hit[1:])
+		return hit[1:]
+	files, dates = {}, []
+	out = _git(base, "log", f"-n{STALE_LOG}", "--format=%x00%cI", "--name-only", "--relative", "--no-renames") if head else None
+	for chunk in (out or "").split("\0")[1:]:
+		lines = chunk.strip("\n").split("\n")
+		i = len(dates)
+		dates.append(lines[0].strip())
+		for f in lines[1:]:
+			if f.strip():
+				files.setdefault(f.strip(), []).append(i)
+	_GIT[key] = (now, head, files, dates)
+	return head, files, dates
+
+
+def _described(base: Path, rel: str, comp_paths: list[str], known: set) -> list[str]:
+	"""The files a doc describes: its component note's `paths` (globs), else the repo files it names (path mentions and links),
+	not other docs (a doc naming a doc is not stale when that one changes)."""
+	if comp_paths:
+		return list(comp_paths)
+	file = rel.partition("#")[0]
+	ix = _doc_index(base, file)
+	if ix is None:
+		return []
+	named = {k for k in ix["keys"] if k in known} | {t for _, _, t in ix["links"] if t in known}
+	return sorted(f for f in named if Path(f).suffix.lower() not in DOC_EXT and f != file)
+
+
+def stale(rel: str, paths: list[str], log: tuple) -> dict | None:
+	"""{commits, since, paths, more}: the described files changed in >= STALE_COMMITS commits newer than the doc's own newest commit;
+	None when not stale, not in the log (new, uncommitted or older than STALE_LOG commits) or nothing described."""
+	head, files, dates = log
+	mine = files.get(rel.partition("#")[0])
+	if not (head and mine and paths):
+		return None
+	newer, changed = set(), []
+	for f, ix in files.items():
+		if ix[0] < mine[0] and any(_overlap(f, p) for p in paths):
+			newer.update(i for i in ix if i < mine[0])
+			changed.append(f)
+	if len(newer) < STALE_COMMITS:
+		return None
+	return {"commits": len(newer), "since": dates[mine[0]], "paths": sorted(changed)[:5], "more": max(0, len(changed) - 5)}
+
+
+def doc_marks(store, status: dict | None = None) -> dict:
+	"""{path: {path, by, at, reason, ticket?}}: docs people marked for improvement. A mark whose improve ticket (`ticket`) is done is
+	cleared: left out here, and dropped from the runtime doc on the next mark write. status = {id: status}, else read per mark."""
+	out = {}
+	for p, m in store.backend.get_doc(MARKS).items():
+		tid, st = m.get("ticket"), None
+		if tid:
+			if status is not None:
+				st = status.get(tid)
+			else:
+				try:
+					st = store.get(tid)["status"]
+				except TicketError:  # the ticket was deleted: the mark stays, unlinked
+					st = None
+		if st != "done":
+			out[p] = m
+	return out
+
+
+def _doc_rel(store, path) -> str:
+	"""A doc path as the Docs view shows it, checked: a file in the project (path#heading allowed), not the built-in protocol."""
+	if not isinstance(path, str) or not path.strip():
+		raise TicketError("give the doc's path, as the Docs view shows it (a repo path, optionally path#heading)")
+	rel = path.strip().replace("\\", "/").lstrip("/")
+	if rel.startswith("./"):
+		rel = rel[2:]
+	if rel == PROTOCOL:
+		raise TicketError("the work-loop protocol is built into unblockd: suggest changes to unblockd itself, it can't be marked or improved here")
+	base = root(store)
+	if base is None:
+		raise TicketError(NO_REPO)
+	if not _inside(base, rel.partition("#")[0]).is_file():
+		raise TicketError(f"no file {rel.partition('#')[0]} in the project: name a doc the Docs view lists")
+	return rel
+
+
+def _reason(reason) -> str:
+	if reason is None:
+		return ""
+	if not isinstance(reason, str):
+		raise TicketError("reason must be text")
+	reason = reason.strip()
+	if "\n" in reason or len(reason) > MARK_REASON:
+		raise TicketError(f"reason: one line of at most {MARK_REASON} chars ({len(reason)} given): say what is wrong with the doc")
+	return reason
+
+
+def mark_doc(store, path, by, reason="", clear=False) -> dict:
+	"""Mark a doc for improvement (a person knows what confuses them; no signal does), or clear the mark. Under the board lock; logs
+	`doc_marked` / `doc_unmarked` (note = path). Returns {mark?, marks: [...]}. Refused: no repo, the built-in protocol, a path that is
+	not a file in the project, an empty `by`, a reason over MARK_REASON or on several lines, clearing a doc that is not marked."""
+	if not (isinstance(by, str) and by.strip()):
+		raise TicketError("say who marks the doc: by / agent is empty")
+	rel, reason, by = _doc_rel(store, path), _reason(reason), by.strip()[:40]
+
+	def run():
+		doc = store.backend.get_doc(MARKS)
+		live = doc_marks(store)
+		doc = {p: m for p, m in doc.items() if p in live}  # marks whose improve ticket is done go now
+		if clear:
+			if rel not in doc:
+				raise TicketError(f"{rel} is not marked: nothing to clear")
+			doc.pop(rel)
+			store._log("doc_unmarked", None, by, rel)
+			got = None
+		else:
+			old = doc.get(rel, {})
+			got = doc[rel] = {"path": rel, "by": by, "at": _now(), "reason": reason} | ({"ticket": old["ticket"]} if old.get("ticket") else {})
+			store._log("doc_marked", None, by, f"{rel}: {reason}" if reason else rel)
+		store.backend.put_doc(MARKS, doc)
+		return ({"mark": got} if got else {}) | {"marks": sorted(doc.values(), key=lambda m: m["path"])}
+	return store._locked(run)
+
+
+def health(store, docs: dict, status: dict, comp_paths: dict) -> dict:
+	"""Adds the health signals to graph()'s doc nodes and returns the lists {costly, stale, marked}. Node keys: tokens
+	(size / CHARS_PER_TOKEN), cost (tokens x readers: what the doc burns across every open ticket's claim), stale, mark."""
+	base = root(store)
+	marks = doc_marks(store, status)
+	log = _git_log(base) if base is not None and docs else (None, {}, [])
+	known = (repo_index(store) or {}).get("files", set()) if log[0] else set()
+	for rel, d in docs.items():
+		if "size" in d and d["kind"] != "skill" and not d.get("image"):
+			d["tokens"] = tokens(d["size"])
+			d["cost"] = d["tokens"] * d.get("readers", 0)
+		if rel in marks:
+			d["mark"] = marks[rel]
+		if log[0] and not d.get("builtin") and not d.get("image") and d["kind"] != "skill" and "error" not in d and not rel.startswith("tickets/") and not _is_code(rel):
+			s = stale(rel, _described(base, rel, comp_paths.get(rel.partition("#")[0], []), known), log)
+			if s:
+				d["stale"] = s
+	costly = sorted((d for d in docs.values() if d.get("cost", 0) >= COSTLY_MIN and not d.get("builtin") and "error" not in d and not _is_code(d["path"])),
+	                key=lambda d: (-d["cost"], d["path"]))[:COSTLY_MAX]
+	return {"costly": [{"path": d["path"], "tokens": d["tokens"], "readers": d["readers"], "cost": d["cost"]} for d in costly],
+	        "stale": sorted(r for r, d in docs.items() if d.get("stale")),
+	        "marked": sorted(marks.values(), key=lambda m: m["path"])}
+
+# Worth improving + Improve these (AI-33 part 2, AI-69): one ranked list a person picks from, and ONE ticket per picked batch. Nothing is
+# chosen for them and nothing runs on its own; the doc type decides HOW the worker improves it (RULES, written into the ticket).
+PROBLEMS = ("marked", "stale", "too_big", "costly")  # rank order: a person's mark first, then a doc that may be wrong, then size
+SAVE_SHARE = {"policy": 0.25, "reference": 0.5, "architecture": 0.0}  # estimated share of a doc's cost an improvement saves (an estimate, said so)
+IMPROVE_MAX = 20  # docs per Improve these ticket
+IMPROVING = "doc_improving"  # runtime doc: {path: {ticket, by, at, type}}: docs an open improve ticket covers
+POLICY_NAMES = {"agents.md", "claude.md"}
+RULES = {
+	"split": ("Docs bigger than the whole context budget: split them into sections FIRST, before any shortening (shortening alone cannot bring a doc "
+	          "far over the budget under it). Give the doc headings so each section fits the budget, then point the tickets and board docs "
+	          "that read it at `path#heading`: a ticket then gets only its part, with the doc's outline. Move text, do not drop it; shorten after."),
+	"policy": ("Policy docs (rules agents follow): make them shorter but still clear as day. Plain words, one idea per sentence; keep every rule, "
+	           "number, path, limit, heading and code block, and every must / never / not. Gate: the unblockd-compress checker "
+	           "(`python -m unblockd.cli doc-check OLD NEW`) must PASS on the old and new text before complete; put its verdict and the "
+	           "tokens before / after in the summary."),
+	"reference": ("Big reference docs: split by section so a ticket gets only the part it needs. Give each part a heading; point tickets "
+	              "and the board's docs at `path#heading` instead of the whole file. Move text, do not drop it."),
+	"architecture": ("Architecture notes: check each Connections contract and the `paths` against the code. Fix the note where the code is "
+	                 "right; where the note is right and the code is not, file a ticket instead of changing code here."),
+}
+
+
+def doc_type(path: str, kind: str, arch_paths: set) -> str:
+	"""policy (board / tag / profile docs, AGENTS.md, CLAUDE.md), architecture (a component note), else reference."""
+	file = path.partition("#")[0]
+	if file in arch_paths:
+		return "architecture"
+	if kind in ("board", "tag", "profile") or file.rsplit("/", 1)[-1].lower() in POLICY_NAMES:
+		return "policy"
+	return "reference"
+
+
+def improving(store, status: dict | None = None) -> dict:
+	"""{path: {ticket, by, at}}: docs an open improve ticket already covers (a done or deleted ticket's entries are left out)."""
+	out = {}
+	for p, e in store.backend.get_doc(IMPROVING).items():
+		if status is not None:
+			st = status.get(e.get("ticket"))
+		else:
+			try:
+				st = store.get(e.get("ticket") or "")["status"]
+			except TicketError:
+				st = None
+		if st not in (None, "done"):
+			out[p] = e
+	return out
+
+
+def worth_improving(store, docs: dict, budget: int, status: dict, arch_paths: set) -> list[dict]:
+	"""The ranked list: docs with a problem (marked, stale, too_big = bigger than the budget, costly = cost >= COSTLY_MIN), worst problem first,
+	then cost. Item: {path, type, problems, reasons (plain words, one per problem), tokens, readers, cost, saving (estimated tokens saved
+	across every open ticket's claim: cost x SAVE_SHARE[type]), mark?, ticket? (an open improve ticket already covers it)}."""
+	busy, out = improving(store, status), []
+	for rel, d in docs.items():
+		if d.get("builtin") or d.get("image") or d["kind"] == "skill" or "error" in d or rel.startswith("tickets/") or _is_code(rel):
+			continue
+		probs, why = [], []
+		if d.get("mark"):
+			probs.append("marked")
+			m = d["mark"]
+			why.append(f"Marked by {m['by']}" + (f": {m['reason']}" if m.get("reason") else ""))
+		if d.get("stale"):
+			s = d["stale"]
+			probs.append("stale")
+			more = len(s["paths"]) - 3 + s.get("more", 0)
+			why.append(f"{', '.join(s['paths'][:3])}{f' and {more} more' if more > 0 else ''} changed in {s['commits']} commits since it did")
+		if d.get("size", 0) > budget:
+			probs.append("too_big")
+			why.append(f"Bigger than the context budget (≈{tokens(d['size']):,} tokens, budget ≈{tokens(budget):,}): agents get its path only. "
+			           "Split it into sections first (tickets name path#heading), then shorten: shortening alone saves only a few percent")
+		if d.get("cost", 0) >= COSTLY_MIN:
+			probs.append("costly")
+			why.append(f"≈{d['tokens']:,} tokens x {d['readers']} open tickets = ≈{d['cost']:,} tokens across their claims")
+		if not probs:
+			continue
+		kind = doc_type(rel, d["kind"], arch_paths)
+		item = {"path": rel, "type": kind, "problems": probs, "reasons": why, "tokens": d.get("tokens", 0), "readers": d.get("readers", 0),
+		        "cost": d.get("cost", 0), "saving": round(d.get("cost", 0) * SAVE_SHARE[kind])}
+		if "too_big" in probs:
+			item["split"] = True  # the fix starts with sections (RULES["split"]), not with compress
+		if d.get("mark"):
+			item["mark"] = d["mark"]
+		if rel in busy:
+			item["ticket"] = busy[rel]["ticket"]
+		out.append(item)
+	return sorted(out, key=lambda i: (PROBLEMS.index(i["problems"][0]), -i["cost"], i["path"]))
+
+
+def improve_docs(store, paths, by="human", prefix: str | None = None) -> dict:
+	"""Improve these: ONE ticket for the picked docs, listing each doc with its type, size, readers and why it was picked, the rule per doc type
+	(RULES) and done_when per type. `docs` = the picked docs (the worker gets them in its context), `touches` = their files. Marked docs and
+	every picked doc point at the ticket (`ticket` on the mark, runtime doc doc_improving) until it is done. Created as `by` (a human unless it
+	names a worker), so the board's schema applies as for any ticket; `prefix` as in create(). Returns {ticket, docs}. Refused: no paths,
+	more than IMPROVE_MAX, a path that is not a doc in the project, a doc an open improve ticket already covers (it names the ticket)."""
+	if not isinstance(paths, list) or not paths or not all(isinstance(p, str) for p in paths):
+		raise TicketError("paths: give the docs to improve as a list of repo paths (tick them in Worth improving)")
+	if len(paths) > IMPROVE_MAX:
+		raise TicketError(f"{len(paths)} docs: at most {IMPROVE_MAX} per ticket (smaller batches review better)")
+	if not (isinstance(by, str) and by.strip()):
+		raise TicketError("say who asks for it: by is empty")
+	rels = list(dict.fromkeys(_doc_rel(store, p) for p in paths))
+	by = by.strip()[:40]
+
+	def run():
+		g = graph(store)
+		docs = {d["path"]: d for d in g["docs"]}
+		listed = {i["path"]: i for i in g["worth_improving"]}
+		busy = improving(store)
+		taken = [f"{p} ({busy[p]['ticket']})" for p in rels if p in busy]
+		if taken:
+			raise TicketError(f"already being improved: {', '.join(taken)}: finish or close that ticket first")
+		arch_paths = {c["path"] for c in components(store)["components"]}
+		lines, types, type_of, split = [], [], {}, False
+		for p in rels:
+			d = docs.get(p, {"kind": "linked"})
+			kind = listed.get(p, {}).get("type") or doc_type(p, d["kind"], arch_paths)
+			type_of[p] = kind
+			if kind not in types:
+				types.append(kind)
+			why = "; ".join(listed[p]["reasons"]) if p in listed else "picked by hand"
+			split = split or bool(listed.get(p, {}).get("split")) or d.get("size", 0) > g["budget"]
+			n = d.get("readers", 0)
+			size = f"≈{d['tokens']:,} tokens, read by {n} open ticket{'' if n == 1 else 's'}" if "tokens" in d else "size unknown"
+			lines.append(f"- `{p}` ({kind}; {size}): {why}")
+		saving = sum(listed[p]["saving"] for p in rels if p in listed)
+		body = (f"Improve these docs (doc health, picked by {by}). An agent does the work in a PR; the ticket goes to review; a human approves.\n\n"
+		        + "\n".join(lines)
+		        + (f"\n\nEstimated saving: ≈{saving:,} tokens across the open tickets' claims (an estimate: tokens x readers x a share per doc type)." if saving else "")
+		        + "\n\nHow, per doc type:\n" + "\n".join(f"- {RULES[k]}" for k in (["split"] if split else []) + types)
+		        + "\n\nIn the summary give each doc's size in tokens before and after.")
+		done_when = {"policy": "Each policy doc is shorter and `doc-check` PASSES on old vs new (verdict in the summary)",
+		             "reference": "Each big reference doc is split into sections tickets can name as path#heading; nothing dropped",
+		             "architecture": "Each architecture note's contracts and paths match the code, or a ticket is filed for the code"}
+		names = ", ".join(p.rsplit("/", 1)[-1] for p in rels)
+		title = f"Improve {len(rels)} doc{'s' if len(rels) > 1 else ''}: {names}"
+		if len(title) > 200:
+			title = title[:198] + "…"
+		data = {"title": title, "body": body, "docs": rels[:30], "touches": list(dict.fromkeys(p.partition("#")[0] for p in rels))[:30],
+		        "done_when": (["Each doc over the context budget is first split into sections that each fit it; tickets and board docs that read it "
+		                       "name path#heading"] if split else []) + [done_when[k] for k in types] + ["Sizes in tokens before and after are in the summary"]}
+		t = store.create(data, prefix=store._pick_prefix(None, prefix), agent=None if by == "human" else by)
+		now = _now()
+		marks = store.backend.get_doc(MARKS)
+		for p in rels:
+			if p in marks:
+				marks[p]["ticket"] = t["id"]
+		store.backend.put_doc(MARKS, marks)
+		imp = {p: e for p, e in store.backend.get_doc(IMPROVING).items() if p in busy}
+		imp.update({p: {"ticket": t["id"], "by": by, "at": now, "type": type_of[p]} for p in rels})
+		store.backend.put_doc(IMPROVING, imp)
+		return {"ticket": t, "docs": rels}
+	return store._locked(run)
+
+# The rewrite gate (AI-33 part 4, AI-71): a policy doc on an improve ticket must pass the checker (doccheck.py) before complete; the
+# result carries every doc's tokens before / after, so the review shows them. Results are reported by whoever ran the check (the
+# board's server never sees the worker's branch): accident prevention, not security, like the worker guardrails.
+CHECKS = "doc_checks"  # runtime doc: {ticket: {path: {verdict, errors, warnings, before, after, by, at}}}
+CHECK_TEXT = 2_000_000  # chars per text sent to doc_check
+
+
+def doc_check(store, tid: str | None, path: str, old, new, by: str, facts=()) -> dict:
+	"""Run the checker on a doc's old and new text. With `tid` (an improve ticket that lists `path`), record the result for complete()'s
+	gate and the review (a later run replaces it). Returns {path, verdict, errors, warnings, before, after, ticket?}."""
+	from . import doccheck
+	for name, v in (("old", old), ("new", new)):
+		if not isinstance(v, str):
+			raise TicketError(f"{name} must be the doc's text ({'before' if name == 'old' else 'after'} your change)")
+		if len(v) > CHECK_TEXT:
+			raise TicketError(f"{name}: {len(v):,} chars, at most {CHECK_TEXT:,}")
+	if not (isinstance(path, str) and path.strip()):
+		raise TicketError("give the doc's path (as the improve ticket lists it)")
+	if not (isinstance(facts, (list, tuple)) and all(isinstance(f, str) for f in facts)):
+		raise TicketError("facts must be a list of phrases the new text must still hold")
+	path = path.strip().replace("\\", "/")
+	got = {"path": path, **doccheck.verdict(old, new, list(facts))}
+	if not tid:
+		return got
+	if not (isinstance(by, str) and by.strip()):
+		raise TicketError("say who ran the check: by / agent is empty")
+
+	def run():
+		mine = {p for p, e in store.backend.get_doc(IMPROVING).items() if e.get("ticket") == tid}
+		store.get(tid)  # NotFound names the id
+		if path not in mine:
+			raise TicketError(f"{path} is not one of {tid}'s docs" + (f" ({', '.join(sorted(mine))})" if mine else f": {tid} is not an improve ticket (Improve these makes them)"))
+		doc = store.backend.get_doc(CHECKS)
+		live = {t for t in doc if t == tid or _open(store, t)}
+		doc = {t: v for t, v in doc.items() if t in live}  # a done ticket's results are in its result now
+		doc.setdefault(tid, {})[path] = {k: got[k] for k in ("verdict", "errors", "warnings", "before", "after")} | {"by": by.strip()[:40], "at": _now()}
+		store.backend.put_doc(CHECKS, doc)
+		return got | {"ticket": tid}
+	return store._locked(run)
+
+
+def _open(store, tid: str) -> bool:
+	try:
+		return store.get(tid)["status"] != "done"
+	except TicketError:
+		return False
+
+
+def forget_ticket(store, tid: str) -> None:
+	"""A deleted ticket (Store._delete, under its lock): drop it from doc_improving and doc_checks and unlink the marks that name it
+	(the marks stay). Ids are reused, so a new ticket with the same id would otherwise be gated as that improve ticket."""
+	for name in (IMPROVING, CHECKS, MARKS):
+		doc = store.backend.get_doc(name)
+		if name == CHECKS:
+			new = {t: v for t, v in doc.items() if t != tid}
+		elif name == IMPROVING:
+			new = {p: e for p, e in doc.items() if e.get("ticket") != tid}
+		else:
+			new = {p: ({k: v for k, v in m.items() if k != "ticket"} if m.get("ticket") == tid else m) for p, m in doc.items()}
+		if new != doc:
+			store.backend.put_doc(name, new)
+
+
+def doc_gate(store, tid: str) -> list[dict]:
+	"""complete()'s gate, under its lock: [] for a ticket that is not an improve ticket. Else every policy doc of it needs a PASS from
+	doc_check (TicketError saying how), and the answer = [{path, type, verdict?, before?, after?}] per doc, for result.doc_checks."""
+	mine = {p: e for p, e in store.backend.get_doc(IMPROVING).items() if e.get("ticket") == tid}
+	if not mine:
+		return []
+	rec = store.backend.get_doc(CHECKS).get(tid, {})
+	miss = [p for p, e in mine.items() if e.get("type") == "policy" and rec.get(p, {}).get("verdict") != "PASS"]
+	if miss:
+		why = "; ".join(f"{p}: {'last check FAILED (' + '; '.join(rec[p]['errors'][:2]) + ')' if p in rec else 'not checked'}" for p in miss)
+		raise TicketError(f"policy docs must pass the checker before complete: {why}. Run `python -m unblockd.cli doc-check PATH --base <commit before "
+		                  f"your change> --id {tid} --agent <you>` (or MCP doc_check) until it says PASS; restore what it names, never add it back elsewhere")
+	return [{"path": p, "type": e.get("type", "reference")} | {k: rec[p][k] for k in ("verdict", "before", "after") if p in rec} for p, e in mine.items()]
+
+
 HUBS = 5  # how many hub docs graph() lists
 # graph() memos across calls (CORE-63: 2.4-3.3 s on a bind mount, mostly stat + resolve()). Both are checked against the file's stamp on every
 # call, so a doc that changes or disappears shows on the next one; a folder or glob entry is always expanded again (a nested file has no stamp here).
@@ -1706,7 +2123,10 @@ def graph(store) -> dict:
 	broken = [{"path": r, "error": d["error"], "via": d["kind"], "tickets": sorted(readers[r])} for r, d in docs.items() if d.get("error")]
 	hubs = sorted((d for d in docs.values() if d["kind"] not in ("board", "skill") and d["readers"] >= 2), key=lambda d: (-d["readers"], d["path"]))[:HUBS]
 	budget, no_docs = int(cfg.get("context_budget") or BUDGET), [t["id"] for t in tickets if t["id"] not in good]
+	status = {t["id"]: t["status"] for t in everyone}
+	well = health(store, docs, status, {c["path"]: c.get("paths", []) for c in arch["components"]})
+	well["worth_improving"] = worth_improving(store, docs, budget, status, {c["path"] for c in arch["components"]})
 	return {"tickets": tickets, "docs": sorted(docs.values(), key=lambda d: d["path"]), "reads": reads, "links": links, "rules": rules,
 	        "budget": budget, "no_docs": no_docs, "broken": broken, "suggest": suggest(store, no_docs, opn, rules, budget),
 	        "hubs": [{"path": d["path"], "readers": d["readers"]} for d in hubs],
-	        "orphans": sorted(r for r, d in docs.items() if d.get("linked_only"))}
+	        "orphans": sorted(r for r, d in docs.items() if d.get("linked_only"))} | well

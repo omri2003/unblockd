@@ -627,6 +627,41 @@ try {
 		await noOverflow('docs');
 		{ // Docs view bands: one band per rule, the doc a second tag sends is an "also here" row, a ticket shows its tags and what its agent gets
 			await visible('#dD .dband[data-band="tag:api"]', 'tag band');
+			{ // AI-70 doc health: mark a doc from its panel (row says "marked"), Worth improving lists it first with the reason, Improve these makes ONE ticket (Undo deletes it), clear the mark
+				await page.locator('#dD [data-dnode="docs/sec.md"]').first().click();
+				await visible('#drawer .dmf', 'mark form');
+				await page.fill('#dmR', 'Too short to help');
+				await page.click('#drawer .dmf button[type=submit]');
+				await page.waitForSelector('#drawer .dmark');
+				ok((await page.locator('#drawer .dmark').innerText()).includes('Too short to help'), `[${tag}] doc health: the panel shows the mark and its reason`);
+				ok(await page.locator('#dD [data-dnode="docs/sec.md"] .tag.dhm').count() >= 1 && await page.locator('#dProb [data-dprob="marked"]').count() === 1, `[${tag}] doc health: the row says marked and the problem strip counts it`);
+				await page.click('[data-close]');
+				await page.click('[data-dworth]');
+				await visible('#drawer .wlist', 'worth improving');
+				const first = await page.locator('#drawer .wlist > li').first().innerText();
+				ok(first.includes('docs/sec.md') && first.includes('Marked by human: Too short to help'), `[${tag}] doc health: Worth improving lists the marked doc first, with the reason: ${first.slice(0, 120)}`);
+				ok(await page.locator('#drawer .wlist [data-wpick][value="docs/big.md"]').count() === 1, `[${tag}] doc health: a doc too big for the budget is listed too`);
+				ok(await page.locator('[data-dimprove]').isDisabled(), `[${tag}] doc health: Improve these waits for a tick`);
+				await page.check('#drawer [data-wpick][value="docs/sec.md"]');
+				await page.check('#drawer [data-wpick][value="docs/big.md"]');
+				ok((await page.locator('#wSel').innerText()).includes('2 docs ticked'), `[${tag}] doc health: the count of ticked docs is said`);
+				const made = page.waitForResponse((r) => r.url().endsWith('/knowledge/improve') && r.status() === 201);
+				await page.click('[data-dimprove]');
+				const nt = (await (await made).json()).ticket;
+				ok(nt.title === 'Improve 2 docs: sec.md, big.md' && nt.docs.join() === 'docs/sec.md,docs/big.md', `[${tag}] doc health: Improve these makes one ticket for the ticked docs: ${nt.title}`);
+				await page.waitForFunction((id) => [...document.querySelectorAll('#drawer .wlist [data-open]')].some((b) => b.dataset.open === id), nt.id);
+				ok(await page.locator('#drawer [data-wpick][value="docs/sec.md"]').isDisabled(), `[${tag}] doc health: a doc in an open improve ticket can't be ticked again`);
+				const gone = page.waitForResponse((r) => r.request().method() === 'DELETE' && r.url().includes('/tickets/' + nt.id));
+				await page.locator('#toasts .toast', { hasText: 'Created ' + nt.id }).getByRole('button', { name: 'Undo' }).click();
+				await gone;
+				await page.click('[data-close]');
+				await page.locator('#dD [data-dnode="docs/sec.md"]').first().click();
+				await page.click('#drawer [data-dunmark]');
+				await page.waitForSelector('#drawer .dmf');
+				ok(await page.locator('#dProb [data-dprob="marked"]').count() === 0, `[${tag}] doc health: clearing the mark takes it off the strip`);
+				await page.click('[data-close]');
+				await page.evaluate(() => document.querySelectorAll('#toasts .toast').forEach((t) => t.remove())); // later checks press the first toast's Undo
+			}
 			{ // UI-65: the docs an earlier band lists are one line of chips with the full path; an entry the board already sends is marked "can go"
 				const ch = await page.locator('#dD .dband[data-band="tag:sec"] .gchip').evaluateAll((cs) => cs.map((c) => c.querySelector('.gp').textContent).sort());
 				ok(ch.join('|') === ['AGENT_POLICY.md', 'docs/a-rather-long-folder-name/with-another-nested-folder/and-a-long-file-name-to-wrap.md', 'docs/sec.md'].sort().join('|'), `[${tag}] docs: the sec band lists its repeats as full-path chips: ${ch.join('|')}`);
