@@ -11,6 +11,7 @@ import re
 import urllib.parse
 import urllib.request
 
+from .github import settled
 from .store import _now
 
 STATE = {"opened": "open", "locked": "open"}  # merged / closed stay as they are
@@ -42,14 +43,17 @@ class GitLab:
 		proj, n = m.groups()
 		pid = urllib.parse.quote(proj, safe="")
 		mr = self._get(f"/projects/{pid}/merge_requests/{n}")
-		c = {"passed": 0, "failed": 0, "pending": 0}
 		pl = mr.get("head_pipeline")
-		for j in self._get(f"/projects/{pid}/pipelines/{pl['id']}/jobs?per_page=100") if pl else []:
-			s = j.get("status")
-			if s in IGNORED:
-				continue
-			c["passed" if s in PASSED or (s == "failed" and j.get("allow_failure")) else "failed" if s in FAILED else "pending"] += 1
+		sha = f"{mr.get('sha')}:{pl['id']}" if pl else mr.get("sha")  # a re-run pipeline on the same commit = new checks
+		c = settled(prev, sha)
+		if c is None:  # new head or pipeline, or jobs still running (github.settled)
+			c = {"passed": 0, "failed": 0, "pending": 0}
+			for j in self._get(f"/projects/{pid}/pipelines/{pl['id']}/jobs?per_page=100") if pl else []:
+				s = j.get("status")
+				if s in IGNORED:
+					continue
+				c["passed" if s in PASSED or (s == "failed" and j.get("allow_failure")) else "failed" if s in FAILED else "pending"] += 1
 		merged = mr.get("state") == "merged"
 		return {"url": m.group(0), "forge": "gitlab", "number": int(n), "title": mr.get("title", ""),
-		        "state": STATE.get(mr.get("state"), mr.get("state")), "merged": merged, "checks": c, "at": _now(),
-		        "noted": prev.get("noted", False)}
+		        "state": STATE.get(mr.get("state"), mr.get("state")), "merged": merged, "merged_at": mr.get("merged_at") or "",
+		        "sha": sha, "checks": c, "at": _now(), "noted": prev.get("noted", False)}

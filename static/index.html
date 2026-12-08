@@ -1849,7 +1849,7 @@ async function submitNeeds(f){ // panel + drawer forms: POST <board>/tickets/<id
   catch(er){ toast(er.message,{err:1}); }
 }
 async function approveTicket(bd,id){ // POST approve (records who); Undo = one PATCH back to review, which drops the approver
-  try{ await jf(`/api/b/${bd}/tickets/${id}/approve`,'POST',by()); await refreshAfter(bd); toast(`Approved: ${id}`,{undo:()=>nPatch(bd,id,{status:'review'},{status:'done'},`${id} back in review`)}); }
+  try{ const r=await jf(`/api/b/${bd}/tickets/${id}/approve`,'POST',by()); await refreshAfter(bd); toast(`Approved: ${id}${r.warnings?.length?'. '+r.warnings.join(' '):''}`,{undo:()=>nPatch(bd,id,{status:'review'},{status:'done'},`${id} back in review`)}); }
   catch(er){ toast(er.message,{err:1}); }
 }
 async function dismissNotes(bd,id,ns,undo){ // a person read the late notes and nothing needs doing; Undo lists them again
@@ -2644,9 +2644,9 @@ async function moveTo(id,to,undoable=true){
   if(from===to) return;
   if(to==='pending') return toast('Waiting is derived: add a blocker (Blocked by) or a Waiting on note and the ticket shows there.',{err:1});
   if(to==='doing'&&t.open_blockers.length) return toast(`${id} is blocked by ${t.open_blockers.join(', ')}: it can't start yet.`,{err:1});
-  try{ await api('PATCH','/'+id,{status:to,...by()}); await load(true); // by: who moved it (the done event records it, CORE-68)
-    const n=BY.get(id);
-    toast(n.effective_status!==to?`${id} is ${NAME[to]} but shows as ${NAME[n.effective_status]}: blocked by ${n.open_blockers.join(', ')}.`:undoable?`${id} moved to ${NAME[to]}`:`${id} back in ${NAME[to]}`,undoable&&from?{undo:()=>moveTo(id,from,false)}:{});
+  try{ const r=await api('PATCH','/'+id,{status:to,...by()}); await load(true); // by: who moved it (the done event records it, CORE-68)
+    const n=BY.get(id),w=(r.warnings||[]).join(' '); // the reply's warnings (no summary, PR still open: CORE-81) ride in the same toast, Undo kept
+    toast(n.effective_status!==to?`${id} is ${NAME[to]} but shows as ${NAME[n.effective_status]}: blocked by ${n.open_blockers.join(', ')}.`:w&&undoable?`${id} moved to ${NAME[to]}. ${w}`:undoable?`${id} moved to ${NAME[to]}`:`${id} back in ${NAME[to]}`,undoable&&from?{undo:()=>moveTo(id,from,false)}:{});
   }catch(er){ toast('Move failed: '+er.message,{err:1}); load(true); }
 }
 document.addEventListener('keydown',e=>{ if(e.key==='Enter'&&e.target.matches?.('.qa-t,.qa-p')){e.preventDefault();quickAdd(e.target.form,e.shiftKey);} }); // two fields = no implicit submit, so Enter is handled here
