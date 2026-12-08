@@ -46,6 +46,7 @@ Detail per file (AGENTS.md "Files" has one line each).
 - **README.md**: 60-second pitch + 5-minute walkthrough + glossary (keep under ~1000 words); every command in it must have been run.
 - **CHANGELOG.md**: One entry per release, drafted by scripts/release_notes.py then edited for people upgrading (Upgrading list first); mark unverified features experimental.
 - **docs/writing-for-agents.md**: Style guide for docs agents load (DOCS-17): what never to cut, what to cut, model-native terms, shape. Follow it when editing AGENTS.md and this file.
+- **docs/writing-tickets.md**: How to write a ticket (problem in one plain sentence, why, details) and a finish summary in three parts (What changed for you / How to see it / Technical + NOT verified), with AI-72's summary rewritten both ways (DOCS-26). WORK_LOOP step 6 points at it; boards send it to every ticket through their `docs`.
 - **docs/reference.md**: Everything long: env vars, boards, profiles, claims, knowledge, chat, config, ticket format, UI, MCP, CLI, REST API.
 - **docs/screenshots/**: README images (+ agent-loop.gif: Playwright recordVideo of board while CLI claims, notes and completes ticket, ffmpeg palettegen, <= 3 MB). Regenerate: copy example/ to temp root, add tickets + few claims via CLI, run server, capture 1400px (2x) with Playwright (board light, graph dark, drawer, 390px mobile).
 - **example/tickets/**: Demo board + config; what `docker compose up` shows with no .env.
