@@ -146,6 +146,7 @@ class _Board:
 		self.loc = self.board_location()
 		self.s = Store(self.loc)
 		self.s.create({"title": "pay"}, prefix="PAY")
+		self.pre = f"ub/{self.s.backend.board}/"  # object keys: <prefix>/<board>/...; MongoBucketTest's board id is random (CORE-112)
 
 	def url_for_bucket(self) -> str:
 		return f"s3+http://{ACCESS}:{SECRET.replace('/', '%2F').replace('+', '%2B')}@127.0.0.1:{fake_server(self)}/files/ub"
@@ -159,14 +160,14 @@ class _Board:
 	def test_round_trip_in_the_bucket(self):
 		self.assertEqual(self.s.update_board({"attachments": {"s3": "files"}})["changed"], ["attachments"])
 		kn.attach(self.s, "PAY-1", "log.txt", "line one\nline two é")
-		self.assertEqual(self.objects(), {"ub/pay/PAY-1/log.txt": "line one\nline two é".encode()})
+		self.assertEqual(self.objects(), {self.pre + "PAY-1/log.txt": "line one\nline two é".encode()})
 		self.assertEqual(kn.read_file(self.s, "PAY-1", "log.txt"), "line one\nline two é")
 		self.assertEqual(kn.list_files(self.s, "PAY-1"), [{"name": "log.txt", "bytes": len("line one\nline two é".encode())}])
 		self.assertEqual(self.s.get("PAY-1")["files"], ["log.txt"])
 		self.assertIn("line two", json.dumps(kn.context(self.s, "PAY-1")))  # workers get it like any attachment
 		self.assertEqual(self.stored_bytes("PAY-1", "log.txt"), b"")  # the database holds only the pointer
 		kn.attach(self.s, "PAY-1", "log.txt", "rewritten")  # same key: replaced in place
-		self.assertEqual(self.objects(), {"ub/pay/PAY-1/log.txt": b"rewritten"})
+		self.assertEqual(self.objects(), {self.pre + "PAY-1/log.txt": b"rewritten"})
 		kn.detach(self.s, "PAY-1", "log.txt")
 		self.assertEqual(self.objects(), {})
 		self.assertEqual(kn.list_files(self.s, "PAY-1"), [])
@@ -176,7 +177,7 @@ class _Board:
 		kn.attach(self.s, "PAY-1", "old.md", "in the bucket")
 		self.s.update_board({"attachments": None})
 		kn.attach(self.s, "PAY-1", "new.md", "in the database")
-		self.assertEqual(set(self.objects()), {"ub/pay/PAY-1/old.md"})
+		self.assertEqual(set(self.objects()), {self.pre + "PAY-1/old.md"})
 		self.assertEqual(kn.read_file(self.s, "PAY-1", "old.md"), "in the bucket")
 		self.assertEqual(kn.read_file(self.s, "PAY-1", "new.md"), "in the database")
 		kn.attach(self.s, "PAY-1", "old.md", "moved home")  # rewritten while the setting is off: into the database, bucket copy gone
@@ -194,7 +195,7 @@ class _Board:
 		self.s.update_board({"attachments": {"s3": "files"}})
 		self.sys.set_password("files", "wrong")
 		s3._BUCKETS.clear()
-		with self.assertRaisesRegex(TicketError, r"bucket files at 127\.0\.0\.1:\d+: storing ub/pay/PAY-1/x\.md failed: SignatureDoesNotMatch.*set-password"):
+		with self.assertRaisesRegex(TicketError, r"bucket files at 127\.0\.0\.1:\d+: storing " + re.escape(self.pre) + r"PAY-1/x\.md failed: SignatureDoesNotMatch.*set-password"):
 			kn.attach(self.s, "PAY-1", "x.md", "x")
 		self.assertEqual(kn.list_files(self.s, "PAY-1"), [])
 		self.assertNotIn("wrong", json.dumps(self.sys.connectors()))
