@@ -140,6 +140,7 @@ def _ack(t: dict) -> dict:
 SENT: dict[tuple, dict] = {}  # (board, worker) -> {doc path: (content hash, claim number, time sent)}
 CLAIMS: dict[tuple, int] = {}  # (board, worker) -> claims taken in this session
 DEDUPE = False  # on for stdio, where one server process = one agent session; the shared --http server can't tell sessions apart
+LOCAL = False  # stdio: the server runs on the agent's own machine, so attach_image(path=) / evidence before_path can read its files (AI-75)
 SESSION: str | None = None  # stdio: a uuid at server start, sent with claim / heartbeat / complete / release (CORE-88: two chats under one name are noticed)
 WAIT_MAX = st.WAIT_MAX  # claim_next(wait_s=) cap; the shared --http server lowers it (MCP_WAIT_MAX, default 30): every waiting call holds a worker thread
 
@@ -574,8 +575,8 @@ def complete(id: str, agent: str | None = None, summary: str = "", files: list[s
 	not_verified, [] allowed; tickets with an exempt tag need none). worked_minutes = how long the work took, when your claim also
 	covered waiting (default: counted from your first heartbeat).
 	UI work: evidence = [{before?, after, caption}] before / after image pairs (AI-72), no HTML page: before / after = images on the
-	ticket (attach_image first; name or label) or uploaded right here with before_data / after_data = base64, before / after = the file
-	name. Name an image by what it shows, <view>-<theme>-<width> (drawer-light-1400.png), never before / after or the ticket id; one pair
+	ticket (attach_image first; name or label) or uploaded right here: before_path / after_path = the screenshot files (stdio server:
+	nothing goes through your context, AI-75) or before_data / after_data = base64, before / after = the file name (default: the path's). Name an image by what it shows, <view>-<theme>-<width> (drawer-light-1400.png), never before / after or the ticket id; one pair
 	per view (1400 light, 1400 dark, 390). caption = one line: what the reviewer should see. A missing image refuses the complete.
 	A write that timed out may still have landed: get_ticket before retrying, or retry with the same request_id (any fresh id you pick
 	per write, e.g. a uuid): a repeat changes nothing and answers already: true. Repeating your own complete / release also answers already: true.
@@ -596,17 +597,20 @@ def complete(id: str, agent: str | None = None, summary: str = "", files: list[s
 
 
 def _inline_evidence(store, tid: str, agent: str, evidence) -> list:
-	"""complete(evidence=) items carrying before_data / after_data (base64): uploaded first (media.add, the before / after value as its
-	file name), the pair then names the stored image. Anything else goes to the store as given (it checks the shape)."""
+	"""complete(evidence=) items carrying before_data / after_data (base64) or before_path / after_path (files the stdio server reads,
+	AI-75): uploaded first (media.add, the before / after value or the path's file name as its file name), the pair then names the
+	stored image. Anything else goes to the store as given (it checks the shape)."""
 	if not isinstance(evidence, list):
 		return evidence
 	out = []
 	for p in evidence:
-		if isinstance(p, dict) and ("before_data" in p or "after_data" in p):
+		if isinstance(p, dict) and any(f"{k}_{x}" in p for k in ("before", "after") for x in ("data", "path")):
 			p = dict(p)
 			for k in ("before", "after"):
-				if (data := p.pop(f"{k}_data", None)) is not None:
-					p[k] = media.add(store, tid, media.decode(data), by=agent, filename=p.get(k) or None)["name"]
+				data, path = p.pop(f"{k}_data", None), p.pop(f"{k}_path", None)
+				if data is not None or path is not None:
+					raw, fname = _image_bytes(store, data, path)
+					p[k] = media.add(store, tid, raw, by=agent, filename=p.get(k) or fname)["name"]
 		out.append(p)
 	return out
 
@@ -705,14 +709,39 @@ def detach_file(id: str, name: str, board: str | None = None) -> dict:
 
 
 @tool
-def attach_image(id: str, data: str, name: str | None = None, agent: str | None = None, board: str | None = None) -> dict:
-	"""Put an image on a ticket: a screenshot as review evidence (PNG, JPEG, WebP or GIF; SVG refused). data = the file's bytes
-	as base64; name = its file name, which becomes its label: say what the picture shows, <view>-<theme>-<width> like
+def attach_image(id: str, data: str | None = None, name: str | None = None, agent: str | None = None, board: str | None = None,
+                 path: str | None = None) -> dict:
+	"""Put an image on a ticket: a screenshot as review evidence (PNG, JPEG, WebP or GIF; SVG refused). path = the screenshot
+	file on your machine (the stdio server reads it: no base64 through your context; any folder), or data = the file's bytes as
+	base64 (the shared --http server can't read your files: use data, or the CLI `attach-image ID FILE` with UNBLOCKD_URL).
+	name = its file name (default: path's), which becomes its label: say what the picture shows, <view>-<theme>-<width> like
 	drawer-light-1400.png, never before / after or the ticket id. Stored out of git by default (board setting media); PNG / JPEG
 	become WebP when the server has Pillow. Up to the board's image_max_mb (default 5) per image and ticket_media_mb (60) per
 	ticket. Returns {name, label, type, bytes, path, ...}; name (drawer-light-1400.<hash>.webp) or the label, while only one
 	image has it, is what other tools take. The same file under the same name again returns the image already there."""
-	return media.add(BOARDS.get(board), id, media.decode(data), by=agent or None, filename=name)
+	store = BOARDS.get(board)
+	raw, fname = _image_bytes(store, data, path)
+	return media.add(store, id, raw, by=agent or None, filename=name or fname)
+
+
+def _image_bytes(store, data, path) -> tuple[bytes, str | None]:
+	"""(bytes, file name) from exactly one of data (base64) / path (a file the stdio server reads: AI-75). path on the shared
+	--http server is refused: it runs elsewhere and must not read its own disk for a caller."""
+	if (data is None) == (path is None):
+		raise st.TicketError("give the image as path (a file on your machine; stdio server) or data (base64), one of them")
+	if data is not None:
+		return media.decode(data), None
+	if not LOCAL:
+		raise st.TicketError("path works on a stdio MCP server (it runs on your machine); this shared server can't read your files: "
+		                     "send data (base64), or run `python -m unblockd.cli attach-image ID FILE` with UNBLOCKD_URL set")
+	p = Path(str(path)).expanduser()
+	if not p.is_file():
+		raise st.TicketError(f"no file {p}: give the screenshot's full path")
+	one = media.limits(store)[0]
+	if p.stat().st_size > one:
+		raise st.TicketError(f"{p.name} is {p.stat().st_size / 2**20:.1f} MB; this board takes images up to {store.config['image_max_mb']:g} MB "
+		                     "(board setting image_max_mb): scale it down, crop it, or save it as WebP / JPEG")
+	return p.read_bytes(), p.name
 
 
 @tool
@@ -776,8 +805,8 @@ def main():
 	if kept:
 		print(f"unblockd MCP: worker tools only: {', '.join(kept)}", file=sys.stderr, flush=True)
 	if "--http" not in args:
-		global DEDUPE, SESSION
-		DEDUPE = True
+		global DEDUPE, SESSION, LOCAL
+		DEDUPE = LOCAL = True
 		SESSION = uuid.uuid4().hex  # one stdio process = one worker session
 		mcp.run()
 		return

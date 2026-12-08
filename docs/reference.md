@@ -259,8 +259,9 @@ complete(id, agent, summary)   or   release(id, agent, reason)
   `before` / `after` name images on the ticket (see Images on tickets: the full name, or a label only one image has); `before` is left
   out for something new; `caption` is one line (<= 300 chars), up to 20 pairs. Stored as `result.evidence` with the full names; a
   missing, ambiguous or repeated image, a missing caption or an unknown key refuses the complete before anything changes. Pairs count
-  as images for `require_evidence`; `images=[...]` stays valid. MCP may upload in the same call (`before_data` / `after_data` =
-  base64, `before` / `after` = the file name); CLI `complete --pair BEFORE AFTER CAPTION` (repeatable; a local file is uploaded first,
+  as images for `require_evidence`; `images=[...]` stays valid. MCP may upload in the same call (`before_path` / `after_path` = the
+  screenshot files, read by the stdio server so no base64 passes through the agent's context, AI-75; or `before_data` / `after_data` =
+  base64; `before` / `after` = the file name); CLI `complete --pair BEFORE AFTER CAPTION` (repeatable; a local file is uploaded first,
   its file name is its label; BEFORE `-` = none); REST body key `evidence`. An image used in `result.evidence` can't be deleted.
   Convention (owner, 2026-11-23): name each image by what it shows, `<view>-<theme>-<width>`, one pair per view (1400 light, 1400 dark, 390).
   In the board (UI-98): the ticket drawer's result box shows each pair with its caption and a **Before / After** switch on the pair (opens on After; the image links to itself full size), then the ticket's other images as thumbnails (click = full size). An image the server does not have says `Image not on this server: <name>` instead of a broken picture.
@@ -761,7 +762,7 @@ profiles, unblockd's `version`; the server's initialize reply carries it too), `
 start here for a read-only queue; `agent=`, `tag=`), `list_tickets` (`fields=`, `limit=`, `touches=`, `component=`: see Tickets), `get_ticket`, `create_ticket` (needs `agent`), `create_tickets` (a plan in one call, see Tickets), `needs_you` (what waits on a person: the Needs you panel's items, same as `GET /api/needs`), `accept_ticket`, `approve_ticket` (the human side of review: done + who approved),
 `update_ticket`, `update_tickets` (several in one all-or-nothing call, see Tickets), `split_ticket`, `delete_ticket`; for workers `claim_next`, `claim_ticket`,
 `heartbeat`, `release`, `ask_human`, `complete`, `agents_now`; for knowledge `get_context`,
-`knowledge_graph`, `architecture_map`, `read_doc`, `attach_file`, `detach_file`; for images `attach_image` (base64), `list_images`, `get_image`, `detach_image`; to edit the architecture `arch_add_component`, `arch_update_component`, `arch_delete_component`, `arch_set_edge`, `arch_remove_edge` (each takes `agent`; they rewrite only the managed parts of the notes, see Architecture; there is no CLI command for them). Every tool takes `board=`
+`knowledge_graph`, `architecture_map`, `read_doc`, `attach_file`, `detach_file`; for images `attach_image` (`path` = a file the stdio server reads, refused by the shared `--http` server; or `data` = base64), `list_images`, `get_image`, `detach_image`; to edit the architecture `arch_add_component`, `arch_update_component`, `arch_delete_component`, `arch_set_edge`, `arch_remove_edge` (each takes `agent`; they rewrite only the managed parts of the notes, see Architecture; there is no CLI command for them). Every tool takes `board=`
 (default: the first board).
 
 **Errors and limits.** A write that breaks field rules is refused with ONE error listing every problem and its rule, e.g.
