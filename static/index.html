@@ -138,7 +138,7 @@ a.btn{display:inline-block;text-decoration:none}
 .nttl{flex:1 1 18ch;min-width:0;background:none;border:0;padding:0;text-align:left;cursor:pointer;font-weight:600;overflow-wrap:anywhere}
 .nttl::after{content:'';display:inline-block;width:.38em;height:.38em;margin:0 0 .15em .55em;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);opacity:.5}
 .nttl[aria-expanded=true]::after{transform:rotate(-135deg);margin-bottom:-.05em}
-.nd-bl{font-size:.78rem;color:var(--muted)} .why.park{color:var(--muted)}
+.nd-bl{font-size:.78rem;color:var(--muted)} .why.park{color:var(--muted)} .why.onyou{color:var(--plum)} /* UI-99: waits for your review / merge, not for work */
 .nd-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;font-size:.9rem} .nd-h time,.nd-age{color:var(--muted);font-size:.8rem;margin-left:auto}
 .rq{color:var(--amber)} form.edit .rq-l.rqe :is(input,select,textarea,.ddb){border-color:var(--amber)} /* not .empty: that is the empty-state box (dashed, centred) */
 .nb{font-size:.72rem;font-weight:800;border:1px solid currentColor;border-radius:3px;padding:0 5px;color:var(--slate)} .nb.r{color:var(--plum)} .nb.s{color:var(--amber)}
@@ -1572,7 +1572,7 @@ const agBadge=c=>{const n=agProf(c);return n?`<span class="agi" style="--agb:var
 function card(t){
   const s=t.effective_status; let why='';
   const onp=BV.mode==='paths'&&!BV.M.has(t.id),dm=BV.mode==='dim'&&!BV.M.has(t.id),fu=foldUi(t);
-  if(s==='pending') why=t.proposed_by?`<span class="why park">Proposal by ${esc(t.proposed_by)}</span>`:t.open_blockers.length?`<span class="why">${LOCK}Blocked by ${esc(t.open_blockers.join(', '))}</span>`:t.waiting_on?(t.asked_by?`<span class="why">${esc(t.asked_by)} asks</span>`:`<span class="why park">Parked: ${esc(t.waiting_on)}</span>`):'';
+  if(s==='pending') why=t.proposed_by?`<span class="why park">Proposal by ${esc(t.proposed_by)}</span>`:t.open_blockers.length?(revOf(t)?`<span class="why onyou">${esc(blkTxt(t))}</span>`:`<span class="why">${LOCK}${esc(blkTxt(t))}</span>`):t.waiting_on?(t.asked_by?`<span class="why">${esc(t.asked_by)} asks</span>`:`<span class="why park">Parked: ${esc(t.waiting_on)}</span>`):'';
   else if(s==='doing'&&t.open_blockers.length) why=`<span class="why">Needs ${esc(t.open_blockers.join(', '))}</span>`;
   else if(apv(t)) why=apvWhy(t);
   else if(partsDone(t)) why=`<span class="why pdn">✓ All ${t.progress.total} parts done · close it?</span>`; // UI-101: the drawer has the Close it button
@@ -1611,6 +1611,11 @@ document.addEventListener('change',e=>{const f=e.target.dataset?.bulk,v=e.target
 const SKEY={'1':'todo','2':'doing','3':'review','4':'done',x:'done'}; // UI-7: status keys (the drawer's status buttons name them)
 const apv=t=>t.status==='review'&&!!t.result?.approved_by&&!!t.result?.merge; // CORE-102: approved, waiting for its PR / branch to merge (still review: dependents wait)
 const mergeTxt=m=>{const p=/\/pull\/(\d+)/.exec(m?.pr||'')||/\/-\/merge_requests\/(\d+)/.exec(m?.pr||'');return m?.pr?(p?(p[0].includes('pull')?'PR #':'MR !')+p[1]:m.pr):(m?.branches||[]).length===1?'branch '+m.branches[0].name:'branches '+(m?.branches||[]).map(b=>b.name).join(', ');}; // as store._merge_text
+const revOf=t=>{ // UI-99: every open blocker sits in Review = the next step is a person's: {rev: not approved yet, mrg: approved, waiting for its merge}; null = real blockers
+  const ob=t.open_blockers||[], bs=ob.map(i=>BY.get(i)); if(!ob.length||(t.missing_blockers||[]).length||bs.some(b=>!b||b.status!=='review')) return null;
+  return {rev:bs.filter(b=>!apv(b)).map(b=>b.id),mrg:bs.filter(apv).map(b=>b.id)};
+};
+const blkTxt=t=>{const r=revOf(t); return !r?'Blocked by '+t.open_blockers.join(', '):r.rev.length?'Waits for your review of '+r.rev.join(', '):'Waits for '+r.mrg.join(', ')+' to merge';};
 const apvWhy=t=>`<span class="why park" title="${esc('Approved by '+t.result.approved_by+'; moves to Done when '+mergeTxt(t.result.merge)+' is merged')}">Approved, waiting for merge</span>`;
 const mvMenu=t=>`<details class="mv"><summary aria-label="Move ${esc(t.id)} to another column">Move to ▸</summary><div class="mvm">${COLS.filter(([k])=>k!==(onBr(t).length?'doing':t.status)&&k!=='pending').map(([k,n])=>`<button type="button" data-moveto="${k}" data-id="${esc(t.id)}">${n}</button>`).join('')}</div></details>`;
 const ord=t=>[t.pillar?PILLARS.indexOf(t.pillar):9, prioIdx(t.priority)];
@@ -2268,8 +2273,8 @@ function clearFilters(){
   for(const k of['pillar','comp','ms','owner','parent'])store.set(k,'ALL'); store.set('mine',false);
   if(state.view==='graph'){state.dep='ALL';store.set('dep','ALL');} store.set('prio',[]); setQ(''); renderBar(); render();
 }
-const WSEC=[['On you','an agent asked you a question'],['On other work','waiting for another ticket to finish'],['Parked','set aside by hand, with a note']]; // Waiting column sections, same order of reasons as the card's reason line
-const wsec=t=>t.proposed_by?0:t.open_blockers.length||(t.missing_blockers||[]).length?1:t.waiting_on&&t.asked_by?0:2;
+const WSEC=[['On you','an agent asked you a question, or it waits for work you review or merge'],['On other work','waiting for another ticket to finish'],['Parked','set aside by hand, with a note']]; // Waiting column sections, same order of reasons as the card's reason line
+const wsec=t=>t.proposed_by||revOf(t)?0:t.open_blockers.length||(t.missing_blockers||[]).length?1:t.waiting_on&&t.asked_by?0:2;
 const grpOf=()=>state.group==='component'&&!(CFG.architecture&&(COMPS().length||!MV.data))?'none':state.group;
 const gKeys=(g,t)=>g==='component'?(tcomps(t).length?tcomps(t):['']):[(g==='pillar'?t.pillar:g==='milestone'?msOf(t):g==='parent'?t.parent:t.agent)||''];
 const gName=(g,k)=>!k?{pillar:'No '+CFG.pillar_label.toLowerCase(),component:'No component',milestone:'Unscheduled',parent:'No parent',agent:'Unrouted'}[g]:g==='pillar'?pname(k):g==='component'?ctitle(k):g==='milestone'?mtitle(k):g==='parent'?k+(BY.get(k)?' '+BY.get(k).title:''):k;
@@ -2284,7 +2289,7 @@ function lanes(ts,col){ // Group by: a small heading per pillar / component / pa
 // ---------- list layout (UI-49): one line per ticket, sections by status, or by the Group by key ----------
 function lwhy(t){ // the card's reason line, as plain words
   const s=t.effective_status;
-  if(s==='pending') return t.proposed_by?'Proposal by '+t.proposed_by:t.open_blockers.length?'Blocked by '+t.open_blockers.join(', '):t.waiting_on?(t.asked_by?'Question from '+t.asked_by:'Parked: '+t.waiting_on):'';
+  if(s==='pending') return t.proposed_by?'Proposal by '+t.proposed_by:t.open_blockers.length?blkTxt(t):t.waiting_on?(t.asked_by?'Question from '+t.asked_by:'Parked: '+t.waiting_on):'';
   if(t.claim) return t.claim.agent+(t.claim.principal?' for '+t.claim.principal:'');
   if(apv(t)) return 'Approved, waiting for '+mergeTxt(t.result.merge)+' to merge';
   if(onBr(t).length) return 'On branch '+onBr(t)[0].name;
@@ -2471,7 +2476,7 @@ function showTicket(id,refresh){
   const t=BY.get(id); if(!t) return; openId=id; editing=false; if(SPLIT&&SPLIT!==id) SPLIT=null;
   if(location.hash!=='#'+id) history.replaceState(null,'','#'+id);
   const s=t.effective_status,DB=`data-board="${esc(curBoard())}" data-id="${esc(t.id)}"`;
-  const why=s==='pending'?(t.proposed_by?`Proposal by ${t.proposed_by}`:t.open_blockers.length?`Blocked by ${t.open_blockers.join(', ')}`:t.waiting_on?(t.asked_by?`${t.asked_by} asks`:`Parked: ${t.waiting_on}`):''):apv(t)?`Approved by ${t.result.approved_by}, waiting for ${mergeTxt(t.result.merge)} to merge`:onBr(t).length?`On branch ${onBr(t)[0].name}, not claimed here`:'';
+  const why=s==='pending'?(t.proposed_by?`Proposal by ${t.proposed_by}`:t.open_blockers.length?blkTxt(t):t.waiting_on?(t.asked_by?`${t.asked_by} asks`:`Parked: ${t.waiting_on}`):''):apv(t)?`Approved by ${t.result.approved_by}, waiting for ${mergeTxt(t.result.merge)} to merge`:onBr(t).length?`On branch ${onBr(t)[0].name}, not claimed here`:'';
   const ms=mentions(t), dw=((t.done_when||[]).length?`<h3>Done when</h3><ul class="dw">${t.done_when.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>`:'')+glHtml(t.guidelines,'h3');
   const par=t.parent&&BY.get(t.parent), noBody=!String(t.body||'').trim(),
   dm=[ // structured Details (UI-51): one label / value row per field that is set

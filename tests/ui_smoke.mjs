@@ -1492,8 +1492,14 @@ try {
 			{ // CORE-102: approving work whose PR is not merged keeps it in Review, "Approved, waiting for merge", with no Approve verb; Withdraw approval puts it back
 				const wid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'merge me', '--json', '{"owner":"Claude"}')).id; cli('claim', '--agent', 'backend-1', '--id', wid);
 				cli('complete', wid, '--agent', 'backend-1', '--summary', 'done it', '--ref', 'https://github.com/example/demo/pull/9'); cli('update', wid, '--json', '{"status":"review"}');
+				const did = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'after merge me', '--json', `{"owner":"Claude","blocked_by":["${wid}"]}`)).id;
+				const why = (i, re) => page.waitForFunction(([i, re]) => { const c = document.querySelector(`.col.pending [data-open="${i}"]`); if (!c || !new RegExp(re).test(c.querySelector('.why')?.textContent || '')) return false;
+					let h = c.closest('.cw').previousElementSibling; while (h && !h.matches('h3.lane')) h = h.previousElementSibling; return /^On you/.test(h?.textContent || ''); }, [i, re], { timeout: 8000 }).then(() => true, () => false);
+				await refresh();
+				ok(await why(did, `^Waits for your review of ${wid}$`), `[${tag}] UI-99: a card whose blocker is in review says "Waits for your review of ${wid}", under On you`);
 				await open(wid); await page.click('#drawer [data-approve]');
 				await page.waitForFunction((i) => /Approved, waiting for merge/.test(document.querySelector(`.col.review [data-open="${i}"]`)?.textContent || ''), wid, { timeout: 8000 }).catch(() => ok(false, `[${tag}] CORE-102: the approved card should say "Approved, waiting for merge"`));
+				ok(await why(did, `^Waits for ${wid} to merge$`), `[${tag}] UI-99: once its blocker is approved it says "Waits for ${wid} to merge", still under On you`);
 				const w = await st(wid); ok(w.status === 'review' && w.result.approved_by && /pull\/9$/.test(w.result.merge.pr), `[${tag}] CORE-102: approved with an unmerged PR stays in review: ${w.status}`);
 				ok(!(await page.locator(`.cw:has([data-open="${wid}"]) [data-verb]`).count()), `[${tag}] CORE-102: an approved card has no Approve verb`);
 				await page.keyboard.press('Escape'); await page.evaluate((i) => document.querySelector(`[data-open="${i}"]`).click(), wid);
@@ -1501,7 +1507,7 @@ try {
 				await page.click('#drawer [data-unapprove]');
 				for (let n = 0; n < 50 && (await st(wid)).result.approved_by; n++) await page.waitForTimeout(100);
 				ok(!(await st(wid)).result.approved_by && (await st(wid)).status === 'review', `[${tag}] CORE-102: Withdraw approval puts it back in review, unapproved`);
-				cli('delete', wid);
+				cli('delete', did); cli('delete', wid);
 			}
 			await page.keyboard.press('Escape'); await page.keyboard.press('i'); await visible('#npanel .none:not([hidden])', 'panel back, empty (this board is done)');
 		}
