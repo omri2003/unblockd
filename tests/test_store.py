@@ -577,3 +577,67 @@ class UnroutableTest(unittest.TestCase):
 		self.assertNotIn("warnings", t)
 		self.assertNotIn("warnings", s.update(t["id"], {"priority": "P1"}))
 		self.assertNotIn("warnings", s.create_many([{"title": "y", "prefix": "BUG"}]))
+
+
+class TextResultTest(unittest.TestCase):  # CORE-99: a result written by hand as plain text broke list_boards (AttributeError in _unreported)
+	def setUp(self):
+		self.tmp = tempfile.TemporaryDirectory()
+		self.addCleanup(self.tmp.cleanup)  # runs last: after the SQLite case's disconnect (Windows can't delete an open file)
+		self.root = Path(self.tmp.name)
+
+	def _check(self, s, raw, put):
+		"""raw() = the ticket as stored (text); put(doc) stores a hand-edited ticket bypassing the store."""
+		s.create({"title": "hand closed", "status": "done"}, tid="FND-43")
+		s.create({"title": "dropped"}, tid="FND-44")
+		for tid, res in (("FND-43", "  Fixed by hand in the app.  "), ("FND-44", ["not", "a", "result"])):
+			doc = json.loads(raw(tid))
+			doc["result"] = res
+			put(tid, doc)
+		before = raw("FND-43")
+		got = s.get("FND-43")
+		self.assertEqual(got["result"], {"summary": "Fixed by hand in the app."})
+		self.assertNotIn("unreported", got)
+		self.assertIsNone(s.get("FND-44")["result"])
+		self.assertEqual({x["id"] for x in s.list()}, {"FND-43", "FND-44"})
+		s.needs()
+		self.assertEqual(raw("FND-43"), before)  # reading never rewrites
+		s.update("FND-43", {"priority": "P2"})
+		self.assertEqual(json.loads(raw("FND-43"))["result"], {"summary": "Fixed by hand in the app."})  # the next write saves the dict
+
+	def test_files_board(self):
+		from unblockd.boards import Boards
+		d = self.root / "app" / "tickets"
+		d.mkdir(parents=True)
+		(d / "unblockd.json").write_text('{"title": "App"}', encoding="utf-8")  # opt-in: Boards lists it
+		s = Store(d)
+		f = lambda tid: d / f"{tid}.json"
+		self._check(s, lambda tid: f(tid).read_text(encoding="utf-8"),
+		            lambda tid, doc: f(tid).write_text(json.dumps(doc, indent=2), encoding="utf-8"))
+		row = [b for b in Boards([str(self.root)]).summary() if b["id"] == "app"]
+		self.assertEqual((len(row), row[0].get("error"), row[0]["tickets"]), (1, None, 2))  # one bad ticket no longer breaks the board list
+
+	def test_sqlite_board(self):
+		import sqlite3
+
+		from unblockd import sql
+		self.addCleanup(sql.disconnect)
+		db = self.root / "b.db"
+		s = Store(f"sqlite:///{db}#pay")
+
+		def raw(tid):
+			c = sqlite3.connect(db)
+			try:
+				return c.execute("SELECT doc FROM ub_tickets WHERE board = 'pay' AND id = ?", (tid,)).fetchone()[0]
+			finally:
+				c.close()
+
+		def put(tid, doc):  # a hand edit in the database: the row and its ver change, so the cache re-reads it
+			c = sqlite3.connect(db)
+			try:
+				c.execute("UPDATE ub_boards SET version = version + 1 WHERE board = 'pay'")
+				c.execute("UPDATE ub_tickets SET doc = ?, ver = (SELECT version FROM ub_boards WHERE board = 'pay') WHERE board = 'pay' AND id = ?",
+				          (json.dumps(doc), tid))
+				c.commit()
+			finally:
+				c.close()
+		self._check(s, raw, put)

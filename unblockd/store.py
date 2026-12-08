@@ -3555,6 +3555,8 @@ def _parse(t: dict) -> dict:
 		t["body"], t["notes"] = split_notes(t.get("body", ""))
 	for i, n in enumerate(t["notes"], 1):  # notes written before they were numbered
 		n.setdefault("n", i)
+	if (r := t.get("result")) is not None and not isinstance(r, dict):  # CORE-99: a result written by hand as text broke every reader
+		t["result"] = {"summary": r.strip()} if isinstance(r, str) and r.strip() else None  # (list_boards); saved on the next write
 	return t
 
 
