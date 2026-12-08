@@ -414,7 +414,8 @@ class Handler(BaseHTTPRequestHandler):
 					                                   wait_s=b.get("wait_s") or 0, session=self._session(b)))
 				if act == "heartbeat":
 					box = store.inbox(agent, mark=True)
-					t = store.heartbeat(tid, agent, str(b.get("note", "")), b.get("principal"), until=b.get("until") or None, session=self._session(b))
+					t = store.heartbeat(tid, agent, str(b.get("note", "")), b.get("principal"), until=b.get("until") or None, session=self._session(b),
+					                    step=b.get("step") or None)
 					return self._send(200, {**t, **({"inbox": box} if box else {})})
 				if act == "release":
 					return self._send(200, store.release(tid, agent, str(b.get("reason", "")), b.get("principal"), missing=str(b.get("missing") or ""), why=str(b.get("why") or ""), request_id=b.get("request_id"), session=self._session(b), outcome=b.get("outcome") or None))

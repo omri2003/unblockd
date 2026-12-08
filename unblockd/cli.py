@@ -210,7 +210,7 @@ class Remote:
 		                  **({"branch": branch} if branch else {}), **({"wait_s": wait_s} if wait_s else {}), **_ses(session)}, timeout=30 + min(float(wait_s or 0), st.WAIT_MAX))
 	def claim_next(self, agent, profile=None, note="", principal=None, branch=None, wait_s=0, session=None):  # the server answers with the reason when empty
 		return self.claim(agent, profile=profile, note=note, principal=principal, branch=branch, wait_s=wait_s, session=session)
-	def heartbeat(self, tid, agent, note="", principal=None, until=None, session=None): return self._call("POST", f"/tickets/{tid}/heartbeat", {"agent": agent, "note": note, "principal": principal, "until": until, **_ses(session)})
+	def heartbeat(self, tid, agent, note="", principal=None, until=None, session=None, step=None): return self._call("POST", f"/tickets/{tid}/heartbeat", {"agent": agent, "note": note, "principal": principal, "until": until, **({"step": step} if step else {}), **_ses(session)})
 	def release(self, tid, agent, reason="", principal=None, missing="", why="", request_id=None, session=None, outcome=None):
 		return self._call("POST", f"/tickets/{tid}/release", {"agent": agent, "reason": reason, "principal": principal, "missing": missing, "why": why, "request_id": request_id, **_ses(session),
 		                                                      **({"outcome": outcome} if outcome else {})})
@@ -412,6 +412,7 @@ def main(argv: list[str] | None = None) -> int:
 		x.add_argument(extra, required=name in ("ask", "complete"), default="")
 		if name == "heartbeat":
 			x.add_argument("--until", help="UTC ISO time a long run ends: the claim stays alive until then (capped at lease_max_minutes)")
+			x.add_argument("--step", help="short label of the step that starts now (\"unit tests\"): the board times it and, once it knows it, suggests an until (step_hint)")
 		if name == "release":
 			x.add_argument("--missing", default="", help="a tool you need and do not have")
 			x.add_argument("--why", default="", help="with --missing: one line on what you needed it for")
@@ -598,7 +599,7 @@ def main(argv: list[str] | None = None) -> int:
 			out = with_ctx(got)
 		elif a.cmd == "heartbeat":
 			box = None if url else s.inbox(a.agent, mark=True)  # remote: the server adds it
-			out = s.heartbeat(a.id, a.agent, a.note, a.principal, until=a.until, session=ses)
+			out = s.heartbeat(a.id, a.agent, a.note, a.principal, until=a.until, session=ses, **({"step": a.step} if a.step else {}))
 			if box:
 				out = {**out, "inbox": box}
 		elif a.cmd == "release":

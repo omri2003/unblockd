@@ -12,6 +12,7 @@ import json
 import math
 import os
 import re
+import statistics
 import sys
 import threading
 import time
@@ -343,6 +344,10 @@ SKILL_KEYS, MCP_KEYS = {"path", "description"}, {"hint", "doc", "required"}
 PROFILE_KEYS = {"name", "pillars", "tags", "components", "model", "instructions", "docs", "skills", "mcp"}  # what the Agents panel edits (AI-51)
 PROFILE_TEXT_MAX = 4000  # a profile's instructions, chars
 PREVIEW_MAX = 50  # tickets listed per group by profile_preview
+STEP_KEEP = 30  # AI-62: durations kept per step label (newest), in the runtime doc `steps`
+STEP_MIN_RUNS = 3  # runs of a label before the board suggests an until for it
+STEP_FACTOR = 1.5  # suggested until = median x this (capped by lease_max_minutes)
+STEP_LIST = 10  # labels a claim reply lists in step_times
 
 
 def load_config(tickets_dir: Path) -> dict:
@@ -2678,8 +2683,10 @@ class Store:
 		if not principal and len(humans) > 1:
 			warn.append("no principal: this board has several human owners; pass principal=<the human you work for> so the result says who answers for it")
 		near = self._doing_overlaps(t, board)
+		steps = self.step_times()  # AI-62: how long this board's usual steps take, for heartbeat(until=)
 		return {**t, "lease_minutes": lease, "lease_left_s": int(lease * 60), "expires_at": _iso(exp),
-		        "previous_attempts": self.attempts(got, 5), **({"overlapping": near} if near else {}), **({"warnings": warn} if warn else {})}, board
+		        "previous_attempts": self.attempts(got, 5), **({"overlapping": near} if near else {}), **({"step_times": steps} if steps else {}),
+		        **({"warnings": warn} if warn else {})}, board
 
 	def _doing_overlaps(self, t: dict, board: dict) -> list[dict]:
 		"""CORE-47: the OTHER doing tickets (claimed, orphaned, or work on a branch) whose touches meet t's:
@@ -3083,9 +3090,13 @@ class Store:
 		        f"other's claim alive and either can finish it. Stop and pick another name ({name}) unless you are that worker, restarted")
 
 	def heartbeat(self, tid: str, agent: str, note: str = "", principal: str | None = None, until: str | None = None,
-	              session: str | None = None) -> dict:
+	              session: str | None = None, step: str | None = None) -> dict:
 		"""Keep a claim alive and say what you're doing now (shown live on the board). until = an ISO time: the claim stays
-		alive until then even without another heartbeat (a long build or render), capped at lease_max_minutes from now (AI-58)."""
+		alive until then even without another heartbeat (a long build or render), capped at lease_max_minutes from now (AI-58).
+		step = a short label of the step that starts now ("unit tests", "ui smoke"): the board times it until this worker's next
+		heartbeat with another (or no) step, note, complete or release, and once it has STEP_MIN_RUNS runs of that label the reply
+		carries `step_hint` {step, runs, median_minutes, suggest_minutes, until} (AI-62). Runtime only, never in ticket JSON."""
+		label = _step_label(step)
 		cap_warn = []
 		end = None
 		if until:
@@ -3113,10 +3124,66 @@ class Store:
 				claims[tid]["note"] = note[:300]
 			self._save_claims(claims)
 			self._log("heartbeat", tid, agent, note)
+			self._step_mark(agent, tid, label)
 			return c.get("retaken")
 		retaken = self._locked(beat)
 		out = self._with_lease(self.get(tid), agent, retaken)
+		hint = self.step_hint(label) if label else None
+		if hint:
+			out = {**out, "step_hint": hint}
 		return {**out, "warnings": out.get("warnings", []) + cap_warn} if cap_warn else out
+
+	def _step_mark(self, agent: str, tid: str | None, label: str | None = None) -> None:
+		"""AI-62 (caller holds the lock): end `agent`'s open step, if any, recording its minutes under its label, unless `label`
+		is that same step (a repeated heartbeat: still running); then open `label` (None = just end). Runtime doc `steps`:
+		{open: {agent: {step, at, ticket}}, runs: {step: [minutes, ...newest last]}}. A step longer than lease_max_minutes is
+		dropped (the worker went quiet or forgot to say it ended): it would only teach the board a wrong time."""
+		doc = self.backend.get_doc("steps") or {}
+		op, runs = doc.setdefault("open", {}), doc.setdefault("runs", {})
+		cur = op.get(agent)
+		if not cur and not label:
+			return
+		if cur and cur.get("step") == label:
+			return
+		now = time.time()
+		if cur:
+			try:
+				m = (now - _ts(cur["at"])) / 60
+			except (KeyError, TypeError, ValueError):
+				m = -1
+			if 0 < m <= float(self.config["lease_max_minutes"]):
+				runs[cur["step"]] = (runs.get(cur["step"], []) + [round(m, 1)])[-STEP_KEEP:]
+			op.pop(agent, None)
+		if label:
+			op[agent] = {"step": label, "at": _iso(now), "ticket": tid}
+		self.backend.put_doc("steps", doc)
+
+	def _step_end(self, agent: str | None) -> None:
+		"""A note, complete or release by `agent` ends its open step (AI-62)."""
+		if agent:
+			try:
+				self._locked(lambda: self._step_mark(agent, None))
+			except (OSError, TicketError):  # timing is a hint: never fail the write it follows
+				pass
+
+	def step_hint(self, step: str) -> dict | None:
+		"""AI-62: how long `step` usually takes on this board: {step, runs, median_minutes, suggest_minutes, until} once it has
+		STEP_MIN_RUNS recorded runs (median x STEP_FACTOR, at least 1 minute, at most lease_max_minutes; until = now + that,
+		UTC ISO, for heartbeat(until=)). None with less history: the worker's own guess stands."""
+		label = _step_label(step)
+		ms = (self.backend.get_doc("steps") or {}).get("runs", {}).get(label) or []
+		if not label or len(ms) < STEP_MIN_RUNS:
+			return None
+		med = statistics.median(ms)
+		sug = min(max(1.0, med * STEP_FACTOR), float(self.config["lease_max_minutes"]))
+		return {"step": label, "runs": len(ms), "median_minutes": round(med, 1), "suggest_minutes": round(sug, 1),
+		        "until": _iso(time.time() + sug * 60)}
+
+	def step_times(self) -> list[dict]:
+		"""AI-62: the step labels with enough history, most runs first (STEP_LIST): [{step, runs, median_minutes, suggest_minutes}]."""
+		runs = (self.backend.get_doc("steps") or {}).get("runs", {})
+		out = [{k: v for k, v in self.step_hint(k).items() if k != "until"} for k, ms in runs.items() if len(ms) >= STEP_MIN_RUNS]
+		return sorted(out, key=lambda h: (-h["runs"], h["step"]))[:STEP_LIST]
 
 	def _with_lease(self, t: dict, agent: str | None, retaken: bool = False) -> dict:
 		"""t plus lease_status(t, agent), and a warning when the claim was just taken back."""
@@ -3164,6 +3231,7 @@ class Store:
 		late: list[dict] = []
 		clash: list[str] = []
 		seen = self._locked(rel)
+		self._step_end(agent)  # AI-62: ends this worker's timed step
 		if seen:
 			return self._already(seen)
 		out = self._with_unread(self.get(tid), late, "release")
@@ -3223,6 +3291,7 @@ class Store:
 			self._record_request(agent, request_id, "ask", tid)
 		late: list[dict] = []
 		seen = self._locked(run)
+		self._step_end(agent)  # AI-62: ends this worker's timed step
 		return self._already(seen) if seen else self._with_unread(self.get(tid), late, "ask")
 
 	def add_note(self, tid: str, by: str, text: str, kind: str = "note", pin: bool = False, reply_to: int | None = None,
@@ -3261,6 +3330,7 @@ class Store:
 			self._log("note", tid, by.strip(), text.strip())
 			self._record_request(by.strip(), request_id, "note", tid)
 		seen = self._locked(run)
+		self._step_end(by.strip())  # AI-62: ends this worker's timed step
 		return self._with_lease(self._already(seen) if seen else self.get(tid), by.strip())
 
 	def answer(self, tid: str, by: str, text: str) -> dict:
@@ -3449,6 +3519,7 @@ class Store:
 		late: list[dict] = []
 		clash: list[str] = []
 		retaken = self._locked(done)
+		self._step_end(agent)  # AI-62: ends this worker's timed step
 		if isinstance(retaken, dict):  # a repeat: nothing changed
 			return self._already(retaken)
 		out = self._with_unread(self._with_lease(self.get(tid), None, retaken), late, "complete")
@@ -3828,6 +3899,13 @@ def _copy(t: dict) -> dict:
 	"""A copy of a cached ticket that a caller may change freely (lists and dicts copied two levels deep: result.files, claim)."""
 	return {k: v[:] if isinstance(v, list) else {a: b[:] if isinstance(b, list) else dict(b) if isinstance(b, dict) else b for a, b in v.items()} if isinstance(v, dict) else v
 	        for k, v in t.items()}
+
+
+def _step_label(step) -> str | None:
+	"""AI-62: one label per step however it is typed: lowercase, words only, single spaces, 40 chars ("UI-smoke!" = "ui smoke")."""
+	if not isinstance(step, str):
+		return None
+	return " ".join(re.sub(r"[^a-z0-9]+", " ", step.lower()).split())[:40].strip() or None
 
 
 def _now() -> str:

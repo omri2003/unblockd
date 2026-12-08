@@ -166,6 +166,12 @@ complete(id, agent, summary)   or   release(id, agent, reason)
   REST body `until`) keeps the claim alive until that time with no more heartbeats; it is capped at `lease_max_minutes` (default 240)
   from now (the reply warns when it was capped), so a worker that died mid-run still frees its ticket. Replies carry `expires_at` and
   `lease_left_s` counting the longer of the two.
+- **How long a step usually takes** (AI-62): `heartbeat(id, agent, note, step="unit tests")` (CLI `--step`, REST body `step`)
+  names the step that starts now. The board times it until that worker's next heartbeat with another or no step, note,
+  complete or release (labels are normalised: `UI-smoke!` = `ui smoke`; a run longer than `lease_max_minutes` is not learned).
+  Once a label has 3 runs, the heartbeat reply carries `step_hint` {step, runs, median_minutes, suggest_minutes, until}
+  (median x 1.5, at least 1 minute, capped at `lease_max_minutes`) and every claim reply lists the known ones as `step_times`.
+  Per board, kept in the runtime doc `steps` (last 30 runs per label), never in ticket JSON. No history = no suggestion.
 - **Lease left, and a lapsed claim taken back** (AI-35): the claim result and every write reply to the holder (`heartbeat`, `add_note`,
   `update_ticket` with `agent`, MCP short replies too) carry `lease_left_s`, plus a `warnings` line when less than 3 min is left.
   A worker whose claim expired gets `warnings: ["you no longer hold X ..."]` on `add_note` (the note is kept). `heartbeat` and
