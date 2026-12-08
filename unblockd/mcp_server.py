@@ -589,12 +589,18 @@ def complete(id: str, agent: str | None = None, summary: str = "", files: list[s
 	next=true = also claim your next ticket in the same call (branch: see claim_next): the reply is {done: <this reply>, next: <what
 	claim_next answers: a ticket with its context, or {ticket: null, reason} incl. session_done>}.
 	usage = {input, output, cache_read, cache_write, model, source, from, to}: token counters a hook, orchestrator or person MEASURED.
-	Never fill it yourself: you cannot see your own token use, so leave it out (a Claude Code hook may add it to this call)."""
+	Never fill it yourself: you cannot see your own token use, so leave it out (a Claude Code hook may add it to this call).
+	With evidence the reply lists the pairs as stored (full image names); `warnings` names views your profile (evidence_views) asks
+	pairs of that none covers."""
 	agent = _who(agent, by)
 	evidence = _inline_evidence(BOARDS.get(board), id, agent, evidence) if evidence else evidence
-	return _then(_ack(BOARDS.get(board).complete(id, agent, summary, files=files, refs=refs, handoff=handoff, principal=principal,
-	                                             request_id=request_id, followup=followup, session=SESSION, closes=closes, touched=touched, usage=usage,
-	                                             tests=tests, images=images, not_verified=not_verified, worked_minutes=worked_minutes, evidence=evidence)), board, agent, next, principal, branch)
+	done = BOARDS.get(board).complete(id, agent, summary, files=files, refs=refs, handoff=handoff, principal=principal,
+	                                  request_id=request_id, followup=followup, session=SESSION, closes=closes, touched=touched, usage=usage,
+	                                  tests=tests, images=images, not_verified=not_verified, worked_minutes=worked_minutes, evidence=evidence)
+	ack = _ack(done)
+	if evidence and (ev := (done.get("result") or {}).get("evidence")):  # AI-76: the pairs as stored (full names), so the worker sees they landed
+		ack["evidence"] = [{k: p[k] for k in ("before", "after", "caption") if k in p} for p in ev]
+	return _then(ack, board, agent, next, principal, branch)
 
 
 def _inline_evidence(store, tid: str, agent: str, evidence) -> list:

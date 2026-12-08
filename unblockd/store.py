@@ -59,6 +59,7 @@ DEFAULT_CONFIG = {
 	"use_skills": [],  # registry names every ticket on the board gets
 	"use_mcp": [],
 	"strict_sessions": False,  # True: a heartbeat / complete / release from ANOTHER session of the claim's worker name is refused, not just warned (CORE-88)
+	"evidence_views": None,  # AI-76: views every before / after evidence set should cover, like ["light-1400", "dark-1400", "light-390"]; agents[].evidence_views per profile
 	"require_evidence": False,  # CORE-23: true (or {"exempt_tags": [...]}, default ["no-evidence"]) = complete() needs tests or images + not_verified
 	"review": False,  # True: complete() lands the ticket in status "review" (still open, blocks dependents) until a human sets done
 	"context_budget": 60_000,  # characters of docs inlined into a ticket's context; the rest is listed
@@ -369,7 +370,7 @@ def refuse_open_bind(host: str, token: str | None) -> None:
 	                 "or set UNBLOCKD_ALLOW_OPEN=1 if the port is only reachable by you (e.g. published on 127.0.0.1 by Docker).")
 
 
-AGENT_KEYS = {"name", "tags", "pillars", "components", "model", "instructions", "docs", "skills", "mcp", "tools", "tools_off", "lease_minutes", "color"}
+AGENT_KEYS = {"name", "tags", "pillars", "components", "model", "instructions", "docs", "skills", "mcp", "tools", "tools_off", "lease_minutes", "color", "evidence_views"}
 # a profile's badge colour (UI-123), in the order of the UI's --ag0..--ag5 tokens (static/index.html AGC; tests/test_tools.py checks they match);
 # none set = picked from a hash of the profile name
 AGENT_COLORS = ("blue", "violet", "teal", "orange", "rose", "olive")
@@ -478,6 +479,10 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 			raise TicketError(f"{CONFIG_FILE}: agent {ag['name']}: {_color_rule()}")
 		if "lease_minutes" in ag and not _minutes(ag["lease_minutes"]):
 			raise TicketError(f"{CONFIG_FILE}: agent {ag['name']}: lease_minutes must be a positive number of minutes (e.g. 30), at most 1440")
+		if "evidence_views" in ag and not _views_ok(ag["evidence_views"]):
+			raise TicketError(f"{CONFIG_FILE}: agent {ag['name']}: {_VIEWS_HOW}")
+	if cfg["evidence_views"] is not None and not _views_ok(cfg["evidence_views"]):
+		raise TicketError(f"{CONFIG_FILE}: {_VIEWS_HOW} (or null)")
 	for k in ("lease_minutes", "lease_max_minutes"):
 		if not _minutes(cfg[k]):
 			raise TicketError(f"{CONFIG_FILE}: {k} must be a positive number of minutes, at most 1440")
@@ -3692,12 +3697,36 @@ class Store:
 			out["warnings"] = clash + out.get("warnings", [])
 		if touched and (tw := self._touched_warnings(out)):
 			out["warnings"] = out.get("warnings", []) + tw
+		if ew := self._evidence_warnings(out, given=bool(evidence)):
+			out["warnings"] = out.get("warnings", []) + ew
 		if closes and (ids := (out.get("result") or {}).get("closes")):
 			out["closed"] = [{"id": x, "status": (b := self.get(x))["status"], "title": b["title"]} for x in ids]
 		if followup is not None and (fid := (out.get("result") or {}).get("followup")):
 			f = self.get(fid)
 			out["followup"] = {k: f.get(k) for k in ("id", "title", "effective_status", "blocked_by", "open_blockers", "proposed_by")}
 		return out
+
+	def evidence_views(self, t: dict) -> tuple[list[str], str]:
+		"""AI-76: the views a finished ticket should have before / after pairs of: (views, who asks). The routed profile's
+		`evidence_views` first, else the board's (which counts only when the complete gave pairs: a backend ticket needs none)."""
+		ag = next((a for a in self.config["agents"] if a["name"] == t.get("agent")), None)
+		if ag and ag.get("evidence_views"):
+			return ag["evidence_views"], f"profile {ag['name']}"
+		return self.config.get("evidence_views") or [], "this board"
+
+	def _evidence_warnings(self, t: dict, given: bool) -> list[str]:
+		"""AI-76: views the profile (or board) asks pairs of that no pair covers. A pair covers view v when its after (or before)
+		image's label is v or ends with -v (drawer-light-1400 covers light-1400)."""
+		views, who = self.evidence_views(t)
+		if not views or (who == "this board" and not given):
+			return []
+		from . import media  # noqa: PLC0415
+		labels = {media.label(p[k]) for p in (t.get("result") or {}).get("evidence") or [] for k in ("before", "after") if p.get(k)}
+		missing = [v for v in views if not any(lab == v or lab.endswith("-" + v) for lab in labels)]
+		if not missing:
+			return []
+		return [f"{who} asks for before / after pairs of {', '.join(views)}; {len(views) - len(missing)} of {len(views)} given, missing "
+		        f"{', '.join(missing)}: attach those views and tell the reviewer (add_note), or say why in not_verified"]
 
 	def _touched_warnings(self, t: dict) -> list[str]:
 		"""CORE-47: complete(touched=)'s warnings: paths edited outside the ticket's touches, and other doing tickets whose touches meet them."""
@@ -4083,6 +4112,14 @@ def _ts(iso: str) -> float:
 
 
 WEEK_DAYS = {"monday": 0, "sunday": 6, "saturday": 5}  # config week_start -> Python weekday() of that day (API-25)
+
+
+_VIEWS_HOW = 'evidence_views must be a list of up to 10 view names like ["light-1400", "dark-1400", "light-390"] (a-z, 0-9, -)'
+
+
+def _views_ok(v) -> bool:
+	"""AI-76: a list of view names, the end of an image label (<view>-<theme>-<width>: light-1400)."""
+	return isinstance(v, list) and 0 < len(v) <= 10 and all(isinstance(x, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", x) for x in v)
 
 
 def _since_floor(since: str | None, now: float | None = None, week_start: str = "monday") -> float:

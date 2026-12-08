@@ -65,6 +65,25 @@ class AttachPathTest(unittest.TestCase):
 		self.assertNotEqual(ev["before"], ev["after"])
 		self.assertEqual(ev["caption"], "The board, light")
 
+	def test_complete_confirms_the_pairs_and_warns_about_missing_views(self):  # AI-76
+		s = m.BOARDS.get("proj")
+		cfg = s.dir / "unblockd.json"
+		cfg.write_text(json.dumps({"id": "proj", "title": "P", "pillars": [{"key": "UI", "name": "UI"}],
+		                           "agents": [{"name": "frontend", "pillars": ["UI"], "evidence_views": ["light-1400", "dark-1400", "light-390"]}]}), encoding="utf-8")
+		s.update("UI-1", {"pillar": "UI"})
+		m.claim_ticket("UI-1", agent="frontend-1", board="proj")
+		out = m.complete("UI-1", agent="frontend-1", summary="greener board", board="proj", evidence=[{
+			"before_path": str(self.shots / "before" / "board-light-1400.png"), "after_path": str(self.shots / "after" / "board-light-1400.png"),
+			"caption": "The board, light"}])
+		ev = s.get("UI-1")["result"]["evidence"][0]
+		self.assertEqual(out["evidence"], [{"before": ev["before"], "after": ev["after"], "caption": "The board, light"}])
+		self.assertTrue(any("profile frontend asks for before / after pairs of light-1400, dark-1400, light-390; 1 of 3 given, missing dark-1400, light-390" in w
+		                    for w in out["warnings"]), out.get("warnings"))
+		for bad in (["Light 1400"], [], "light-1400"):
+			cfg.write_text(json.dumps({"id": "proj", "title": "P", "evidence_views": bad}), encoding="utf-8")
+			with self.assertRaisesRegex(Exception, "evidence_views must be a list"):
+				type(s)(s.dir).config
+
 
 if __name__ == "__main__":
 	unittest.main()
