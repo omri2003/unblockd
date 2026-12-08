@@ -1,6 +1,6 @@
 """A database board's docs and architecture notes, stored in its database (CORE-94, part of CORE-36; mirror.py).
 
-SQLite always; MongoDB when UNBLOCKD_TEST_MONGO is set. "Another process" is a second connection writing the rows itself
+SQLite always; Postgres / MongoDB when UNBLOCKD_TEST_PG / UNBLOCKD_TEST_MONGO are set. "Another process" is a second connection writing the rows itself
 (what a write from the CLI or MCP server does), or this process's mirror dropped."""
 import json
 import os
@@ -16,6 +16,7 @@ from unblockd import mirror, sql
 from unblockd.errors import Conflict, TicketError
 from unblockd.store import Store
 
+PG = os.environ.get("UNBLOCKD_TEST_PG")
 MONGO = os.environ.get("UNBLOCKD_TEST_MONGO")
 GUIDE = "# Guide\n\nIntro.\n\n## Combat\n\nParry window 0.2 s. See [rules](rules.md).\n\n## Movement\n\nRun.\n"
 
@@ -180,6 +181,14 @@ class SqliteDocsTest(_Docs, unittest.TestCase):
 		self.addCleanup(lambda: mirror.forget(s.backend))
 		kn.write_doc(s, "a.md", "a\n")
 		self.assertEqual(kn.read_doc(s, "a.md")["content"], "a\n")
+
+
+@unittest.skipUnless(PG, "set UNBLOCKD_TEST_PG to a Postgres URL")
+class PostgresDocsTest(_Docs, unittest.TestCase):
+	def location(self):
+		loc = f"{PG}#b{uuid.uuid4().hex[:8]}"
+		self.addCleanup(lambda: cn.open_backend(loc).drop())
+		return loc
 
 
 @unittest.skipUnless(MONGO, "set UNBLOCKD_TEST_MONGO to a MongoDB URL")
