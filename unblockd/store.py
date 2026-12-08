@@ -701,7 +701,7 @@ class Store:
 		keys = [c["key"] for c in components(self)["components"]]
 		bad = [k for k in bad if k not in keys]
 		if bad and not keys:
-			if self.dir is None:
+			if self.backend.project_root() is None:
 				raise TicketError(f"components {', '.join(bad)}: this board has no architecture notes (it has no repo linked), so leave components empty")
 			if not self.config.get("architecture"):
 				raise TicketError(f"components {', '.join(bad)}: this board has no architecture. Set \"architecture\" in {CONFIG_FILE} to a repo folder "

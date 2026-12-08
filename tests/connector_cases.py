@@ -297,16 +297,19 @@ class ConnectorCases:
 			th.join(10)
 		self.assertEqual(s.update("T-1", {"title": "now"})["title"], "now")  # the lock is free again
 
-	def test_repo_features_say_there_is_no_repo(self):
+	def test_docs_and_notes_live_in_the_database(self):
+		"""CORE-94: no repo, so the docs and architecture notes are the ones stored in the database (tests/test_db_docs.py has the rest)."""
 		s = self.s
 		t = s.create({"title": "t", "docs": ["README.md"]}, prefix="T")
-		ctx = kn.context(s, t["id"])
-		self.assertIn("no repo", ctx["docs"][0]["error"])
+		self.assertEqual(kn.context(s, t["id"])["docs"][0]["error"], "missing")  # not written yet
 		self.assertEqual(kn.repo_files(s), {"files": [], "truncated": False})
-		self.assertIsNone(kn.architecture(s)["folder"])
-		with self.assertRaises(TicketError):
+		self.assertEqual(kn.architecture(s)["folder"], "docs/arch")  # on, no notes yet
+		with self.assertRaisesRegex(TicketError, "no components yet"):
 			s.update(t["id"], {"components": ["web"]})
-		self.assertTrue(kn.graph(s)["broken"])
-		u = s.create({"title": "u", "touches": ["unblockd/web.py"]}, prefix="T")  # UI-66: no repo, so no doc to suggest, and no error
-		self.assertEqual(kn.graph(s)["suggest"], {})
-		self.assertEqual(kn.suggest(s, [u["id"]], [u], [], kn.BUDGET), {})
+		kn.write_doc(s, "README.md", "# Read me\n\nServes unblockd/web.py.\n")
+		self.assertIn("Serves", kn.context(s, t["id"])["docs"][0]["content"])
+		kn.add_component(s, "web", "Web")
+		self.assertEqual(s.update(t["id"], {"components": ["web"]})["components"], ["web"])
+		self.assertEqual(kn.repo_files(s)["files"], ["README.md", "docs/arch/web.md"])
+		u = s.create({"title": "u", "touches": ["unblockd/web.py"]}, prefix="T")  # UI-66: suggestions come from the stored docs
+		self.assertEqual([x["path"] for x in kn.graph(s)["suggest"][u["id"]]], ["README.md"])

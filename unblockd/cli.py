@@ -18,6 +18,7 @@
     python -m unblockd.cli context ID              # docs + attached files to read before working ID
     python -m unblockd.cli knowledge               # open tickets with no doc of their own (+ suggested docs) and broken doc refs
     python -m unblockd.cli doc PATH                # one file from the project repo
+    python -m unblockd.cli put-doc PATH --file F|- [--sha SHA]   # write a doc (a database board: stored in its database)
     python -m unblockd.cli attach ID FILE [--name N]   # attach a local text file to a ticket
     python -m unblockd.cli get ID
     python -m unblockd.cli create --prefix BUG --title "..." [--component KEY]... [--guideline TEXT]... [--skill NAME]... [--mcp NAME]... [--json '{"priority": "P1", ...}'] [--agent A]   # --agent: strict schema, may park as a proposal
@@ -431,6 +432,11 @@ def main(argv: list[str] | None = None) -> int:
 	sub.add_parser("context").add_argument("id")
 	sub.add_parser("knowledge", help="tickets that would start blind (no doc of their own) and broken doc references")
 	sub.add_parser("doc", help="print a repo doc; several paths = one reply {docs} within the board's context_budget").add_argument("path", nargs="+")
+	pd = sub.add_parser("put-doc", help="write a doc (.md / .txt): into the repo on a folder board, into the database on a database board")
+	pd.add_argument("path")
+	pd.add_argument("--file", required=True, help="the doc's whole new text: a local file, or - for stdin")
+	pd.add_argument("--sha", help="the sha you last read (GET docs/<path>, or the conflict error of an earlier put-doc): needed to change an existing doc; none = create")
+	pd.add_argument("--by", default="human")
 	at = sub.add_parser("attach")
 	at.add_argument("id")
 	at.add_argument("file")
@@ -617,6 +623,9 @@ def main(argv: list[str] | None = None) -> int:
 				out = s.read_docs(a.path) if url else kn.read_docs(s, a.path)
 			else:
 				out = s.read_doc(a.path[0]) if url else kn.read_doc(s, a.path[0])
+		elif a.cmd == "put-doc":
+			text = sys.stdin.read() if a.file == "-" else Path(a.file).read_text(encoding="utf-8")
+			out = (s.write_doc if url else lambda *x, **k: kn.write_doc(s, *x, **k))(a.path, text, expected=a.sha, by=a.by)
 		elif a.cmd == "attach":
 			f = Path(a.file)
 			out = (s.attach if url else lambda *x: kn.attach(s, *x))(a.id, a.name or f.name, f.read_text(encoding="utf-8"))

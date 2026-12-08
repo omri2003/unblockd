@@ -12,7 +12,8 @@ commit order (notify can read events by number without missing one that committe
 Tables (prefix ub_, so they can share a database with others): ub_meta (schema version), ub_boards (config JSON, version =
 bumped by every ticket / claim / attachment write, evseq = last event number), ub_tickets (one JSON document per ticket),
 ub_claims, ub_events, ub_files (attachments: bytes in the database, or loc = "<connector>:<key>" when they are in an S3 bucket,
-s3.py, CORE-35), ub_docs (small runtime documents, e.g. the PR cache).
+s3.py, CORE-35), ub_docs (small runtime documents, e.g. the PR cache), ub_repo (the board's docs and architecture notes,
+mirror.py, CORE-94).
 Tickets are stored as JSON text, not jsonb: the document comes back byte for byte as written (key order kept), like a file.
 """
 from __future__ import annotations
@@ -58,6 +59,8 @@ CREATE INDEX IF NOT EXISTS ub_events_ticket ON ub_events (board, ticket, n);
 STEPS = [
 	TABLES,
 	"ALTER TABLE ub_files ADD COLUMN loc TEXT",  # CORE-35: where the bytes are when not in data ("<connector>:<key>", s3.py); NULL = data
+	# CORE-94: the board's docs and architecture notes (mirror.py), by project-relative path; ver = the board version that wrote it
+	"CREATE TABLE IF NOT EXISTS ub_repo (board TEXT NOT NULL, path TEXT NOT NULL, data {BLOB} NOT NULL, ver BIGINT NOT NULL, PRIMARY KEY (board, path))",
 ]
 SCHEMA = len(STEPS)
 BOARD_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
@@ -216,8 +219,10 @@ class SqlBackend:
 	def c(self) -> _Conn:
 		return connect(self.url)
 
-	def project_root(self) -> Path | None:
-		return None  # no repo linked (docs / architecture / file suggestions come with CORE-36)
+	def project_root(self) -> Path:
+		"""No repo: the board's docs and architecture notes are stored here (ub_repo), read through a local mirror (CORE-94)."""
+		from . import mirror  # noqa: PLC0415
+		return mirror.root(self)
 
 	@contextmanager
 	def _tx(self, lock: bool = False):
@@ -437,6 +442,32 @@ class SqlBackend:
 			s3.discard(row[0][0], strict=True)  # inside the transaction: a bucket that refuses keeps the row
 			return True
 
+	# ---------- the board's docs and architecture notes (mirror.py) ----------
+	def repo_stamp(self) -> tuple:
+		return tuple(self.c.q("SELECT COUNT(*), COALESCE(MAX(ver), 0) FROM ub_repo WHERE board = ?", (self.board,))[0])
+
+	def repo_list(self) -> dict[str, int]:
+		return dict(self.c.q("SELECT path, ver FROM ub_repo WHERE board = ?", (self.board,)))
+
+	def repo_read(self, paths: list[str]) -> dict[str, bytes]:
+		out = {}
+		for k in range(0, len(paths), PAGE):
+			chunk = paths[k:k + PAGE]
+			for p, d in self.c.q(f"SELECT path, data FROM ub_repo WHERE board = ? AND path IN ({','.join('?' * len(chunk))})", (self.board, *chunk)):
+				out[p] = bytes(d)
+		return out
+
+	def repo_write(self, path: str, data: bytes) -> None:
+		with self._tx() as c:
+			v = self._bump(c)
+			c.q("INSERT INTO ub_repo (board, path, data, ver) VALUES (?, ?, ?, ?) ON CONFLICT (board, path) DO UPDATE SET data = excluded.data, ver = excluded.ver",
+			    (self.board, path, data, v))
+
+	def repo_delete(self, path: str) -> None:
+		with self._tx() as c:
+			c.q("DELETE FROM ub_repo WHERE board = ? AND path = ?", (self.board, path))
+			self._bump(c)
+
 	# ---------- small runtime documents ----------
 	def get_doc(self, name: str) -> dict:
 		row = self.c.q("SELECT doc FROM ub_docs WHERE board = ? AND name = ?", (self.board, name))
@@ -468,12 +499,14 @@ class SqlBackend:
 		"""Delete the board and every row it has, in one transaction (owner decision CORE-27 #2: deleting a board deletes its rows)."""
 		with self._tx() as c:
 			locs = [loc for (loc,) in c.q("SELECT loc FROM ub_files WHERE board = ? AND loc IS NOT NULL", (self.board,))]
-			for t in ("ub_tickets", "ub_claims", "ub_events", "ub_files", "ub_docs", "ub_boards"):
+			for t in ("ub_tickets", "ub_claims", "ub_events", "ub_files", "ub_docs", "ub_repo", "ub_boards"):
 				c.q(f"DELETE FROM {t} WHERE board = ?", (self.board,))
 		for loc in locs:
 			s3.discard(loc)
 		for ck in [k for k in _CACHE if k[0] == self.key]:
 			_CACHE.pop(ck, None)
+		from . import mirror  # noqa: PLC0415
+		mirror.forget(self)
 
 
 def boards(url: str) -> list[str]:

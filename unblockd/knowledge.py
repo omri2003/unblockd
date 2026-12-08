@@ -43,8 +43,34 @@ NO_REPO = "this board has no repo linked, so repo paths can't be read (attach th
 
 
 def root(store) -> Path | None:
-	"""The project folder repo paths are read from; None for a board with no repo (a database board, until CORE-36)."""
+	"""The project folder repo paths are read from: a folder board's repo, or a database board's mirror of the docs and
+	architecture notes stored in its database (mirror.py, CORE-94). None = a connector with neither."""
 	return store.backend.project_root()
+
+
+def _mirrored(store) -> bool:
+	"""A database board: its docs live in its database, and root() is a local mirror of them (mirror.py)."""
+	return hasattr(store.backend, "repo_write")
+
+
+def _write_locked(store, run):
+	"""store._locked(run) for a knowledge write. A database board re-reads its docs under the lock first (another process may
+	have written since), then saves what run() changed in the mirror into the database in the same locked step; a write that
+	fails drops the mirror (it may be ahead of the database), rebuilt on the next read."""
+	if not _mirrored(store):
+		return store._locked(run)
+	from . import mirror  # noqa: PLC0415
+
+	def go():
+		root(store)
+		out = run()
+		mirror.push(store.backend)
+		return out
+	try:
+		return store._locked(go)
+	except BaseException:
+		mirror.forget(store.backend)
+		raise
 
 
 def _inside(base: Path | None, rel: str) -> Path:
@@ -69,7 +95,7 @@ def repo_files(store) -> dict:
 	if root(store) is None:
 		return {"files": [], "truncated": False}
 	base, out = root(store), []
-	skip = os.path.normcase(str(store.dir.resolve()))
+	skip = os.path.normcase(str(store.dir.resolve())) if store.dir is not None else None
 
 	def walk(d: str, rel: str) -> bool:  # files of d, then each sub-folder, both sorted (the order os.walk gave); True = cap reached
 		try:
@@ -457,8 +483,8 @@ def _doc_path(store, path: str) -> tuple[Path, str]:
 	parts = [x.lower() for x in p.relative_to(base).parts] if p != base else []
 	if ".git" in parts:
 		raise TicketError(f"{rel}: files under .git can't be written")
-	tdir = Path(store.backend.dir).resolve()
-	if p == tdir or tdir in p.parents:
+	tdir = Path(store.backend.dir).resolve() if store.backend.dir is not None else None
+	if tdir is not None and (p == tdir or tdir in p.parents):
 		raise TicketError(f"{rel}: the tickets folder is the board's own data; change tickets with the ticket tools, attach files with attach_file")
 	if p.suffix.lower() not in DOC_EXT:
 		raise TicketError(f"{rel}: only {' and '.join(sorted(DOC_EXT))} docs can be written here")
@@ -512,7 +538,9 @@ def write_doc(store, path: str, text: str, expected: str | None = None, by: str 
 			if expected:
 				raise Conflict(f"{rel} no longer exists (deleted since you read it): send it again without If-Match to create it",
 				               extra={"path": rel, "content": None, "sha": None})
-			if not p.parent.is_dir():
+			if _mirrored(store):  # no repo: a folder is only part of a doc's path
+				p.parent.mkdir(parents=True, exist_ok=True)
+			elif not p.parent.is_dir():
 				raise TicketError(f"folder {p.parent.relative_to(root(store)).as_posix() or '.'} does not exist: docs are created in an existing folder")
 		else:
 			cur = doc_sha(old)
@@ -539,7 +567,7 @@ def write_doc(store, path: str, text: str, expected: str | None = None, by: str 
 		_HAS.clear()
 		store._log("doc", None, by, f"{'create' if old is None else 'edit'} {rel}")
 		return {"path": rel, "sha": doc_sha(data), "size": len(data), "created": old is None}
-	return store._locked(run)
+	return _write_locked(store, run)
 
 
 READ_MAX = 50  # paths per read_docs call
@@ -871,7 +899,7 @@ def components(store) -> dict:
 	edges: [{from, to, text}], broken_links: [{from, target}], error?}. folder None = feature off; a folder that does not exist yet = no
 	components, no error (the first add_component creates it). Format: docs/reference.md."""
 	folder = store.config.get("architecture") or None
-	if root(store) is None:  # no repo, so no notes to read: the feature is off (architecture in the database: CORE-36)
+	if root(store) is None:  # no repo and no stored notes (a connector without either): the feature is off
 		folder = None
 	out = {"folder": folder, "components": [], "edges": [], "broken_links": []}
 	if not folder:
@@ -978,7 +1006,8 @@ def architecture(store) -> dict:
 				comps[k]["counts"][t["effective_status"]] += 1
 	return {**arch, "components": list(comps.values()), "ticket_map": tmap,
 	        "problems": {"no_contract": [{"from": e["from"], "to": e["to"]} for e in arch["edges"] if not e["text"]],
-	                     "dead_paths": [{"key": c["key"], "glob": g} for c in arch["components"] for g in c["paths"] if not _has_file(base, g)],
+	                     "dead_paths": [{"key": c["key"], "glob": g} for c in arch["components"] for g in c["paths"]
+	                               if not _mirrored(store) and not _has_file(base, g)],  # a database board has no code to match (CORE-94)
 	                     "broken_links": arch["broken_links"], "cross": cross}}
 
 
@@ -1167,7 +1196,7 @@ def _arch_write(store, by, note: str, fn) -> dict:
 		_HAS.clear()  # and its new paths are checked now, not in DEAD_TTL
 		store._log("arch", None, str(by or "human")[:40], note)
 		return architecture(store)
-	return store._locked(run)
+	return _write_locked(store, run)
 
 
 def _known(notes: dict, *keys: str) -> None:

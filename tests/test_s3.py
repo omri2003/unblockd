@@ -330,7 +330,7 @@ class UpgradeTest(unittest.TestCase):
 		with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
 			url = "sqlite:///" + (Path(d) / "b.db").as_posix()
 			with mock.patch.object(sql, "STEPS", sql.STEPS[:1]):  # a database an unblockd before CORE-35 made
-				Store(url + "#pay").create({"title": "x"}, prefix="PAY")
+				sql.SqlBackend(url, "pay").write({"id": "PAY-1", "title": "x", "status": "todo"})
 			sql.disconnect()
 			with contextlib.redirect_stderr(io.StringIO()):
 				s = Store(url + "#pay")  # upgraded on connect

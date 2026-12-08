@@ -139,13 +139,14 @@ class WriteDocStore(unittest.TestCase):
 		kn.write_doc(self.s, "docs/arch/web.md", "# Web server\n\nServes.\n", expected=d["sha"])
 		self.assertEqual(kn.components(self.s)["components"][0]["title"], "Web server")
 
-	def test_database_board_has_no_repo(self):
+	def test_database_board_keeps_docs_in_its_database(self):
 		from unblockd import sql
 		self.addCleanup(sql.disconnect)
 		s = Store(f"sqlite:///{self.root / 'b.db'}#pay")
-		for fn in (lambda: kn.write_doc(s, "docs/guide.md", "x"), lambda: kn.get_doc(s, "docs/guide.md")):
-			with self.assertRaisesRegex(TicketError, "no repo linked"):
-				fn()
+		with self.assertRaisesRegex(TicketError, "no file docs/guide.md"):
+			kn.get_doc(s, "docs/guide.md")
+		self.assertTrue(kn.write_doc(s, "docs/guide.md", "x")["created"])  # CORE-94: no repo, so the folder needs no creating
+		self.assertEqual(kn.get_doc(s, "docs/guide.md")["content"], "x")
 
 
 class WriteDocRest(unittest.TestCase):

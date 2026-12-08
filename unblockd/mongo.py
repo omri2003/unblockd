@@ -12,7 +12,8 @@ Store makes them, still serialised by the lock: a crash halfway leaves the write
 Collections (prefix ub_): ub_meta (schema version), ub_boards {_id: board, config, version, evseq}, ub_locks, ub_tickets
 {board, id, ver, t: <the ticket>}, ub_claims, ub_events {board, n, ts, e}, ub_files (attachment bytes in a binary field, or
 `loc` = "<connector>:<key>" when they are in an S3 bucket, s3.py;
-BSON caps a document at 16 MB) and ub_docs. Tickets are stored as native documents (Mongo keeps key order).
+BSON caps a document at 16 MB), ub_docs and ub_repo (the board's docs and architecture notes, mirror.py, CORE-94).
+Tickets are stored as native documents (Mongo keeps key order).
 """
 from __future__ import annotations
 
@@ -104,7 +105,12 @@ def _indexes_v1(db) -> None:
 
 # Upgrade steps (upgrade.py, CORE-38): STEPS[n](db) takes a database from schema n to n + 1; each must be idempotent (a crash
 # mid-step runs it again). Never edit a released step: add one.
-STEPS = [_indexes_v1]
+def _repo_v2(db) -> None:  # CORE-94: the board's docs and architecture notes (mirror.py)
+	from pymongo import ASCENDING  # noqa: PLC0415
+	db.ub_repo.create_index([("board", ASCENDING), ("path", ASCENDING)], unique=True)
+
+
+STEPS = [_indexes_v1, _repo_v2]
 SCHEMA = len(STEPS)
 
 
@@ -154,8 +160,10 @@ class MongoBackend:
 		# the lock document exists before anyone takes it ($expr, needed for the server-clock expiry, is not allowed in an upsert)
 		self.db.ub_locks.update_one({"_id": board}, {"$setOnInsert": {"holder": None, "until": datetime(1970, 1, 1, tzinfo=timezone.utc)}}, upsert=True)
 
-	def project_root(self) -> Path | None:
-		return None
+	def project_root(self) -> Path:
+		"""No repo: the board's docs and architecture notes are stored here (ub_repo), read through a local mirror (CORE-94)."""
+		from . import mirror  # noqa: PLC0415
+		return mirror.root(self)
 
 	# ---------- the board lock + the transaction ----------
 	def _state(self) -> list:
@@ -381,6 +389,28 @@ class MongoBackend:
 			s3.discard(d.get("loc"), strict=True)  # a bucket that refuses: the error rolls the delete back where transactions exist
 			return True
 
+	# ---------- the board's docs and architecture notes (mirror.py) ----------
+	def repo_stamp(self) -> tuple:
+		q = {"board": self.board}
+		top = self.db.ub_repo.find_one(q, {"ver": 1}, sort=[("ver", -1)], session=self._s)
+		return self.db.ub_repo.count_documents(q, session=self._s), (top["ver"] if top else 0)
+
+	def repo_list(self) -> dict[str, int]:
+		return {d["path"]: d["ver"] for d in self.db.ub_repo.find({"board": self.board}, {"_id": 0, "path": 1, "ver": 1}, session=self._s)}
+
+	def repo_read(self, paths: list[str]) -> dict[str, bytes]:
+		return {d["path"]: bytes(d["data"]) for d in self.db.ub_repo.find({"board": self.board, "path": {"$in": list(paths)}}, {"_id": 0, "path": 1, "data": 1}, session=self._s)}
+
+	def repo_write(self, path: str, data: bytes) -> None:
+		with self._tx():
+			v = self._bump()
+			self.db.ub_repo.update_one({"board": self.board, "path": path}, {"$set": {"data": data, "ver": v}}, upsert=True, session=self._s)
+
+	def repo_delete(self, path: str) -> None:
+		with self._tx():
+			self.db.ub_repo.delete_one({"board": self.board, "path": path}, session=self._s)
+			self._bump()
+
 	# ---------- small runtime documents ----------
 	def get_doc(self, name: str) -> dict:
 		d = self.db.ub_docs.find_one({"board": self.board, "name": name}, {"d": 1}, session=self._s)
@@ -421,7 +451,7 @@ class MongoBackend:
 		"""Delete the board and everything it has (in one transaction where the server has them)."""
 		with self._tx():
 			locs = [d["loc"] for d in self.db.ub_files.find({"board": self.board, "loc": {"$type": "string"}}, {"loc": 1}, session=self._s)]
-			for c in ("ub_tickets", "ub_claims", "ub_events", "ub_files", "ub_docs"):
+			for c in ("ub_tickets", "ub_claims", "ub_events", "ub_files", "ub_docs", "ub_repo"):
 				self.db[c].delete_many({"board": self.board}, session=self._s)
 			self.db.ub_boards.delete_one({"_id": self.board}, session=self._s)
 		self.db.ub_locks.delete_one({"_id": self.board})
@@ -429,6 +459,8 @@ class MongoBackend:
 			s3.discard(loc)
 		for ck in [k for k in _CACHE if k[0] == self.key]:
 			_CACHE.pop(ck, None)
+		from . import mirror  # noqa: PLC0415
+		mirror.forget(self)
 
 
 def boards(url: str) -> list[str]:
