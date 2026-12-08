@@ -222,6 +222,10 @@ class DoneOnMergeTest(unittest.TestCase):
 		self.forge.prs[3] = {"state": "open", "merged": False}
 		self.finish("A-3", [url(3)])
 		self.assertNotIn("warnings", self.s.approve("A-3", "Omri"))  # nothing in the cache about it: no warning
+		self.s.create({"title": "no summary"}, tid="A-4")  # done by hand with no result: both warnings, the PR one too
+		self.s.backend.put_doc("prs", {**self.s.backend.get_doc("prs"), "A-4": {"state": "open", "number": 4, "forge": "github"}})
+		w = self.s.update("A-4", {"status": "done"}, by="Omri")["warnings"]
+		self.assertEqual((len(w), "PR #4 is still open" in w[1]), (2, True), w)
 
 	def test_complete_warns_about_a_branch_with_no_pr(self):  # fix 8
 		for tid in ("A-1", "A-2"):

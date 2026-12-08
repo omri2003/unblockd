@@ -1793,9 +1793,9 @@ class Store:
 			who = agent or (str(by).strip() if by and str(by).strip() else "human")
 			self._log("done", t["id"], who)  # who moved it (CORE-68)
 			self._roll_up(t["id"])
-			if not (t.get("result") or {}).get("summary"):
-				return {**self.get(t["id"]), "warnings": [_NO_REPORT.format(id=t["id"])]}
 			open_pr = self._open_pr_warning(t["id"], who)
+			if not (t.get("result") or {}).get("summary"):
+				return {**self.get(t["id"]), "warnings": [_NO_REPORT.format(id=t["id"])] + open_pr}
 		got = self.get(t["id"])
 		return {**got, "warnings": w} if (w := open_pr + self.unroutable(got)) else got
 
