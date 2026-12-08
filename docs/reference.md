@@ -152,6 +152,10 @@ complete(id, agent, summary)   or   release(id, agent, reason)
   `complete` take the claim back for that same worker when the activity log shows its claim expired and nothing happened since
   (no other claim, release, complete, question) and the ticket is still claimable: a 20-minute test run then completing works.
   Otherwise they refuse with `you no longer hold X ... and it can't be taken back: <why>`.
+  When another worker claimed it in between, every call from the lapsed worker says `you no longer hold X: your claim expired ...
+  and <holder> has claimed it since. Stop working on it: add_note(X) what you found ...` (AI-22; refusals for heartbeat / complete,
+  a warning on add_note). The expiry note and the `expired` event (so `previous_attempts[].note`) end with
+  `its last heartbeat said: <note>`: what the silent worker was doing, for the next one.
 - **Workers are told what failed before**: a claim result (`claim_next`, `claim_ticket`, CLI `claim`, `POST claim`) also has
   `lease_minutes`, `expires_at` and `previous_attempts`: up to 5 `{agent, outcome: expired|released|rejected, at, note}`, newest first, read from the activity log.
 - Moving a claimed ticket off *doing* by hand ends the claim.

@@ -2110,13 +2110,15 @@ class Store:
 						continue
 					t = self.backend.read(tid)
 					mins = _fmt_min(self.lease_minutes(c.get("profile")))
+					last = " ".join((c.get("note") or "").split())  # AI-22: what the silent worker last said it was doing, for the next one
+					said = f"; its last heartbeat said: {last}" if last else ""
 					if t is not None:
 						if t.get("status") == "doing":
 							t["status"] = "todo"
 							t["updated"] = date.today().isoformat()
-							_append_note(t, c["agent"], f"claim by {c['agent']} expired (no heartbeat for {mins} min)", strict=False, kind="expired")
+							_append_note(t, c["agent"], f"claim by {c['agent']} expired (no heartbeat for {mins} min){said}", strict=False, kind="expired")
 							self._write(t)
-					self._log("expired", tid, c["agent"], f"no heartbeat for {mins} min; back to todo")
+					self._log("expired", tid, c["agent"], f"no heartbeat for {mins} min; back to todo{said}")
 				self._save_claims(cur)
 			self._locked(sweep)
 			claims = self._claims()
@@ -2724,6 +2726,18 @@ class Store:
 				return None
 		return None
 
+	def _lost_to(self, tid: str, agent: str, c: dict) -> str | None:
+		"""AI-22: when `agent`'s own claim on tid expired and the live claim `c` of another worker came after it, the message that says
+		so (WORK_LOOP: `you no longer hold` = stop); else None. Newest first, the first event of `agent` that starts or ends its claim."""
+		for e in self.activity(tid, limit=1_000_000):
+			if e["agent"] == agent and e["event"] in ("expired", "claim", "release", "complete", "question", "dropped", "rejected"):
+				if e["event"] != "expired":
+					return None
+				return (f"you no longer hold {tid}: your claim expired (no heartbeat for {_fmt_min(self.lease_minutes(self.profile_of(agent)))} min) "
+				        f"and {c['agent']} has claimed it since. Stop working on it: add_note({tid}) what you found so {c['agent']} gets it, "
+				        "then claim_next")
+		return None
+
 	def lease_status(self, tid: str, agent: str | None) -> dict:
 		"""What a reply to `agent` about tid adds: {lease_left_s} while it holds the live claim (plus a warning under LEASE_WARN_S),
 		a warning when its claim lapsed or someone else holds it, nothing for a caller with no claim history (a human)."""
@@ -2736,7 +2750,7 @@ class Store:
 			warn = [f"your lease on {tid} ends in {left} s: call heartbeat now, or the ticket goes back to todo"] if left < LEASE_WARN_S else []
 			return {"lease_left_s": left, "expires_at": _iso(exp), **({"warnings": warn} if warn else {})}
 		if c:
-			return {"warnings": [f"you don't hold {tid}: {c['agent']} does"]}
+			return {"warnings": [self._lost_to(tid, agent, c) or f"you don't hold {tid}: {c['agent']} does"]}
 		if self._lapsed(tid, agent):
 			return {"warnings": [f"you no longer hold {tid}: your claim expired (no heartbeat for {_fmt_min(self.lease_minutes(self.profile_of(agent)))} min). "
 			                     "heartbeat or complete takes it back while nobody else has claimed it"]}
@@ -2780,7 +2794,7 @@ class Store:
 				                  f"and it can't be taken back: {why}")
 			raise TicketError(f"{tid} isn't claimed (or the claim expired): claim it again")
 		if c["agent"] != agent:
-			raise TicketError(f"{tid} is claimed by {c['agent']}, not {agent}")
+			raise TicketError(self._lost_to(tid, agent, c) or f"{tid} is claimed by {c['agent']}, not {agent}")
 		if principal and c.get("principal") and c["principal"] != principal:  # same worker name, another human's worker
 			raise TicketError(f"{tid} is claimed by {agent} for {c['principal']}, not for {principal}")
 		if session and c.get("session") and c["session"] != session:  # both sides named one, and they differ: two live workers, one name
