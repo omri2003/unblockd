@@ -1574,6 +1574,7 @@ function card(t){
   const onp=BV.mode==='paths'&&!BV.M.has(t.id),dm=BV.mode==='dim'&&!BV.M.has(t.id),fu=foldUi(t);
   if(s==='pending') why=t.proposed_by?`<span class="why park">Proposal by ${esc(t.proposed_by)}</span>`:t.open_blockers.length?`<span class="why">${LOCK}Blocked by ${esc(t.open_blockers.join(', '))}</span>`:t.waiting_on?(t.asked_by?`<span class="why">${esc(t.asked_by)} asks</span>`:`<span class="why park">Parked: ${esc(t.waiting_on)}</span>`):'';
   else if(s==='doing'&&t.open_blockers.length) why=`<span class="why">Needs ${esc(t.open_blockers.join(', '))}</span>`;
+  else if(apv(t)) why=apvWhy(t);
   else if(partsDone(t)) why=`<span class="why pdn">✓ All ${t.progress.total} parts done · close it?</span>`; // UI-101: the drawer has the Close it button
   const openBlocks=t.unblocks||0;
   const meta=[t.pillar?`<span>${esc(pname(t.pillar))}</span>`:'',openBlocks&&s!=='done'?`<span class="unb" title="${openBlocks} open ticket${openBlocks>1?'s':''} wait${openBlocks>1?'':'s'} on this one, directly or down the chain">${ULOCK}${openBlocks} waiting on it</span>`:'', // UI-110 (owner pick: design D)
@@ -1608,6 +1609,9 @@ async function bulk(field,val){ // ONE request for the whole selection (PATCH ti
 }
 document.addEventListener('change',e=>{const f=e.target.dataset?.bulk,v=e.target.value.trim();if(f&&v)bulk(f,v);});
 const SKEY={'1':'todo','2':'doing','3':'review','4':'done',x:'done'}; // UI-7: status keys (the drawer's status buttons name them)
+const apv=t=>t.status==='review'&&!!t.result?.approved_by&&!!t.result?.merge; // CORE-102: approved, waiting for its PR / branch to merge (still review: dependents wait)
+const mergeTxt=m=>{const p=/\/pull\/(\d+)/.exec(m?.pr||'')||/\/-\/merge_requests\/(\d+)/.exec(m?.pr||'');return m?.pr?(p?(p[0].includes('pull')?'PR #':'MR !')+p[1]:m.pr):(m?.branches||[]).length===1?'branch '+m.branches[0].name:'branches '+(m?.branches||[]).map(b=>b.name).join(', ');}; // as store._merge_text
+const apvWhy=t=>`<span class="why park" title="${esc('Approved by '+t.result.approved_by+'; moves to Done when '+mergeTxt(t.result.merge)+' is merged')}">Approved, waiting for merge</span>`;
 const mvMenu=t=>`<details class="mv"><summary aria-label="Move ${esc(t.id)} to another column">Move to ▸</summary><div class="mvm">${COLS.filter(([k])=>k!==(onBr(t).length?'doing':t.status)&&k!=='pending').map(([k,n])=>`<button type="button" data-moveto="${k}" data-id="${esc(t.id)}">${n}</button>`).join('')}</div></details>`;
 const ord=t=>[t.pillar?PILLARS.indexOf(t.pillar):9, prioIdx(t.priority)];
 function cmp(a,b){const x=ord(a),y=ord(b);for(let i=0;i<x.length;i++)if(x[i]!==y[i])return x[i]-y[i];return 0;}
@@ -1865,7 +1869,13 @@ async function submitNeeds(f){ // panel + drawer forms: POST <board>/tickets/<id
   catch(er){ toast(er.message,{err:1}); }
 }
 async function approveTicket(bd,id){ // POST approve (records who); Undo = one PATCH back to review, which drops the approver
-  try{ await jf(`/api/b/${bd}/tickets/${id}/approve`,'POST',by()); await refreshAfter(bd); toast(`Approved: ${id}`,{undo:()=>nPatch(bd,id,{status:'review'},{status:'done'},`${id} back in review`)}); }
+  try{ const t=await jf(`/api/b/${bd}/tickets/${id}/approve`,'POST',by()); await refreshAfter(bd);
+    if(apv(t)) return toast(`Approved: ${id}. It moves to Done when ${mergeTxt(t.result.merge)} is merged.`,{undo:()=>unapprove(bd,id)}); // CORE-102: approved is not done
+    toast(`Approved: ${id}`,{undo:()=>nPatch(bd,id,{status:'review'},{status:'done'},`${id} back in review`)}); }
+  catch(er){ toast(er.message,{err:1}); }
+}
+async function unapprove(bd,id){ // withdraw an approval that still waits for its merge: back in Needs you
+  try{ await jf(`/api/b/${bd}/tickets/${id}/approve`,'POST',{undo:true,...by()}); await refreshAfter(bd); if(openId===id&&!$('drawer').hidden) showTicket(id,true); toast(`${id}: approval withdrawn, back in review`); }
   catch(er){ toast(er.message,{err:1}); }
 }
 async function dismissNotes(bd,id,ns,undo){ // a person read the late notes and nothing needs doing; Undo lists them again
@@ -2276,6 +2286,7 @@ function lwhy(t){ // the card's reason line, as plain words
   const s=t.effective_status;
   if(s==='pending') return t.proposed_by?'Proposal by '+t.proposed_by:t.open_blockers.length?'Blocked by '+t.open_blockers.join(', '):t.waiting_on?(t.asked_by?'Question from '+t.asked_by:'Parked: '+t.waiting_on):'';
   if(t.claim) return t.claim.agent+(t.claim.principal?' for '+t.claim.principal:'');
+  if(apv(t)) return 'Approved, waiting for '+mergeTxt(t.result.merge)+' to merge';
   if(onBr(t).length) return 'On branch '+onBr(t)[0].name;
   if(s==='done') return t.unreported?'Finished without a summary':''; // CORE-83: the List layout carries the Done card's mark
   return t.unblocks?'Unblocks '+t.unblocks:'';
@@ -2460,7 +2471,7 @@ function showTicket(id,refresh){
   const t=BY.get(id); if(!t) return; openId=id; editing=false; if(SPLIT&&SPLIT!==id) SPLIT=null;
   if(location.hash!=='#'+id) history.replaceState(null,'','#'+id);
   const s=t.effective_status,DB=`data-board="${esc(curBoard())}" data-id="${esc(t.id)}"`;
-  const why=s==='pending'?(t.proposed_by?`Proposal by ${t.proposed_by}`:t.open_blockers.length?`Blocked by ${t.open_blockers.join(', ')}`:t.waiting_on?(t.asked_by?`${t.asked_by} asks`:`Parked: ${t.waiting_on}`):''):onBr(t).length?`On branch ${onBr(t)[0].name}, not claimed here`:'';
+  const why=s==='pending'?(t.proposed_by?`Proposal by ${t.proposed_by}`:t.open_blockers.length?`Blocked by ${t.open_blockers.join(', ')}`:t.waiting_on?(t.asked_by?`${t.asked_by} asks`:`Parked: ${t.waiting_on}`):''):apv(t)?`Approved by ${t.result.approved_by}, waiting for ${mergeTxt(t.result.merge)} to merge`:onBr(t).length?`On branch ${onBr(t)[0].name}, not claimed here`:'';
   const ms=mentions(t), dw=((t.done_when||[]).length?`<h3>Done when</h3><ul class="dw">${t.done_when.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>`:'')+glHtml(t.guidelines,'h3');
   const par=t.parent&&BY.get(t.parent), noBody=!String(t.body||'').trim(),
   dm=[ // structured Details (UI-51): one label / value row per field that is set
@@ -2487,7 +2498,7 @@ function showTicket(id,refresh){
     ${t.waiting_on&&!t.asked_by?`<h3>Parked</h3><p class="nd-q">${esc(t.waiting_on)}</p><button type="button" class="btn sm" data-resume="${esc(t.id)}">Clear / resume</button>`:''}
     ${t.waiting_on&&t.asked_by?qsHtml(t):''}
     ${t.status==='done'&&lateFor(curBoard(),t.id).length?`${lateHtml(lateFor(curBoard(),t.id),'','h3')}<div class="nd-f">${lateBtns(lateFor(curBoard(),t.id),DB)}</div>`:''}
-    ${t.status==='review'?`${lateHtml(lateFor(curBoard(),t.id),t.result?.by||'the agent','h3')}<h3>Result, for review</h3>${resultHtml(t.result,0,NEEDS.find(g=>g.id===curBoard())?.items.find(i=>i.id===t.id)?.pr)||'<p class="none">No result recorded.</p>'}${dw}${reviewForm('r:'+curBoard()+'/'+t.id,DB,'textarea')}`:t.status==='done'&&t.result?`<h3>Result</h3>${resultHtml(t.result,1)}${dw}`:t.status==='done'&&t.unreported?`<h3>Result</h3><div class="rbox unrep"><p class="rnv"><b>Finished without a summary.</b> It was moved to Done by hand, so nothing says what changed or how it was checked. Add that for whoever reads this next.</p><form class="nd-f" data-nform="report" ${DB}>${draftField('rp:'+curBoard()+'/'+t.id,'','What changed, and how it was checked…','textarea')}<button class="btn sm" type="submit">Add summary</button></form></div>${dw}`:pcueHtml(t)+dw}
+    ${t.status==='review'?`${lateHtml(lateFor(curBoard(),t.id),t.result?.by||'the agent','h3')}<h3>Result, for review</h3>${resultHtml(t.result,0,NEEDS.find(g=>g.id===curBoard())?.items.find(i=>i.id===t.id)?.pr)||'<p class="none">No result recorded.</p>'}${dw}${apv(t)?`<p class="hint apvw">Approved by ${esc(t.result.approved_by)}. It moves to Done when ${esc(mergeTxt(t.result.merge))} is merged; until then the tickets it blocks wait. <button type="button" class="btn ghost sm" data-unapprove ${DB}>Withdraw approval</button></p>`:reviewForm('r:'+curBoard()+'/'+t.id,DB,'textarea')}`:t.status==='done'&&t.result?`<h3>Result</h3>${resultHtml(t.result,1)}${dw}`:t.status==='done'&&t.unreported?`<h3>Result</h3><div class="rbox unrep"><p class="rnv"><b>Finished without a summary.</b> It was moved to Done by hand, so nothing says what changed or how it was checked. Add that for whoever reads this next.</p><form class="nd-f" data-nform="report" ${DB}>${draftField('rp:'+curBoard()+'/'+t.id,'','What changed, and how it was checked…','textarea')}<button class="btn sm" type="submit">Add summary</button></form></div>${dw}`:pcueHtml(t)+dw}
     ${noBody?'':`<h3>Details</h3><div class="body">${bodyHtml(t.body)}</div>`}${emptyRow(t,noBody)}
     ${t.waiting_on&&t.asked_by?'':qsHtml(t)}${notesHtml(t)}
     ${partsHtml(t)}
@@ -2690,6 +2701,7 @@ document.addEventListener('click',async e=>{
   if(g('[data-split]')){closeMenus();SPLIT=openId;SPLITD={text:'',seq:false};showTicket(openId,true);$('sp-t')?.focus();$('splitForm')?.scrollIntoView({block:'nearest'});return;}
   if(b=g('[data-accept]')){acceptTicket(b.dataset.board,b.dataset.id);return;}
   if(b=g('[data-approve]')){approveTicket(b.dataset.board,b.dataset.id);return;}
+  if(b=g('[data-unapprove]')){unapprove(b.dataset.board,b.dataset.id);return;}
   if(b=g('[data-clearneeds]')){const old=(NEEDS.find(x=>x.id===b.dataset.board)?.items.find(x=>x.id===b.dataset.id)||{}).needs||[];nPatch(b.dataset.board,b.dataset.id,{needs:[]},{needs:old},`${b.dataset.id}: missing tool cleared`);return;}
   if(b=g('[data-reopen]')){nPatch(b.dataset.board,b.dataset.id,{status:'todo'},{status:'done'},`${b.dataset.id} reopened: back in To do, the note goes to the next worker`);return;}
   if(b=g('[data-dismissnotes]')){dismissNotes(b.dataset.board,b.dataset.id,b.dataset.dismissnotes.split(',').map(Number));return;}

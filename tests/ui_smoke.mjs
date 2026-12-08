@@ -1414,7 +1414,9 @@ try {
 		await page.fill(`${rrow} textarea`, '');
 		await page.click(`${rrow} [data-approve]`);
 		await page.waitForFunction((k) => !document.querySelector(`#npList .nr[data-key="${k}"]`), `${boardId}/${rid}`);
-		ok(await page.locator('.col.done .card:has-text("review me")').count(), `[${tag}] approved ticket should be in Done`);
+		await page.waitForFunction(() => /Approved, waiting for merge/.test(document.querySelector('.col.review .card')?.textContent || ''), null, { timeout: 8000 }).catch(() => ok(false, `[${tag}] CORE-102: approved work with an unmerged PR (pull/1) should stay in Review, "Approved, waiting for merge"`));
+		cli('update', rid, '--json', '{"status":"done"}'); await refresh(); // the merge, as the GitHub sync would do it
+		await page.waitForFunction(() => [...document.querySelectorAll('.col.done .card')].some((c) => c.textContent.includes('review me')), null, { timeout: 8000 }).catch(() => ok(false, `[${tag}] approved ticket should be in Done once merged`));
 		{ // UI-79: a done ticket opens on its outcome: Result (summary first, folded past ~600 chars, NOT verified as its own line) above Details
 			const fid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'finished with a long summary', '--json', '{"owner":"Claude","body":"The brief."}')).id;
 			cli('claim', '--agent', 'backend-1', '--id', fid);
@@ -1487,6 +1489,20 @@ try {
 			for (let n = 0; n < 50 && (await st(xid)).status !== 'todo'; n++) await page.waitForTimeout(100);
 			ok((await st(xid)).notes.some((n) => n.kind === 'rejected' && n.text === 'needs tests'), `[${tag}] Reject from the drawer: back to To do with the reason in the body`);
 			cli('delete', aid); cli('delete', xid);
+			{ // CORE-102: approving work whose PR is not merged keeps it in Review, "Approved, waiting for merge", with no Approve verb; Withdraw approval puts it back
+				const wid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'merge me', '--json', '{"owner":"Claude"}')).id; cli('claim', '--agent', 'backend-1', '--id', wid);
+				cli('complete', wid, '--agent', 'backend-1', '--summary', 'done it', '--ref', 'https://github.com/example/demo/pull/9'); cli('update', wid, '--json', '{"status":"review"}');
+				await open(wid); await page.click('#drawer [data-approve]');
+				await page.waitForFunction((i) => /Approved, waiting for merge/.test(document.querySelector(`.col.review [data-open="${i}"]`)?.textContent || ''), wid, { timeout: 8000 }).catch(() => ok(false, `[${tag}] CORE-102: the approved card should say "Approved, waiting for merge"`));
+				const w = await st(wid); ok(w.status === 'review' && w.result.approved_by && /pull\/9$/.test(w.result.merge.pr), `[${tag}] CORE-102: approved with an unmerged PR stays in review: ${w.status}`);
+				ok(!(await page.locator(`.cw:has([data-open="${wid}"]) [data-verb]`).count()), `[${tag}] CORE-102: an approved card has no Approve verb`);
+				await page.keyboard.press('Escape'); await page.evaluate((i) => document.querySelector(`[data-open="${i}"]`).click(), wid);
+				await visible('#drawer [data-unapprove]', 'CORE-102: Withdraw approval in the drawer'); await noOverflow('approved, waiting for merge');
+				await page.click('#drawer [data-unapprove]');
+				for (let n = 0; n < 50 && (await st(wid)).result.approved_by; n++) await page.waitForTimeout(100);
+				ok(!(await st(wid)).result.approved_by && (await st(wid)).status === 'review', `[${tag}] CORE-102: Withdraw approval puts it back in review, unapproved`);
+				cli('delete', wid);
+			}
 			await page.keyboard.press('Escape'); await page.keyboard.press('i'); await visible('#npanel .none:not([hidden])', 'panel back, empty (this board is done)');
 		}
 		await page.waitForFunction(() => document.getElementById('needsBadge').hidden); // this board is clear

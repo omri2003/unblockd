@@ -20,7 +20,7 @@ POST   tickets                           {"prefix": "BUG", ...fields}  or  {"id"
 POST   tickets/hints                     {title?, body?, done_when?, docs?, touches?, components?, pillar?, prefix?, id?}  nothing written: what create / update would add -> {"similar"?: [{id, title, status, words, touches}], "suggested_touches"?: [paths], "docs_checked"?: [{path, kind, error?}], "suggested_components"?: [keys]}
 POST   tickets/batch                     {"tickets": [{prefix|id, ...fields}, ...], "agent"?}  up to 50, all or nothing; blocked_by / parent may say "#N" (the Nth item) -> {"tickets", "ids": {"#1": id}, "warnings"?}
 POST   tickets/<id>/accept               {"by"?}  accept an agent's proposal (400 unless proposed_by is set)
-POST   tickets/<id>/approve              {"by"?}  review -> done, recording result.approved_by / approved_at (400 unless status is review; not the completer, not a worker)
+POST   tickets/<id>/approve              {"by"?, "undo"?}  review -> done, recording result.approved_by / approved_at (400 unless status is review; not the completer, not a worker); unmerged PR / branch: stays review with result.merge until the merge (CORE-102); undo = withdraw such an approval
 PATCH  tickets/<id>                      {...fields to change, "by"?}; If-Match: <rev> (optional) = 409 if the ticket was written since you read it; to done with no result = `warnings` (finish with complete)
 POST   tickets/<id>/report               {"by"?, "summary", "files"?, "refs"?}  a person adds the summary a done ticket was closed without (400 unless done with no summary)
 DELETE tickets/<id>                      ?agent= (holder rule), ?reason= (a human rejecting a proposal; logged)
@@ -497,7 +497,7 @@ class Handler(BaseHTTPRequestHandler):
 				if rest[2] == "accept":
 					return self._send(200, store.accept(rest[1], by))
 				if rest[2] == "approve":
-					return self._send(200, store.approve(rest[1], by))
+					return self._send(200, store.approve(rest[1], by, undo=bool(b.get("undo"))))
 				return self._send(200, store.answer(rest[1], by, b.get("text")) if rest[2] == "answer" else store.reject(rest[1], by, b.get("reason")))
 			if method == "POST" and len(rest) == 3 and rest[0] == "tickets" and rest[2] == "dismiss":
 				b = self._body()

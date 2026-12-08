@@ -26,7 +26,7 @@
     python -m unblockd.cli create --prefix BUG --title "..." [--component KEY]... [--guideline TEXT]... [--skill NAME]... [--mcp NAME]... [--json '{"priority": "P1", ...}'] [--agent A]   # --agent: strict schema, may park as a proposal
     python -m unblockd.cli create-many --file plan.json|- [--agent A]   # a JSON array, all or nothing; blocked_by / parent may say "#N" = the Nth item
     python -m unblockd.cli accept ID [--by NAME]   # a human accepts an agent's proposal
-    python -m unblockd.cli approve ID [--by NAME]  # a human approves work in review: done, with the approver recorded
+    python -m unblockd.cli approve ID [--by NAME] [--undo]  # a human approves work in review: done, with the approver recorded (unmerged PR / branch: approved, done on merge)
     python -m unblockd.cli report ID "summary" [--by NAME] [--file PATH]... [--ref URL]...   # a person adds the summary a done ticket was closed without
     python -m unblockd.cli update ID [--rev N] [--json '{"status": "done"}'] [--component KEY]... [--guideline TEXT]... [--skill NAME]... [--mcp NAME]... [--agent A]   # --component SETS the ticket's components (the board's architecture notes)
     python -m unblockd.cli update-many --file changes.json|- [--agent A]   # [{"id": "UI-12", "changes": {...}}, ...], all or nothing
@@ -199,7 +199,7 @@ class Remote:
 	def create_many(self, items, agent=None): return self._call("POST", "/tickets/batch", {"tickets": items, **({"agent": agent} if agent else {})})
 	def hints(self, data, tid=None): return self._call("POST", "/tickets/hints", {**data, **({"id": tid} if tid else {})})
 	def accept(self, tid, by): return self._call("POST", f"/tickets/{tid}/accept", {"by": by})
-	def approve(self, tid, by): return self._call("POST", f"/tickets/{tid}/approve", {"by": by})
+	def approve(self, tid, by, undo=False): return self._call("POST", f"/tickets/{tid}/approve", {"by": by, **({"undo": True} if undo else {})})
 	def update(self, tid, changes, agent=None, by=None, expected_rev=None):
 		return self._call("PATCH", f"/tickets/{tid}", {**changes, **({"agent": agent} if agent else {}), **({"by": by} if by else {})},
 		                  headers={"If-Match": str(expected_rev)} if expected_rev is not None else None)
@@ -515,6 +515,8 @@ def main(argv: list[str] | None = None) -> int:
 		if name not in ("accept", "approve"):
 			x.add_argument("text")
 		x.add_argument("--by", default="human")
+		if name == "approve":
+			x.add_argument("--undo", action="store_true", help="withdraw an approval that still waits for its merge")
 	am = sub.add_parser("agents-md", help="print the short block for a project's CLAUDE.md / AGENTS.md that tells every agent session to claim, heartbeat and complete")
 	am.add_argument("--board", help="board id to name (default: the board's own id)")
 	am.add_argument("--write", metavar="FILE", help="append the block to FILE between markers (refused when they are already there; the rest of FILE is untouched)")
@@ -696,7 +698,7 @@ def main(argv: list[str] | None = None) -> int:
 		elif a.cmd == "accept":
 			out = s.accept(a.id, a.by)
 		elif a.cmd == "approve":
-			out = s.approve(a.id, a.by)
+			out = s.approve(a.id, a.by, undo=a.undo)
 		elif a.cmd == "dismiss":
 			out = s.dismiss_notes(a.id, a.by, a.notes, undo=a.undo)
 		elif a.cmd == "delete":

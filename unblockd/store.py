@@ -125,6 +125,8 @@ DIGEST_SECTIONS = (("review", "Ready for review"), ("stuck", "Stuck"), ("finishe
 DIGEST_EVENTS = 20_000
 PRIO_WEIGHT = {"P0": 8, "P1": 4, "P2": 2, "P3": 1, None: 1}
 BRANCH_DAYS = 14  # a linked branch with no commit for this long is still listed, but no longer reads as work in progress
+PR_URL = re.compile(r"^https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)/?$")  # the PR github.py syncs; approved work with one waits for its merge (CORE-102)
+MR_URL = re.compile(r"^https://[^/\s]+/(?:[\w.-]+/)+[\w.-]+/-/merge_requests/(\d+)/?$")  # a GitLab merge request (gitlab.py syncs those under UNBLOCKD_GITLAB_URL): approved work waits for it the same way
 
 # The derived board per connector (its key), shared by every Store on it (the web server builds one per request). Re-derived
 # only when the connector's version (tickets, claims, attachments), the date or the config changed. Never written back.
@@ -190,7 +192,7 @@ FIELDS = {
 }
 
 
-RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified", "evidence"}  # evidence = before / after image pairs (AI-72)  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
+RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified", "evidence", "merge"}  # merge = what approved work waits for: {pr} | {branches}, merged_at / merged_by once merged (CORE-102)  # evidence = before / after image pairs (AI-72)  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
 CLOSES_MAX = 20  # tickets one complete(closes=) may close (AI-57)
 USAGE_KEYS = {"input", "output", "cache_read", "cache_write", "model", "source", "from", "to"}  # complete(usage=) (AI-65)
 USAGE_COUNTERS = ("input", "output", "cache_read", "cache_write")
@@ -605,6 +607,16 @@ def _check_schema(sc) -> None:
 		raise bad("tags must be a list of lowercase tags like bug")
 	if not isinstance(sc.get("body_template", ""), str):
 		raise bad("body_template must be text")
+
+
+def _merge_text(m: dict) -> str:
+	"""result.merge in words: "PR #12" or "branch ui/x" (CORE-102)."""
+	if m.get("pr"):
+		if (g := PR_URL.match(m["pr"])):
+			return f"PR #{g.group(3)}"
+		return f"MR !{g.group(1)}" if (g := MR_URL.match(m["pr"])) else m["pr"]
+	names = [b.get("name") for b in m.get("branches") or []]
+	return ("branch " if len(names) == 1 else "branches ") + ", ".join(names)
 
 
 class Store:
@@ -1504,10 +1516,10 @@ class Store:
 
 	def is_agent(self, name: str, tid: str | None = None) -> bool:
 		"""Is this author a worker rather than a person? A name that resolves to a profile, an agent owner, the holder of
-		tid's live claim, or a service (github, gitlab). Everyone else (Omri, human, anyone typing in the web board) is a person."""
+		tid's live claim, or a service (github, gitlab, git: branches.py's merge note). Everyone else (Omri, human, anyone typing in the web board) is a person."""
 		agents = {o["name"] for o in self.config["owners"] if o.get("kind") == "agent"}
 		held = self._claims().get(tid, {}).get("agent") if tid else None
-		return bool(self.profile_of(name)) or name in agents or name == held or name in ("github", "gitlab")
+		return bool(self.profile_of(name)) or name in agents or name == held or name in ("github", "gitlab", "git")
 
 	@staticmethod
 	def lean_notes(notes: list[dict]) -> tuple[list[dict], int]:
@@ -2992,6 +3004,8 @@ class Store:
 					continue
 				kind, at = "late_note", late[-1].get("at")  # a person wrote on finished work: reopen it or dismiss the note
 			elif t["status"] == "review":
+				if self.waiting_merge(t):  # approved, waits for its merge (CORE-102): nothing left to decide here
+					continue
 				kind, at = "review", (t.get("result") or {}).get("at")
 			elif t.get("proposed_by"):
 				kind, at = "proposal", None
@@ -3422,9 +3436,36 @@ class Store:
 		self._locked(run)
 		return self.get(tid)
 
-	def approve(self, tid: str, by: str) -> dict:
-		"""A human approves work in review: status done, `result.approved_by` / `approved_at` (a plain update to done leaves them empty:
-		nobody approved), note "Approved by X", logs `approved`. Refused unless the status is review, for a worker, and for the completer."""
+	def merge_wait(self, t: dict) -> dict | None:
+		"""What approved work waits for before it is done (CORE-102; t = a decorated ticket): {"pr": url} = the first GitHub PR or GitLab MR in
+		result.refs (github.py moves it to done on merge), else {"branches": [{name, sha}]} = the unmerged branches branch evidence links
+		to it (by name, a ticket file or a commit subject) with a commit in the last BRANCH_DAYS (branches.py moves it to done when one
+		is merged into the default branch). None = nothing left to merge: approve moves it straight to done."""
+		pr = next((r for r in (t.get("result") or {}).get("refs") or [] if isinstance(r, str) and (PR_URL.match(r) or MR_URL.match(r))), None)
+		if pr:
+			return {"pr": pr}
+		today, br = date.today(), []
+		for b in t.get("branches") or []:
+			try:
+				fresh = (today - date.fromisoformat(str(b.get("at"))[:10])).days <= BRANCH_DAYS
+			except ValueError:
+				fresh = False
+			if b.get("active") or fresh:
+				br.append({"name": b.get("name"), "sha": b.get("sha")})
+		return {"branches": br} if br else None
+
+	@staticmethod
+	def waiting_merge(t: dict) -> bool:
+		"""Approved, waiting for its merge (CORE-102): still review (open: dependents stay blocked), out of Needs you."""
+		res = t.get("result") or {}
+		return t.get("status") == "review" and bool(res.get("approved_by")) and bool(res.get("merge"))
+
+	def approve(self, tid: str, by: str, undo: bool = False) -> dict:
+		"""A human approves work in review: `result.approved_by` / `approved_at` (a plain update to done leaves them empty: nobody
+		approved), note "Approved by X", logs `approved`. Work whose code is not merged yet (merge_wait: a github PR in result.refs or
+		an unmerged linked branch) stays in review, approved, with `result.merge` naming what it waits for; the merge moves it to done
+		(merged()). Nothing to merge: status done at once. Refused unless the status is review, for a worker, for the completer, and
+		for work already approved. undo=True withdraws an approval that is still waiting for its merge (the UI's Undo)."""
 		if not (isinstance(by, str) and by.strip()):
 			raise TicketError("approve needs `by`: who is approving")
 		self._human_only("approve", by)
@@ -3434,16 +3475,30 @@ class Store:
 			if raw.get("status") != "review":
 				raise TicketError(f"{tid} is {raw.get('status')}, not review: only a ticket waiting for review can be approved")
 			res = raw.get("result")  # none = moved to review by hand: the note and the log record the approver, no result is invented
+			if undo:
+				if not self.waiting_merge(raw):
+					raise TicketError(f"{tid} is not approved and waiting for its merge: nothing to undo")
+				raw["result"] = {k: v for k, v in res.items() if k not in ("approved_by", "approved_at", "merge")}
+				raw["updated"] = date.today().isoformat()
+				self._write(raw)
+				self._log("unapproved", tid, by, "")
+				return
 			if res and res.get("by") == by:
 				raise TicketError(f"{by} completed {tid} and can't approve it: someone else decides")
-			_append_note(raw, by, f"Approved by {by}", kind="approved", pinned=True)
+			if self.waiting_merge(raw):
+				raise TicketError(f"{tid} is already approved by {res['approved_by']} and waits for {_merge_text(res['merge'])} to merge")
+			wait = self.merge_wait({**raw, "branches": self._board().get(tid, {}).get("branches", [])}) if res else None
+			_append_note(raw, by, f"Approved by {by}" + (f"; waits for {_merge_text(wait)} to merge" if wait else ""), kind="approved", pinned=True)
 			if res:
-				raw["result"] = {**res, "approved_by": by, "approved_at": _now()}
+				raw["result"] = {**res, "approved_by": by, "approved_at": _now(), **({"merge": wait} if wait else {})}
 			res = res or {}
-			raw["status"], raw["done_at"], raw["updated"] = "done", _now(), date.today().isoformat()
+			if not wait:
+				raw["status"], raw["done_at"] = "done", _now()
+			raw["updated"] = date.today().isoformat()
 			self._write(raw)
 			self._log("approved", tid, by, res.get("summary", ""), res.get("principal"))
-			self._roll_up(tid)
+			if not wait:  # approved but waiting for its merge is not done yet: merged() rolls up then (CORE-102)
+				self._roll_up(tid)
 		self._locked(run)
 		return self.get(tid)
 
@@ -3478,6 +3533,24 @@ class Store:
 		par["result"], par["status"], par["updated"] = res, "review", date.today().isoformat()
 		self._write(par)
 		self._log("complete", pid, PARTS_BY, res["summary"].splitlines()[0])
+
+	def merged(self, tid: str, by: str, text: str) -> dict | None:
+		"""The code of a ticket in review was merged (github.py: its PR; branches.py: a linked branch reached the default branch):
+		status done, `result.merge.merged_at` / `merged_by` when it was waiting approved, note `text` by `by`, logs `done` (CORE-102).
+		Merge = approval for work nobody approved yet (github.py always did this). None = not in review any more (nothing done)."""
+		def run():
+			raw = self._fresh(tid)
+			if raw.get("status") != "review":
+				return False
+			if (res := raw.get("result")) and res.get("merge"):
+				raw["result"] = {**res, "merge": {**res["merge"], "merged_at": _now(), "merged_by": by}}
+			_append_note(raw, by, text)
+			raw["status"], raw["done_at"], raw["updated"] = "done", _now(), date.today().isoformat()
+			self._write(raw)
+			self._log("done", tid, by, text)
+			self._roll_up(tid)  # UI-101: its parent's last part done -> the parent goes to review, as approve() does
+			return True
+		return self.get(tid) if self._locked(run) else None
 
 	def reject(self, tid: str, by: str, reason: str) -> dict:
 		"""A human sends a ticket in review back: status todo, "Rejected: <reason>" appended as a note, logs `rejected`."""

@@ -523,7 +523,7 @@ def answer(id: str, by: str | None = None, text: str = "", board: str | None = N
 
 @tool
 def approve_ticket(id: str, by: str | None = None, board: str | None = None, agent: str | None = None) -> dict:
-	"""The human side of review: approve a ticket in review. It becomes done and records who approved (result.approved_by). Refused unless its status is review, for a worker, and for whoever completed it.
+	"""The human side of review: approve a ticket in review. It becomes done and records who approved (result.approved_by); work whose PR or branch is not merged yet stays in review, approved, until the merge (result.merge). Refused unless its status is review, for a worker, and for whoever completed it.
 	by = the human approving (agent= is accepted too)."""
 	return _ack(BOARDS.get(board).approve(id, _who(agent, by)))
 
