@@ -544,7 +544,15 @@ python -m unblockd.cli detach-image UI-12 drawer-light-1400.3f2a5c0e9b1d7a64.web
   EXIF data such as a phone photo's location. Without Pillow files are kept exactly as uploaded.
 - **Where**: see the `media` setting. Folder boards keep them in the git-ignored runtime folder by default (about 6 screenshots
   per UI ticket would otherwise grow every clone); database boards keep them like attachments (database or bucket).
-  `migrate` copies them under the same names, so evidence pairs still resolve after a move. Deleting a ticket deletes its images.
+  `migrate` copies them under the same names, so evidence pairs still resolve after a move (images in a `media: {"s3": ...}`
+  bucket stay in that bucket: migrate does not move bucket objects). Deleting a ticket deletes its images.
+- **Another PC** (CORE-104): images in the runtime folder live on the machine whose server took the upload; another person on
+  the SAME server sees them, a second clone with its own server does not. `"media": {"s3": "<connector>"}` (any board, folder
+  boards too; the connector is a bucket added with `system add-connector`, see Attachments in a bucket) sends new images to that
+  bucket (`<board>/<ID>/media/<name>`), so every clone and server with the connector sees them. Every ticket records its images in
+  its own file (`images`: `[{name, bytes, sha256, where: runtime | repo | s3:<connector>}]`, written by attach / detach only,
+  committed with the ticket), so a clone that lacks the bytes lists the image with `missing` = where it lives, `GET .../media/<name>`
+  answers 404 `stored on <where>, not here`, and the board shows that text in place of the picture.
 - **Served** at `GET /api/b/<board>/tickets/<id>/media/<name>` with the type read from the bytes again, `X-Content-Type-Options: nosniff`,
   `Content-Security-Policy: default-src 'none'; ...; sandbox`, `Content-Disposition: inline` and a private one-day cache when asked by its
   full name (which never means other bytes; by label: revalidated). Same token as the rest of `/api`.

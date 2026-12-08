@@ -68,6 +68,33 @@ def _repo(store) -> bool:
 	return store.config.get("media") == "repo"
 
 
+def where(store) -> str:
+	"""Where NEW images go (board setting media): "runtime" | "repo" | "s3:<connector>" (CORE-104: a bucket, any board)."""
+	m = store.config.get("media")
+	return f"s3:{m['s3']}" if isinstance(m, dict) else m
+
+
+def _board_key(store) -> str:
+	"""The board's name in bucket keys: a database board's key, else the config id, else its project folder's name."""
+	return getattr(store.backend, "board", None) or store.config.get("id") or store.dir.parent.name
+
+
+def _key(store, w: str, tid: str, name: str):
+	"""(bucket, object key) of an image in connector w's bucket: <prefix><board>/<ID>/media/<name>."""
+	from . import s3  # noqa: PLC0415 (only boards that use a bucket load it)
+	b = s3.bucket(w[3:])
+	return b, b.key(_board_key(store), tid, f"media/{name}")  # the same keys a database board's attachments bucket uses
+
+
+def where_text(store, tid: str, w: str) -> str:
+	"""Where an image lives, in words, for "stored on <where>, not here"."""
+	if w.startswith("s3:"):
+		return f"the bucket of connector {w[3:]}"
+	if w == "repo":
+		return f"tickets/media/{tid}/ in a checkout that has not been pulled here"
+	return "the server that took the upload"
+
+
 def pillow():
 	"""PIL.Image when Pillow is installed (extra [images]), else None."""
 	try:
@@ -144,8 +171,25 @@ def label(name: str) -> str:
 	return name.split(".", 1)[0]
 
 
-def _stored(store, tid: str) -> list[dict]:
-	return [m for m in store.backend.media_list(tid, repo=_repo(store)) if NAME_RE.match(m["name"])]
+def _stored(store, tid: str, raw: dict | None = None) -> list[dict]:
+	"""Every image of tid: [{name, bytes, where, here}]. The ticket's `images` record (committed with it, CORE-104) names each
+	upload and where it went; images on this server's own storage that the record lacks (uploaded before the record existed) are
+	added. here = this server can read it (a bucket counts as here; a runtime / repo file only when it is on this machine)."""
+	rec = [i for i in ((raw if raw is not None else store._fresh(tid)).get("images") or []) if NAME_RE.match(i.get("name", ""))]
+	ws = ("runtime", "repo") if store.dir is not None else ("runtime",)
+	local = {w: {m["name"]: m["bytes"] for m in store.backend.media_list(tid, repo=w == "repo")} for w in ws}
+	out, seen = [], set()
+	for i in rec:
+		w = i.get("where") or "runtime"
+		here = w.startswith("s3:") or i["name"] in local.get(w, {})
+		out.append({"name": i["name"], "bytes": i.get("bytes", 0), "where": w, "here": here})
+		seen.add(i["name"])
+	for w, ms in local.items():
+		for n, size in ms.items():
+			if n not in seen and NAME_RE.match(n):
+				out.append({"name": n, "bytes": size, "where": w, "here": True})
+				seen.add(n)
+	return out
 
 
 def resolve(store, tid: str, ref, have: list[dict] | None = None) -> str:
@@ -190,22 +234,30 @@ def add(store, tid: str, data: bytes, by: str | None = None, filename: str | Non
 	warn = _label_warnings(tid, lab)
 	repo = _repo(store)
 	key = f"{lab}.{sha[:16]}."
-	same = next((m for m in _stored(store, tid) if m["name"].startswith(key)), None)
+	same = next((m for m in _stored(store, tid) if m["name"].startswith(key) and m["here"]), None)
 	if same:
 		return _info(tid, same["name"], same["bytes"], sha, kind, len(data), converted=False, deduped=True, warnings=warn)
 	stored, skind, converted = shrink(data, kind)
 	name = key + skind
+	w = where(store)
 
 	def run():
-		now = store.backend.media_list(tid, repo=repo)  # again under the lock: two uploads at once count each other
-		hit = next((m for m in now if m["name"] == name), None)
+		raw = store._fresh(tid)
+		now = _stored(store, tid, raw)  # again under the lock: two uploads at once count each other
+		hit = next((m for m in now if m["name"] == name and m["here"]), None)
 		if hit:
 			return _info(tid, name, hit["bytes"], sha, kind, len(data), converted=converted, deduped=True, warnings=warn)
-		used = sum(m["bytes"] for m in now)
+		used = sum(m["bytes"] for m in now if m["name"] != name)
 		if used + len(stored) > per_ticket:
 			raise TicketError(f"{tid} already has {used / 2**20:.1f} MB of images and this one is {len(stored) / 2**20:.1f} MB; a ticket holds "
 			                  f"{store.config['ticket_media_mb']:g} MB (board setting ticket_media_mb): delete old ones (detach_image) first")
-		store.backend.media_put(tid, name, stored, repo=repo)
+		if w.startswith("s3:"):
+			b, k = _key(store, w, tid, name)
+			b.put(k, stored)  # first: a failed upload records nothing
+		else:
+			store.backend.media_put(tid, name, stored, repo=repo)
+		raw["images"] = [i for i in raw.get("images") or [] if i.get("name") != name] + [{"name": name, "bytes": len(stored), "sha256": sha, "where": w}]
+		store._write(raw)  # the record travels with the ticket (git, migrate): another checkout knows the image and where it is (CORE-104)
 		store._log("image", tid, by or None, f"add {name}")
 		if by:
 			store._keepalive(tid, by)  # an upload is work on the claim, like a note
@@ -229,10 +281,13 @@ def path(tid: str, name: str) -> str:
 
 
 def listing(store, tid: str) -> dict:
+	"""{ticket, images: [{name, label, type, bytes, path, where, missing?}], bytes, limit_bytes}. missing = where it is, in words,
+	for an image the ticket records but this server can't read (another machine's runtime folder, a checkout not pulled yet)."""
 	store.get(tid)
-	ms = store.backend.media_list(store._valid(tid), repo=_repo(store))
+	ms = _stored(store, store._valid(tid))
 	return {"ticket": tid, "images": [{"name": m["name"], "label": label(m["name"]), "type": TYPES[m["name"].rsplit(".", 1)[1]],
-	                                   "bytes": m["bytes"], "path": path(tid, m["name"])} for m in ms if NAME_RE.match(m["name"])],
+	                                   "bytes": m["bytes"], "path": path(tid, m["name"]), "where": m["where"],
+	                                   **({} if m["here"] else {"missing": where_text(store, tid, m["where"])})} for m in ms],
 	        "bytes": sum(m["bytes"] for m in ms), "limit_bytes": limits(store)[1]}
 
 
@@ -240,10 +295,17 @@ def read(store, tid: str, ref: str) -> tuple[bytes, str]:
 	"""(bytes, content type) of an image by name or label. The type comes from the bytes again, so a file swapped on disk is
 	never served as something else."""
 	tid = store._valid(tid)
-	name = resolve(store, tid, ref)
-	data = store.backend.media_get(tid, name, repo=_repo(store))
+	have = _stored(store, tid)
+	name = resolve(store, tid, ref, have=have)
+	m = next(x for x in have if x["name"] == name)
+	if m["where"].startswith("s3:"):
+		b, k = _key(store, m["where"], tid, name)
+		data = b.get(k)
+	else:
+		data = store.backend.media_get(tid, name, repo=m["where"] == "repo") if m["here"] else None
 	if data is None:
-		raise NotFound(f"{tid} has no image {ref}")
+		raise NotFound(f"{tid}/{name} is stored on {where_text(store, tid, m['where'])}, not here"
+		               + (' (its runtime folder: board setting media: {"s3": "<connector>"} shares images between machines)' if m["where"] == "runtime" else ""))
 	kind = sniff(data)
 	if kind is None:
 		raise TicketError(f"{tid}/{name} is not an image any more (changed on disk?): delete it and upload it again")
@@ -254,12 +316,36 @@ def remove(store, tid: str, ref: str, by: str | None = None) -> dict:
 	tid = store._valid(tid)
 
 	def run():
-		name = resolve(store, tid, ref)
-		pairs = (store.get(tid).get("result") or {}).get("evidence") or []
+		raw = store._fresh(tid)
+		have = _stored(store, tid, raw)
+		name = resolve(store, tid, ref, have=have)
+		pairs = (raw.get("result") or {}).get("evidence") or []
 		if any(name in (p.get("before"), p.get("after")) for p in pairs):  # AI-72: the reviewer would see a broken pair
 			raise TicketError(f"{name} is evidence in {tid}'s result (a before / after pair): it stays while the result does")
-		if not store.backend.media_delete(tid, name, repo=_repo(store)):
-			raise NotFound(f"{tid} has no image {ref}")
+		m = next(x for x in have if x["name"] == name)
+		if m["where"].startswith("s3:"):
+			b, k = _key(store, m["where"], tid, name)
+			b.delete(k)
+		elif m["here"]:
+			store.backend.media_delete(tid, name, repo=m["where"] == "repo")
+		if any(i.get("name") == name for i in raw.get("images") or []):
+			raw["images"] = [i for i in raw["images"] if i.get("name") != name]
+			store._write(raw)
 		store._log("image", tid, by or None, f"delete {name}")
 		return {"name": name, "removed": True}
 	return store._locked(run)
+
+
+def forget(store, tid: str, t: dict) -> None:
+	"""A ticket was deleted: drop the images it recorded in a bucket (best effort, like a database board's attachments: a bucket
+	that refuses leaves the object and says so)."""
+	from . import s3  # noqa: PLC0415
+	for i in t.get("images") or []:
+		w = str(i.get("where") or "")
+		if w.startswith("s3:") and NAME_RE.match(str(i.get("name", ""))):
+			try:
+				b, k = _key(store, w, tid, i["name"])
+			except TicketError as e:
+				print(f"unblockd: left {tid}/{i['name']} in connector {w[3:]}'s bucket: {e}", file=s3.sys.stderr, flush=True)
+				continue
+			s3.discard(f"{w[3:]}:{k}")

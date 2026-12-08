@@ -67,6 +67,7 @@ DEFAULT_CONFIG = {
 	"attachments": None,
 	# CORE-101: images on tickets (media.py). "runtime" (default) = out of git: a folder board's <tickets>/.unblockd/media/<ID>/, a database
 	# board's database (or its attachments bucket); "repo" (folder boards only) = tickets/media/<ID>/, committed like the tickets
+	# {"s3": "<connector>"} (CORE-104, any board) = a bucket of the system database: every clone and server with that connector sees them
 	"media": "runtime",
 	"image_max_mb": 5,  # the largest image upload, in MB, up to IMAGE_MAX_MB
 	"ticket_media_mb": 60,  # all images of one ticket, in MB, up to TICKET_MEDIA_MAX_MB
@@ -186,6 +187,9 @@ FIELDS = {
 	"skills": ([], lambda v: isinstance(v, list) and len(v) <= 20 and all(isinstance(x, str) and 0 < len(x) <= 100 for x in v)),
 	"mcp": ([], lambda v: isinstance(v, list) and len(v) <= 20 and all(isinstance(x, str) and 0 < len(x) <= 100 for x in v)),
 	# what complete() produced, for reviewers and downstream tickets (context().upstream): {summary, files, refs, handoff, by, at}
+	# images on the ticket (media.py, CORE-104): [{name, bytes, sha256, where: runtime|repo|s3:<connector>}], written by attach_image /
+	# detach_image only; committed with the ticket, so another checkout knows each image and where it lives even when the bytes are elsewhere
+	"images": ([], lambda v: isinstance(v, list) and len(v) <= 500 and all(isinstance(i, dict) and isinstance(i.get("name"), str) for i in v)),
 	"result": (None, lambda v: v is None or (isinstance(v, dict) and set(v) <= RESULT_KEYS and isinstance(v.get("summary"), str)
 	                                          and all(_short_list(v.get(k, [])) for k in ("files", "refs", "tests", "images", "not_verified")) and isinstance(v.get("handoff", ""), str) and len(v.get("handoff", "")) <= 2000
 	                                          and isinstance(v.get("usage", {}), dict) and _evidence_ok(v.get("evidence", [])))),
@@ -437,8 +441,10 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 		if tickets_dir is not None:
 			raise TicketError(f"{CONFIG_FILE}: attachments: a folder board keeps its files in tickets/files/<ID>/ (committed with the code); "
 			                  "a bucket is for boards in a database")
-	if cfg["media"] not in ("runtime", "repo"):
-		raise TicketError(f"{CONFIG_FILE}: media must be \"runtime\" (images out of git, the default) or \"repo\" (tickets/media/<ID>/, committed)")
+	m = cfg["media"]
+	if m not in ("runtime", "repo") and not (isinstance(m, dict) and set(m) == {"s3"} and isinstance(m["s3"], str) and NAME_RE.match(m["s3"])):
+		raise TicketError(f"{CONFIG_FILE}: media must be \"runtime\" (images out of git, the default), \"repo\" (tickets/media/<ID>/, committed) "
+		                  "or {\"s3\": \"<connector>\"} (a bucket added with system add-connector: every clone and server with that connector sees them)")
 	if cfg["media"] == "repo" and tickets_dir is None:
 		raise TicketError(f"{CONFIG_FILE}: media: \"repo\" is for folder boards (a database board keeps images in its database or bucket): use \"runtime\"")
 	for k, top, d in (("image_max_mb", IMAGE_MAX_MB, 5), ("ticket_media_mb", TICKET_MEDIA_MAX_MB, 60)):
@@ -716,6 +722,8 @@ class Store:
 				raise TicketError("rev is bumped by every write: it can be read, not written (send If-Match / expected_rev to guard an update)")
 			if k == "done_at":
 				raise TicketError("done_at is set when a ticket moves to done: it can be read, not written")
+			if k == "images":
+				raise TicketError("images are recorded by attach_image / detach_image (CLI attach-image / detach-image): they can be read, not written")
 			if k == "title" and isinstance(v, str):
 				v = v.strip()
 			if k == "tags" and isinstance(v, list):
@@ -837,7 +845,7 @@ class Store:
 	def _evidence_names(self, tid: str, pairs: list[dict]) -> list[dict]:
 		"""Each pair's before / after resolved to the full stored names of images on tid (caller holds the lock). Every problem in one error."""
 		from . import media  # noqa: PLC0415 (media imports errors only, but keep store's imports light)
-		have = [m for m in self.backend.media_list(tid, repo=self.config.get("media") == "repo") if media.NAME_RE.match(m["name"])]
+		have = media._stored(self, tid)  # the ticket's record + this server's files (CORE-104: an image in a bucket counts too)
 		out, bad = [], []
 		for i, p in enumerate(pairs, 1):
 			q = dict(p)
@@ -1130,6 +1138,10 @@ class Store:
 		if isinstance(at, dict) and isinstance(at.get("s3"), str) and self.dir is None:  # the bucket connector must exist (CORE-35)
 			from . import s3  # noqa: PLC0415
 			s3.bucket(at["s3"])
+		md = changes.get("media")
+		if isinstance(md, dict) and isinstance(md.get("s3"), str):  # CORE-104: images in a bucket, any board: the connector must exist
+			from . import s3  # noqa: PLC0415
+			s3.bucket(md["s3"])
 		rf = changes.get("repo_folder")
 		if isinstance(rf, str) and self.dir is None and (rf.startswith("/") or os.path.isabs(rf)) and not os.path.isdir(rf):  # CORE-96: checked when set, not on every read
 			raise TicketError(f"repo_folder {rf!r} is not a folder on the server (in Docker: a mounted volume, e.g. /projects/<name>): "
@@ -2375,6 +2387,8 @@ class Store:
 			raise TicketError(f"{tid} is owned by {t['owner']} (a human): a worker can't delete it; add_note or ask_human")
 		refs = [x["id"] for x in self._raw().values() if tid in x.get("blocked_by", []) or x.get("parent") == tid]
 		self.backend.delete(tid)  # and its attachments
+		from . import media  # noqa: PLC0415
+		media.forget(self, tid, t)  # images it kept in a bucket (CORE-104): the connector's delete never sees those
 		self._drop_claim(tid, "ticket deleted")
 		self._log("deleted", tid, agent, t["title"] + (f" (rejected: {reason.strip()})" if reason.strip() else ""))
 		return {**t, "referenced_by": refs}  # still list it in blocked_by / parent: not edited, now dangling

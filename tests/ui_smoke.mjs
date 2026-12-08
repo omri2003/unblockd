@@ -1528,7 +1528,7 @@ try {
 				ok((await shown()) === 'after:true', `[${tag}] UI-98: After shows the after image, loaded: ${await shown()}`);
 				ok((await page.innerText('#drawer .evp figcaption')) === 'The board, light', `[${tag}] UI-98: the pair's caption`);
 				await page.click('#drawer .evp [data-evside="before"]'); // its image is gone: the pair says so in its place, never a broken picture
-				await page.waitForFunction(() => /^Image not on this server: board-light-1400\./.test(document.querySelector('#drawer .evp .evmiss:not([hidden])')?.textContent || '') && !document.querySelector('#drawer .evp img[data-ev]:not([hidden])'), null, { timeout: 5000 }).catch(() => ok(false, `[${tag}] UI-98: Before shows the before side, and its missing image as text`));
+				await page.waitForFunction(() => /^Stored on the server that took the upload, not here: board-light-1400\./.test(document.querySelector('#drawer .evp .evmiss:not([hidden])')?.textContent || '') && !document.querySelector('#drawer .evp img[data-ev]:not([hidden])'), null, { timeout: 5000 }).catch(() => ok(false, `[${tag}] UI-98 / CORE-104: Before shows the before side, and its missing image as text saying where it is`));
 				for (let k = errs.length - 1; k >= 0; k--) if (/status of 404/.test(errs[k])) errs.splice(k, 1); // the missing image's 404, on purpose
 				await visible('#dImgs .evth img[alt="drawer-light-1400"]', 'UI-98: the loose image as a thumbnail');
 				ok((await page.locator('#dImgs .evth li').count()) === 1, `[${tag}] UI-98: images a pair shows are not repeated as thumbnails`);
