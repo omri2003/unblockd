@@ -61,9 +61,29 @@ The board shows the ticket files of the checkout it was started on. Work pushed 
 
 ## Agent profiles: which agent works which ticket
 
-Tickets have `tags`. Agent profiles in `unblockd.json` claim tickets **by tag
-or by pillar**; an explicit `agent:<name>` tag overrides both. Each ticket
-gets a derived `agent` (shown on its card, filterable in the bar).
+Tickets have `tags`. Agent profiles in `unblockd.json` claim tickets **by tag,
+by pillar or by component** (`"components": ["web"]`: the ticket's own
+`components` field); an explicit `agent:<name>` tag overrides them. The first
+profile in the list that matches wins. Each ticket gets a derived `agent`
+(shown on its card, filterable in the bar) and, when more than one profile
+matches and no tag pins it, `also_matches` (the others).
+
+**In the web board** (Agents → Profiles and tools): the list shows each
+profile's rules and how many open tickets it gets, and warns about tickets no
+profile gets and tickets two profiles match. New profile (or a starter
+template: backend, frontend, researcher, game-developer, docs-writer,
+reviewer, made at once with instructions to edit and Undo) opens an editor:
+name (fixed once made), pillars, tags, components, instructions, model, docs,
+skills, MCP, with a live preview of the tickets it would get, the ones it
+matches that go to an earlier profile, and the ones no profile gets. Save
+writes that one entry to `unblockd.json` (its tools and lease stay); Delete is
+refused while an open ticket pins it with `agent:<name>`, and has Undo. The
+ticket drawer's Agent row says who gets it and why, names other profiles that
+match, and its picker pins one (writes the `agent:<name>` tag) or goes back to
+the rules. REST: `GET profiles`, `POST profiles/preview`, `POST profiles`,
+`PUT profiles/<name>`, `DELETE profiles/<name>`, `POST profiles/restore`
+(remote CLI: `Remote.profile_preview / set_profile / delete_profile /
+restore_profile`). A worker's name is refused for all of them.
 
 ```json
 "agents": [

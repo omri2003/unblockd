@@ -443,6 +443,9 @@ kbd{font-family:var(--mono);font-size:.82rem;background:var(--sunk);border:1px s
 .tls{display:flex;flex-wrap:wrap;gap:5px} .tl{font:inherit;font-family:var(--mono);font-size:.76rem;border:1px solid var(--line);border-radius:6px;padding:2px 8px;background:var(--paper);color:var(--muted);cursor:pointer}
 .tl[aria-pressed="true"]{background:var(--jade-soft);border-color:var(--jade);color:var(--ink)} .tl.inh[aria-pressed="true"]{background:none;border-color:var(--jade);border-style:dashed} .tl.off{text-decoration:line-through}
 .agcr{display:grid;gap:4px;padding-top:6px;border-top:1px dashed var(--line)} .agcs .chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px 2px 3px} .agcs .agi{width:18px;height:18px;margin:0} .agcx{font-size:.76rem;color:var(--muted);padding-left:78px} @media(max-width:600px){.agcx{padding-left:0}} .tlbox h4 .agn{display:inline-flex;align-items:center;font-size:.9rem;color:var(--ink);font-weight:700}
+.pfl{list-style:none;margin:0;padding:0;display:grid;gap:4px} .pfrow{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;width:100%;text-align:left;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);padding:6px 10px;cursor:pointer;color:var(--ink);min-height:36px} .pfrow:hover,.pfrow:focus-visible{background:var(--paper)} .pfrow b{font-family:var(--mono);font-size:.84rem} .pfm{flex:1 1 160px;min-width:0;color:var(--muted);font-size:.8rem;overflow-wrap:anywhere} .pfn{margin-left:auto;font-size:.8rem;font-variant-numeric:tabular-nums;color:var(--ink)}
+.tl:disabled{opacity:.45;cursor:default} .pfw{margin:0;color:var(--amber);font-size:.82rem;font-weight:600} .pfed .aform{margin:0} .pfed .aform label>.hint{font-weight:400} .pfed input[readonly]{color:var(--muted)} .pfprev{display:grid;gap:4px;padding:8px 10px;background:var(--sunk);border-radius:var(--r)} .pfg{margin:0;font-size:.88rem} .pfdz{color:var(--cinnabar)} .pfed .tlact{margin-top:2px}
+.pfts{list-style:none;margin:0;padding:0;display:grid;gap:2px;font-size:.82rem} .pfts li{overflow-wrap:anywhere} .pfa{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px} .pfalso{font-size:.8rem;color:var(--amber);font-weight:600} .pfalso::before{content:"⚠ "} .pfpin{font-size:.8rem;border:1px solid var(--line);background:var(--paper);border-radius:var(--r);padding:2px 6px;max-width:100%}
 .tlact{display:flex;flex-wrap:wrap;gap:8px;align-items:center} #apanel .sbody{grid-template-columns:minmax(0,1fr)} #apanel .sbody>*,.tlbox{min-width:0} #apanel .hint code{overflow-wrap:anywhere} .astat .nm{display:block}
 @media(max-width:600px){.astat{font-size:.8rem}.astat th,.astat td{padding-inline:2px} .astat td:first-child b .agi{display:none} /* UI-123: no room for the badge in a phone's 7 columns; the live rows under it carry it */}
 .splitf{display:grid;gap:8px;margin:14px 0 4px;padding:12px;border:1px solid var(--jade);border-radius:var(--r);background:var(--jade-soft)}
@@ -1939,7 +1942,7 @@ const fileLink=refs=>{ // the best ref a file can be shown at: a PR (its diff), 
 const fileLi=(f,L)=>!L||!f||/[*?[\]]|^\/|(^|\/)\.\.(\/|$)|^[a-z]+:/i.test(f)?`<li><code>${esc(f)}</code></li>`:`<li><a class="rfile" href="${esc(L.href(f))}" target="_blank" rel="noopener" title="${esc(`Open ${L.how}`)}"><code>${esc(f)}</code></a></li>`; // globs, absolute or odd paths stay plain
 const resultHtml=(r,done,pr)=>!r?'':(P=>`<div class="rbox">${sumHtml(r)}${prPill(P,pr)}${(w=>w.main||w.muted?`<p class="hint">${esc(w.main)}${w.muted?`${w.main?' ':''}<span>(${w.muted})</span>`:''}</p>`:'')(whoLine(r,done))}${r.files?.length?(L=>`<h5>Files changed</h5><ul>${r.files.map(f=>fileLi(f,L)).join('')}</ul>`)(fileLink(r.refs)):''}${(R=>R.length?`<h5>References</h5><ul>${R.map(x=>/^https?:\/\//.test(x)?`<li><a href="${esc(x)}" target="_blank" rel="noopener">${esc(x)}</a></li>`:`<li><code>${esc(x)}</code></li>`).join('')}</ul>`:'')((r.refs||[]).filter(x=>x!==P?.ref))}${r.handoff?`<h5>Handoff</h5><p>${md(r.handoff)}</p>`:''}${usageHtml(r.usage)}<span class="hint">${esc(r.by||'')} ${esc(r.at?hm(new Date(r.at)):'')}</span></div>`)(prRef(r.refs));
 // Agent stats (#apanel): fetched when the panel opens or the range changes, never on the 4 s poll. One row per profile.
-let AP={days:store.get('agentDays',7),ev:null,err:'',tab:pickOf(store.get('agentTab','stats'),['stats','tools'],'stats'),tl:null,draft:null,terr:'',more:false}, apTok=0;
+let AP={days:store.get('agentDays',7),ev:null,err:'',tab:pickOf(store.get('agentTab','stats'),['stats','tools'],'stats'),tl:null,draft:null,terr:'',more:false,pf:null}, apTok=0;
 const profOf=a=>(CFG.agents||[]).map(p=>p.name).filter(p=>a===p||a.startsWith(p+'-')).sort((x,y)=>y.length-x.length)[0]||'Not in a profile';
 const median=a=>{const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length?s.length%2?s[m]:(s[m-1]+s[m])/2:null;}; // check: median([3,1,2])===2, median([1,2,3,10])===2.5, median([])===null
 const dur=ms=>ms==null?'–':ms<6e4?'<1 min':ms<36e5?`${Math.round(ms/6e4)} min`:ms<1728e5?`${(ms/36e5).toFixed(1)} h`:`${(ms/864e5).toFixed(1)} d`; // check: dur(42*6e4)==='42 min', dur(3.1*36e5)==='3.1 h'
@@ -1987,7 +1990,7 @@ function renderAgents(){
       return `<tr><td><b>${p==='Not in a profile'?'':agBadge({profile:p})}${esc(p)}</b><span class="nm" title="${esc([...r.names].sort().join(', '))}">${r.names.size} ${r.names.size===1?'worker':'workers'}</span></td><td>${r.fin}</td><td>${dur(median(r.d))}</td><td${bad?' class="warn" title="30% or more of claims ended stuck: split the tickets or tighten the instructions"':''}>${rate==null?'–':(bad?'⚠ ':'')+Math.round(rate*100)+'%'}<span class="sub2">${r.stuck} of ${r.claims}</span></td><td>${r.failed||r.hand?[r.failed&&`${r.failed} failed ${r.failed===1?'check':'checks'}`,r.hand&&`${r.hand} handed off`].filter(Boolean).map(x=>`<span class="sub3">${x}</span>`).join(''):'–'}</td><td>${r.split}</td><td>${r.now}</td>${hasU?`<td>${UG[p]?`${tk(median(UG[p].i))} in · ${tk(median(UG[p].o))} out<span class="sub2">${UG[p].i.length} measured</span>`:'–'}</td>`:''}</tr>${r.live.length?`<tr class="alive"><td colspan="${hasU?8:7}"><ul class="alist" aria-label="${esc(p)}: working now">${r.live.map(aliHtml).join('')}</ul></td></tr>`:''}`;}).join('')}</tbody></table></div>${st.lead?`<p class="hint">${st.lead} ${st.lead===1?'claim':'claims'} on parent tickets (a lead holding its epic while other agents work the children) not counted.</p>`:''}`;
   apLive=liveSig();
   const tabs=`<div class="seg aptabs" id="apTab" role="group" aria-label="Agents panel">${chipsHtml([['stats','Activity'],['tools','Profiles and tools']],AP.tab,'aptab')}</div>`;
-  $('abody').innerHTML=tabs+(AP.tab==='tools'?toolsHtml():seg+body);slideAll($('abody'));tickAges();
+  $('abody').innerHTML=tabs+(AP.tab==='tools'?profilesHtml()+toolsHtml():seg+body);slideAll($('abody'));tickAges();
 }
 // Profiles and tools: the MCP tools a worker gets (`--tools worker`): every worker's base set, and per profile what it adds or switches off. Saved to unblockd.json (PUT /tools)
 async function loadTools(){ try{AP.tl=await jf(API+'/tools');AP.draft=null;AP.terr='';}catch(er){AP.terr=String(er.message||er);} renderAgents(); }
@@ -2007,9 +2010,96 @@ function toolsHtml(){
       return btn(`data-tp="${esc(p.name)}"`,t,on,(inh?' inh':'')+(inh&&!on?' off':''));}).join('')}</div>${agcHtml(d,p.name)}</div>`;}).join('');
   const dirty=JSON.stringify(d)!==JSON.stringify({base:AP.tl.base,profiles:Object.fromEntries(AP.tl.profiles.map(p=>[p.name,{tools:p.tools,tools_off:p.tools_off,color:p.color??null}]))});
   return `<p class="hint">The tools a worker's MCP connection gets (<code>unblockd.mcp_server --tools worker --profile &lt;name&gt;</code>). Fewer tools = fewer tokens on every turn. Dashed = from Every worker; click to switch it off for that profile only. Workers pick changes up when they next start. Badge colour = the tint of the profile's robot on cards, the ticket panel and here.</p>
-    ${baseBox}${prof||'<p class="hint">No agent profiles on this board yet (agents in unblockd.json): every worker gets the set above.</p>'}
+    ${baseBox}${prof||'<p class="hint">No agent profiles on this board yet: every worker gets the set above.</p>'}
     <div class="tlact"><button type="button" class="btn sm" data-tsave${dirty?'':' disabled'}>Save to unblockd.json</button>${dirty?'<button type="button" class="btn ghost sm" data-treset>Undo changes</button>':''}<button type="button" class="btn ghost sm" data-tmore>${AP.more?'Fewer tools':'All '+all.length+' tools'}</button></div>`;
 }
+// AI-51: agent profiles made, edited and deleted here (POST / PUT / DELETE profiles, saved to unblockd.json). The list's counts read T (the server's
+// routing: t.agent, t.also_matches); the editor's live preview asks the server (POST profiles/preview), so routing has one source
+const PF_TPL={ // starter templates: tags to match, words that pick a board's pillar by key or name, and instructions to edit
+  backend:{tags:['backend','api','server'],kw:['backend','api','server','core'],i:'Work on server code, storage and APIs. Read the code a change touches before editing it. Run the test suite before complete and name the files you changed. Keep APIs backward compatible unless the ticket says otherwise.'},
+  frontend:{tags:['frontend','ui','css'],kw:['frontend','ui','web','ux'],i:'Work on the user interface. Check light and dark themes and a phone-width screen before complete. Keep the look consistent with what is there; attach a screenshot path to the result.'},
+  researcher:{tags:['research','spike','question'],kw:['research'],i:'Answer the question the ticket asks; do not change product code. Name your sources and say how sure you are. Put the answer in complete (summary) and any follow-up work as new tickets.'},
+  'game-developer':{tags:['game','gameplay','level'],kw:['game','gameplay','combat','level'],i:'Work on gameplay code and content. Play-test the change in the engine (or its tests) before complete, and say what you checked and what you could not.'},
+  'docs-writer':{tags:['docs','documentation'],kw:['docs','doc','documentation'],i:'Write and fix documentation. Every command you write down must have been run. Keep it short and in plain words; say in complete which pages changed.'},
+  reviewer:{tags:['review','qa'],kw:['qa','review','test'],i:'Review and test work others finished. Report problems as notes or new tickets with steps to reproduce; do not rewrite the work yourself.'}};
+const pfLive=t=>t.status!=='done'&&!HUMAN.has(t.owner); // what claim_next can hand out some day: open, not a person's
+const pfRules=a=>[...(a.pillars||[]).map(p=>pname(p)),...(a.tags||[]).map(x=>'#'+x),...(a.components||[]).map(k=>'◇ '+ctitle(k))];
+const pfClash=n=>(CFG.agents||[]).some(a=>a.name===n||a.name.startsWith(n+'-')||n.startsWith(a.name+'-'));
+const pfOf=a=>({name:a.name,pillars:[...(a.pillars||[])],tags:(a.tags||[]).join(' '),components:[...(a.components||[])],model:a.model||'',instructions:a.instructions||'',docs:(a.docs||[]).join('\n'),skills:[...(a.skills||[])],mcp:[...(a.mcp||[])]});
+const pfSend=d=>({name:d.name.trim(),pillars:d.pillars,tags:d.tags.split(/[\s,]+/).filter(Boolean),components:d.components,model:d.model.trim(),instructions:d.instructions,docs:d.docs.split(/\n|,/).map(x=>x.trim()).filter(Boolean),skills:d.skills,mcp:d.mcp});
+function pfOpen(name){ const a=name&&(CFG.agents||[]).find(x=>x.name===name);
+  AP.pf={name:a?a.name:null,d:a?pfOf(a):pfOf({name:''}),pv:null,perr:'',err:''};
+  if(COMPS().length===0&&!MV.data&&!MV.tried) loadMap().then(()=>{if(AP.pf&&$('apanel').open)renderAgents();}); // components to pick from
+  renderAgents(); pfPreview(0); if(!a) $('pf-name')?.focus(); }
+let pfTok=0,pfT=0;
+function pfPreview(wait=250){ clearTimeout(pfT); pfT=setTimeout(async()=>{ const f=AP.pf,my=++pfTok; if(!f) return; const p=pfSend(f.d);
+  if(!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(p.name)) p.name=f.name||'new-profile'; // still typing a name: preview the rules anyway
+  try{ const v=await jf(API+'/profiles/preview','POST',{profile:p,name:f.name}); if(my!==pfTok||AP.pf!==f) return; f.pv=v; f.perr=''; }
+  catch(er){ if(my!==pfTok||AP.pf!==f) return; f.pv=null; f.perr=String(er.message||er); }
+  paintPf(); },wait); }
+function paintPf(){ const el=$('pfPrev'); if(el) el.innerHTML=pfPrevHtml(); }
+const pfIds=(ts,more)=>`<ul class="pfts">${ts.map(t=>`<li><button type="button" class="idlink" data-open="${esc(t.id)}">${esc(t.id)}</button> ${inline(t.title)}${t.to?` <span class="hint">→ goes to ${esc(t.to)}</span>`:''}</li>`).join('')}${more>0?`<li class="hint">+${more} more</li>`:''}</ul>`;
+function pfPrevHtml(){
+  const f=AP.pf; if(!f) return ''; if(f.perr) return `<p class="pfw">⚠ ${esc(f.perr)}</p>`; if(!f.pv) return ldHtml('Working out which tickets it gets',2);
+  const v=f.pv,g=v.gets,dbl=v.double.filter(x=>x.to!==v.profile),N=8;
+  return `<p class="pfg"><b>Gets ${g.count} open ticket${g.count===1?'':'s'}</b>${g.count?'':' <span class="hint">· nothing matches yet: pick what its tickets have above</span>'}</p>${g.count?pfIds(g.tickets.slice(0,N),g.count-N):''}
+    ${dbl.length?`<p class="pfw">⚠ ${dbl.length} more match${dbl.length===1?'es':''} it but go${dbl.length===1?'es':''} to a profile listed earlier (the first match wins). Pin one to this profile from its drawer.</p>${pfIds(dbl.slice(0,5),dbl.length-5)}`:''}
+    ${v.unrouted.count?`<p class="pfw">⚠ ${v.unrouted.count} open ticket${v.unrouted.count===1?'':'s'} no profile gets, even with this one</p>${pfIds(v.unrouted.tickets.slice(0,5),v.unrouted.count-5)}`:'<p class="hint">Every open ticket goes to some profile.</p>'}`;
+}
+function pfToggles(field,items,on){ return `<div class="tls" role="group">${items.map(([v,l])=>`<button type="button" class="tl" data-pft="${field}" data-v="${esc(v)}" aria-pressed="${on.includes(v)}">${on.includes(v)?'✓ ':''}${esc(l)}</button>`).join('')}</div>`; }
+function pfEditHtml(){
+  const f=AP.pf,d=f.d,sk=Object.keys(CFG.skills||{}),mc=Object.keys(CFG.mcp||{}),cs=COMPS();
+  const lab=(t,h)=>`<div class="lbl"><span>${t}</span>${h}</div>`;
+  return `<div class="tlbox pfed" role="group" aria-label="${f.name?'Edit profile '+esc(f.name):'New profile'}"><h4>${f.name?'Profile '+esc(f.name):'New profile'}</h4><div class="aform">
+    <label>Name<input id="pf-name" class="mono" data-pff="name" value="${esc(d.name)}" placeholder="researcher" autocomplete="off" spellcheck="false" maxlength="40"${f.name?' readonly title="A profile keeps its name: agent:'+esc(f.name)+' tags and worker names point at it"':''}><span class="hint">${d.name.trim()?`Its workers: ${esc(d.name.trim())}-1, ${esc(d.name.trim())}-2…`:'Lowercase, like researcher or game-developer. Its workers are then researcher-1, researcher-2…'}</span></label>
+    <div class="lbl"><span>Gets tickets with any of</span><span class="hint">A ticket goes to the first profile that matches it, unless a tag agent:&lt;name&gt; pins it.</span></div>
+    ${CFG.pillars.length?lab(esc(CFG.pillar_label),pfToggles('pillars',CFG.pillars.map(p=>[p.key,pname(p.key)]),d.pillars)):''}
+    <label>Tags<input class="mono" data-pff="tags" value="${esc(d.tags)}" placeholder="research spike" autocomplete="off" spellcheck="false"><span class="hint">Separated by spaces.</span></label>
+    ${cs.length?lab('Components',pfToggles('components',cs.map(c=>[c.key,c.title||c.key]),d.components)):''}
+    <label>Instructions<textarea data-pff="instructions" rows="4" placeholder="How this kind of worker should work: what to check before complete, what not to touch…">${esc(d.instructions)}</textarea><span class="hint">Every worker of this profile reads these with each ticket.</span></label>
+    <label>Model<input data-pff="model" value="${esc(d.model)}" placeholder="optional, e.g. sonnet" autocomplete="off"></label>
+    <label>Docs<textarea class="mono" data-pff="docs" rows="2" placeholder="optional: one repo path per line">${esc(d.docs)}</textarea></label>
+    ${sk.length?lab('Skills',pfToggles('skills',sk.map(x=>[x,x]),d.skills)):''}${mc.length?lab('MCP',pfToggles('mcp',mc.map(x=>[x,x]),d.mcp)):''}
+  </div><div id="pfPrev" class="pfprev" aria-live="polite">${pfPrevHtml()}</div>
+  ${f.err?`<p class="pfw" role="alert">⚠ ${esc(f.err)}</p>`:''}
+  <div class="tlact"><button type="button" class="btn sm" data-pfsave>${f.name?'Save to unblockd.json':'Create profile'}</button><button type="button" class="btn ghost sm" data-pfcancel>Cancel</button>${f.name?'<button type="button" class="btn ghost sm pfdz" data-pfdel>Delete profile</button>':''}</div></div>`;
+}
+function profilesHtml(){
+  const ags=CFG.agents||[],live=T.filter(pfLive),unr=live.filter(t=>!t.agent).length,dbl=live.filter(t=>(t.also_matches||[]).length).length;
+  const rows=ags.map(a=>{const n=live.filter(t=>t.agent===a.name).length,r=pfRules(a);
+    return `<li><button type="button" class="pfrow" data-pfedit="${esc(a.name)}" aria-label="Edit profile ${esc(a.name)}"><b>${esc(a.name)}</b><span class="pfm">${r.length?r.map(esc).join(' · '):'matches nothing: only tickets pinned with agent:'+esc(a.name)}</span><span class="pfn">gets ${n}</span></button></li>`;}).join('');
+  const tpl=Object.keys(PF_TPL).map(k=>{const taken=pfClash(k);return `<button type="button" class="tl" data-pftpl="${esc(k)}"${taken?` disabled title="${(CFG.agents||[]).some(a=>a.name===k)?'Already a profile here':'Would share worker names with a profile here'}"`:` title="Create a ${esc(k)} profile now, with instructions to edit"`}>+ ${esc(k)}</button>`;}).join('');
+  return `<div class="tlbox"><h4>Profiles <span>${ags.length?`${ags.length} · what each open ticket goes to`:'none yet'}</span></h4>
+    <p class="hint">A profile is one kind of worker (researcher, frontend…): the tickets it takes and how it works them. Saved to unblockd.json.${ags.length?'':' Once a board has one, every worker\'s name must start with a profile\'s (researcher-1).'}</p>
+    ${ags.length?`<ul class="pfl">${rows}</ul>`:''}
+    ${ags.length&&(unr||dbl)?`<p class="pfw">${[unr&&`⚠ ${unr} open ticket${unr===1?'':'s'} no profile gets`,dbl&&`⚠ ${dbl} ticket${dbl===1?' matches':'s match'} two profiles (the first listed gets ${dbl===1?'it':'them'})`].filter(Boolean).join(' · ')}</p>`:''}
+    ${AP.pf?pfEditHtml():`<div class="tlact"><button type="button" class="btn sm" data-pfnew>New profile</button><span class="hint">or start from</span><span class="tls">${tpl}</span></div>`}</div>`;
+}
+async function pfAfter(v){ if(v&&v.config) applyConfig(v.config); await load(true); loadTools(); } // the routing changed: tickets (t.agent), tools tab (its profile list)
+async function pfSave(){ const f=AP.pf; if(!f) return; const p=pfSend(f.d), old=f.name&&(CFG.agents||[]).find(a=>a.name===f.name);
+  try{ const v=await jf(API+'/profiles'+(f.name?'/'+encodeURIComponent(f.name):''),f.name?'PUT':'POST',{profile:p,...by()});
+    AP.pf=null; await pfAfter(v); const n=v.gets.count, msg=`${f.name?'Saved':'Created'} ${p.name}: gets ${n} open ticket${n===1?'':'s'}`;
+    toast(msg,{undo:f.name?()=>pfPut(p.name,old):()=>pfDelete(p.name,1)}); (v.warnings||[]).forEach(w=>toast(w));
+  }catch(er){ f.err=String(er.message||er); renderAgents(); } }
+async function pfPut(name,a){ try{ const v=await jf(API+'/profiles/'+encodeURIComponent(name),'PUT',{profile:pfSend(pfOf(a)),...by()}); await pfAfter(v); toast(`${name} restored`); }catch(er){ toast(er.message,{err:1}); } }
+async function pfDelete(name,undoing){ try{ const v=await jf(API+'/profiles/'+encodeURIComponent(name)+(me()?'?by='+encodeURIComponent(me()):''),'DELETE'); if(AP.pf?.name===name) AP.pf=null; await pfAfter(v);
+    toast(undoing?`${name} removed again`:`Deleted profile ${name}`,undoing?{}:{undo:async()=>{try{await pfAfter(await jf(API+'/profiles/restore','POST',{profile:v.profile,...by()}));toast(`${name} is back`);}catch(er){toast(er.message,{err:1});}}}); }
+  catch(er){ if(AP.pf?.name===name){AP.pf.err=String(er.message||er);renderAgents();} else toast(er.message,{err:1}); } }
+async function pfTemplate(k){ const t=PF_TPL[k], pil=CFG.pillars.filter(p=>t.kw.some(w=>p.key.toLowerCase()===w||String(p.name||'').toLowerCase().split(/\W+/).includes(w))).map(p=>p.key);
+  try{ const v=await jf(API+'/profiles','POST',{profile:{name:k,tags:t.tags,pillars:pil,instructions:t.i},...by()}); await pfAfter(v); pfOpen(k); const n=v.gets.count;
+    toast(`Created ${k}: gets ${n} open ticket${n===1?'':'s'}. Edit it below`,{undo:()=>pfDelete(k,1)}); (v.warnings||[]).forEach(w=>toast(w)); }
+  catch(er){ toast(er.message,{err:1}); } }
+// the drawer's Agent row: who gets this ticket and why, other profiles that match, and a picker that pins one (writes the agent:<name> tag)
+function agentRow(t){
+  const ags=CFG.agents||[],pin=(t.tags||[]).find(x=>x.startsWith('agent:'))?.slice(6),also=t.also_matches||[];
+  const cur=t.agent?`<span class="ag">→ ${esc(t.agent)}${ags.some(a=>a.name===t.agent)?'':' (no such profile)'}</span> <span class="hint">${pin?'pinned by its agent: tag':'first profile that matches'}</span>`:'<span class="hint">No profile gets it</span>';
+  const sel=ags.length&&t.status!=='done'?`<select class="pfpin" data-pfpin="${esc(t.id)}" aria-label="Which profile works ${esc(t.id)}"><option value="">${pin?'Unpin: back to the rules':'By the rules'}</option>${ags.map(a=>`<option value="${esc(a.name)}"${pin===a.name?' selected':''}>Pin to ${esc(a.name)}</option>`).join('')}</select>`:'';
+  return `<span class="pfa">${cur}${also.length?`<span class="pfalso">also matches ${also.map(esc).join(', ')}</span>`:''}${sel}</span>`;
+}
+async function pinAgent(id,name){ const t=BY.get(id); if(!t) return; const old=t.tags||[], tags=[...old.filter(x=>!x.startsWith('agent:')),...(name?['agent:'+name]:[])];
+  try{ await api('PATCH','/'+id,{tags},t.rev); await load(true); if(openId===id&&!$('drawer').hidden) showTicket(id,true);
+    toast(name?`${id} pinned to ${name}`:`${id} goes by the rules again`,{undo:()=>api('PATCH','/'+id,{tags:old}).then(()=>load(true)).then(()=>{if(openId===id&&!$('drawer').hidden)showTicket(id,true);}).catch(er=>toast(er.message,{err:1}))}); }
+  catch(er){ toast(er.message,{err:1}); await load(true); if(openId===id&&!$('drawer').hidden) showTicket(id,true); } }
 // UI-87: a claim whose heartbeat promised `until` (AI-58): busy while that time is ahead; past it with no heartbeat since = overdue; otherwise '' (live / quiet as before).
 // Computed here from timestamps, never stored (the JSON stays stable between polls)
 const busyOf=(ag,hb,until,exp)=>{const u=Date.parse(until||''),h=Date.parse(hb||''),x=Date.parse(exp||'');if(!(u>0))return {k:''};const at=hm(new Date(u)),heard=ago(hb);
@@ -2378,7 +2468,7 @@ function showTicket(id,refresh){
     par&&['Part of',`<button type="button" class="idlink" data-open="${esc(par.id)}">${esc(par.id)}</button> ${inline(par.title)}`],
     t.pillar&&[CFG.pillar_label,esc(pname(t.pillar))],
     tcomps(t).length&&['Components',tcomps(t).map(k=>`<button type="button" class="cchip${(t.components||[]).includes(k)?'':' der'}" data-mapcomp="${esc(k)}" title="${(t.components||[]).includes(k)?'Open on the map':'Derived from this ticket\'s touches. Open on the map'}">${esc(ctitle(k))}</button>`).join('')],
-    t.agent&&['Agent',`<span class="ag">→ ${esc(t.agent)}${(CFG.agents||[]).some(a=>a.name===t.agent)?'':' (no such profile)'}</span>`],
+    (t.agent||(CFG.agents||[]).length)&&['Agent',agentRow(t)], // AI-51: who gets it, why, other matches, pin picker
     (t.skills||[]).length&&['Skills',t.skills.map(x=>`<span class="tag">${esc(x)}</span>`).join('')],
     (t.mcp||[]).length&&['MCP',t.mcp.map(x=>`<span class="tag">${esc(x)}</span>`).join('')],
     (t.tags||[]).length&&['Tags',t.tags.map(x=>`<span class="tag">#${esc(x)}</span>`).join('')],
@@ -2410,6 +2500,7 @@ function showTicket(id,refresh){
     <div class="formrow" style="margin-top:6px"><button type="button" class="btn ghost sm" data-attach>Attach files</button><span class="hint">or drop text files here</span><input type="file" id="kfile" multiple hidden accept=".md,.txt,.json,.yaml,.yml,.toml,.csv,.py,.gd,.js,.ts,.html,.css,.sh,.xml"></div>
     <h3>Agent activity</h3><ul class="acts" id="acts" data-for="${esc(t.id)}">${ldHtml('Reading the activity log',2,'li')}</ul></details>`, refresh);
   $('drawer').querySelectorAll('[data-setstatus]').forEach(b=>b.title=`${b.textContent.trim()} (${Object.keys(SKEY).find(k=>SKEY[k]===b.dataset.setstatus)})`); // UI-7: each status says its key
+  ddScan($('drawer')); // AI-51: the Agent row's pin picker opens the app's list
   peek(true); loadActs(id); loadKnowledge(id); if(t.claim?.until) tickAges(); // fills the busy / overdue phrase of the claim line (UI-87)
 }
 // Peek (UI-51): a ticket's drawer is not modal. No scrim, the board stays clickable (another card swaps the ticket) and on wide
@@ -2505,7 +2596,8 @@ document.addEventListener('click',e=>{ const b=e.target.closest?.('[data-sugc]')
 for(const ev of['input','change']) document.addEventListener(ev,e=>{ if(e.target.closest?.('#editForm .rq-l')) markReq();
   if(['f-title','f-body','f-done','f-prefix','f-pillar'].includes(e.target.id)) hintsSoon();
   if(e.target.id==='f-prefix'){ const p=$('f-pillar'),v=e.target.value.trim().toUpperCase(); if(p&&(!p.value||p.dataset.auto)&&(PILLARS.includes(v)||p.dataset.auto)){ p.value=PILLARS.includes(v)?v:''; p.dataset.auto=p.value?'1':''; markReq(); } } }); // the pillar follows the prefix until picked by hand
-document.addEventListener('change',e=>{ if(e.target.id==='f-pillar') delete e.target.dataset.auto; });
+document.addEventListener('change',e=>{ if(e.target.id==='f-pillar') delete e.target.dataset.auto; if(e.target.dataset?.pfpin) pinAgent(e.target.dataset.pfpin,e.target.value); });
+document.addEventListener('input',e=>{ const f=e.target.dataset?.pff; if(!f||!AP.pf) return; AP.pf.d[f]=e.target.value; AP.pf.err=''; if(f==='name'){const h=e.target.nextElementSibling,n=e.target.value.trim();if(h)h.textContent=n?`Its workers: ${n}-1, ${n}-2…`:'Lowercase, like researcher or game-developer.';} if(['name','tags'].includes(f)) pfPreview(); }); // AI-51: the profile editor's text fields (the preview follows the rules, not the prose)
 async function submitForm(f){
   const m=$('fMsg'); m.className='msg'; m.textContent='Saving…';
   const data={title:$('f-title').value,status:$('f-status')?.value||'todo',priority:$('f-priority').value||null,owner:$('f-owner').value,
@@ -2548,6 +2640,13 @@ document.addEventListener('click',async e=>{
   if(b=g('[data-tb]')){const d=tdraft(),t=b.dataset.t;d.base=d.base.includes(t)?d.base.filter(x=>x!==t):[...d.base,t];for(const c of Object.values(d.profiles)){c.tools=c.tools.filter(x=>!d.base.includes(x));c.tools_off=c.tools_off.filter(x=>d.base.includes(x));}renderAgents();return;}
   if(b=g('[data-tp]')){const c=tdraft().profiles[b.dataset.tp],t=b.dataset.t,inBase=AP.draft.base.includes(t);if(inBase)c.tools_off=c.tools_off.includes(t)?c.tools_off.filter(x=>x!==t):[...c.tools_off,t];else c.tools=c.tools.includes(t)?c.tools.filter(x=>x!==t):[...c.tools,t];renderAgents();return;}
   if(b=g('[data-agc]')){const [p,c]=b.dataset.agc.split(':');tdraft().profiles[p].color=c||null;renderAgents();return;} // UI-123
+  if(b=g('[data-pfedit]')){pfOpen(b.dataset.pfedit);return;}
+  if(g('[data-pfnew]')){pfOpen(null);return;}
+  if(b=g('[data-pftpl]')){pfTemplate(b.dataset.pftpl);return;}
+  if(b=g('[data-pft]')){const a=AP.pf?.d[b.dataset.pft],v=b.dataset.v;if(!a)return;AP.pf.d[b.dataset.pft]=a.includes(v)?a.filter(x=>x!==v):[...a,v];renderAgents();pfPreview();return;}
+  if(g('[data-pfsave]')){pfSave();return;}
+  if(g('[data-pfcancel]')){AP.pf=null;renderAgents();return;}
+  if(g('[data-pfdel]')){if(AP.pf?.name)pfDelete(AP.pf.name);return;}
   if(g('[data-tmore]')){AP.more=!AP.more;renderAgents();return;}
   if(g('[data-treset]')){AP.draft=null;renderAgents();return;}
   if(g('[data-tsave]')){(async()=>{try{AP.tl=await jf(API+'/tools','PUT',{base:AP.draft.base,profiles:AP.draft.profiles,...by()});AP.draft=null;toast('Profiles saved to unblockd.json');
@@ -4008,7 +4107,7 @@ async function switchBoard(v,push=true){
   archSig=null; docSig=null; archDue=false; docDue=false; // UI-73: the Map / Docs fetch is due again on the first load, as on a fresh page
   NEEDS=[]; nLoaded=false; nErr=''; NX=null; npSig=''; npShown=false; nEtag=null; lastNFocus=null; NMARK='';
   GIT=null; gEtag=null; gHtml=null; renderGit(); rHtml=null;
-  Object.assign(AP,{ev:null,err:'',tl:null,draft:null,terr:'',more:false});
+  Object.assign(AP,{ev:null,err:'',tl:null,draft:null,terr:'',more:false,pf:null});
   Object.assign(G,{nodes:new Map(),edges:[],ments:[],down:{},k:1,tx:0,ty:0,alpha:0,key:'',lkey:'',hover:null,focus:null,isolate:null,saved:null,restore:false,ptr:null,sized:false,fitted:false,lanes:[],preds:new Map(),critG:null,critF:null,selEdge:null,link:null,pts:new Map(),pinch:null,anims:[],last:0,fitSettle:false});
   CH.busy=false; CH.others.clear(); chatLoad(); renderChat();
   $('toasts').replaceChildren(); // an old toast's Undo would PATCH the same id on the new board

@@ -1122,6 +1122,22 @@ try {
 			await page.click('#apanel [data-treset]');
 			ok((await page.locator('#apanel [data-tb][data-t="read_doc"]').getAttribute('aria-pressed')) === 'true', `[${tag}] tools: Undo changes`);
 			ok(await page.locator(`#apanel [data-agc="${pr}:"]`).getAttribute('aria-pressed') === 'true', `[${tag}] UI-123: Undo changes drops the colour too`);
+			// AI-51: profiles from the panel. A starter template creates one at once; the editor's preview follows the rules; delete it again (later steps share the board)
+			await page.click('#apanel [data-pftpl="researcher"]'); await visible('#apanel .pfed', 'profile editor after a template');
+			await page.waitForFunction(() => /Gets \d+ open ticket/.test(document.querySelector('#pfPrev')?.innerText || ''));
+			ok((await page.locator('#apanel [data-pfedit="researcher"]').count()) === 1, `[${tag}] profiles: the template made a researcher profile`);
+			ok(await page.locator('#apanel [data-pftpl="researcher"]').count() === 0, `[${tag}] profiles: the template row hides while editing`);
+			await page.click('#apanel [data-pft="pillars"][data-v="UI"]'); // UI tickets go to frontend first: the preview says they match it too
+			await page.waitForFunction(() => /listed earlier/.test(document.querySelector('#pfPrev')?.innerText || ''));
+			await page.fill('#apanel [data-pff="instructions"]', 'Cite sources.');
+			await noOverflow('profile editor');
+			await page.click('#apanel [data-pfsave]'); await page.waitForSelector('#apanel .pfed', { state: 'detached' });
+			ok(await page.evaluate(() => fetch('/api/meta').then((r) => r.json()).then((m) => m.config.agents.find((a) => a.name === 'researcher')?.instructions === 'Cite sources.')), `[${tag}] profiles: saved to unblockd.json`);
+			ok(/1 ticket matches two profiles|tickets match two profiles/.test(await page.locator('#apanel .tlbox').first().innerText()), `[${tag}] profiles: the list warns on a double match`);
+			await page.click('#apanel [data-pfedit="researcher"]'); await page.click('#apanel [data-pfdel]');
+			await page.waitForFunction(() => fetch('/api/meta').then((r) => r.json()).then((m) => !m.config.agents.some((a) => a.name === 'researcher')));
+			await visible('#toasts .toast:has-text("Deleted profile researcher")', 'profile delete toast');
+			await page.waitForSelector('#toasts .toast:has(button)', { state: 'detached', timeout: 12000 }); // their Undo buttons must not catch a later step's click
 			await page.click('#apanel [data-aptab="stats"]');
 		}
 		await sum('#apanel');

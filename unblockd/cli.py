@@ -182,6 +182,11 @@ class Remote:
 	def roadmap(self): return self._call("GET", "/roadmap")
 	def overlaps(self, reset=False, limit=20): return self._call("DELETE" if reset else "GET", "/overlaps", limit=limit)
 	def update_board(self, changes, by="human", expected=None): return self._call("PATCH", "/config", {"changes": changes, "by": by, **({"expected": expected} if expected else {})})
+	def profile_preview(self, profile=None, name=None): return self._call("POST", "/profiles/preview", {"profile": profile, "name": name}) if profile is not None else self._call("GET", "/profiles")
+	def set_profile(self, profile, name=None, by="human"):
+		return self._call("PUT", "/profiles/" + urllib.parse.quote(name, safe=""), {"profile": profile, "by": by}) if name else self._call("POST", "/profiles", {"profile": profile, "by": by})
+	def delete_profile(self, name, by="human"): return self._call("DELETE", "/profiles/" + urllib.parse.quote(name, safe=""), by=by)
+	def restore_profile(self, profile, by="human"): return self._call("POST", "/profiles/restore", {"profile": profile, "by": by})
 	def work_plan(self, per_agent=3): return self._call("GET", "/plan", per_agent=per_agent)
 	def agents_now(self): return self._call("GET", "/agents")
 	def digest(self, since=None): return self._call("GET", "/digest", since=since)
