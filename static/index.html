@@ -3967,11 +3967,12 @@ async function submitBoard(){
 // the page exactly as a reload of ?board=<v> would: every per-board piece of state below goes back to its first value, filters come back
 // from localStorage (urlRead finds no params in the new URL), old requests never land (BGEN), and history gets a ?board= entry so Back
 // returns to the previous board (popstate). A failed meta falls back to the old full navigation.
-let SWTOK=0; const QT0=$('q').title;
+let SWTOK=0, SWTO=null; const QT0=$('q').title; // SWTO = the board a pending switch is going to (null: none pending)
 async function switchBoard(v,push=true){
-  const my=++SWTOK, api=v?`/api/b/${v}`:'/api'; let m;
+  const my=++SWTOK, api=v?`/api/b/${v}`:'/api'; let m; SWTO=v;
   try{ const r=await fetch(api+'/meta',{cache:'no-store'}); if(!r.ok) throw 0; m=await r.json(); }catch{ if(my===SWTOK) location.href='?board='+encodeURIComponent(v); return; }
-  if(my!==SWTOK) return; // a later switch won
+  if(my!==SWTOK) return; // a later switch (or a popstate back to this board) won
+  SWTO=null;
   const was=BOARDS.find(b=>b.id===curBoard()); if(was&&LOADED){ was.open=T.filter(t=>t.status!=='done').length; was.ready=T.filter(t=>t.effective_status==='todo').length; } // the menu's counts for the board we leave, without /api/boards
   // close every layer first, while their state still describes the old board
   closeMenus(); cmdClose(true); toggleKb(false); endP(); closeDoc(); hideAc(); closeNeeds(true); if(G.isolate) endIsolate(); if(MV.foc||MV.pan||MV.multi) mapClear(true); closeDrawer();
@@ -3999,7 +4000,9 @@ async function switchBoard(v,push=true){
 }
 addEventListener('popstate',()=>{ // Back / Forward between boards switched in the page; a hash-only entry of the same board is left alone
   const v=(new URLSearchParams(location.search).get('board')||BOARD0).replace(/[^a-z0-9_-]/g,'');
-  if(v!==BOARD) switchBoard(v,false);
+  if(v===(SWTO??BOARD)) return; // BUG-1: compare with where the page is going, not where it is: Back then Forward before meta answers must not leave Back's switch to land
+  if(v===BOARD){ SWTOK++; SWTO=null; return; } // back on the shown board while a switch waits: drop that switch (nothing of it was applied yet)
+  switchBoard(v,false);
 });
 loadBoards().then(loadNeeds);
 fetch(API+'/meta',{cache:'no-store'}).then(r=>{if(r.status===404&&BOARD&&!location.search.includes('board=')){try{localStorage.removeItem('unblockd.board')}catch{} location.search='';}return r.json();}).then(m=>{STOR=m.storage||null;applyConfig(m.config);}).catch(()=>applyConfig()).finally(()=>{
