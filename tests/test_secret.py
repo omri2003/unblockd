@@ -158,6 +158,71 @@ class SecretTest(_Base):
 		self.assertFalse(self.sys.set_password("pg2", None)["has_password"])
 
 
+@unittest.skipUnless(cryptography, "the cryptography package is not installed")
+class OneKeyTest(_Base):  # CORE-98: a server whose secret key does not match the system database's key_check refuses to start
+	A, B = "a" * 40, "b" * 40
+
+	def test_no_key_check_yet_starts(self):
+		self.assertIsNone(self.sys.check_key())  # fresh database
+		with mock.patch.dict(os.environ, {"UNBLOCKD_SECRET_KEY": self.A}):
+			self.sys.add_connector("nopw", "postgres://app@127.0.0.1:1/db")  # no password: no key_check either
+			self.assertIsNone(self.sys.check_key())
+		with mock.patch.dict(os.environ, {"UNBLOCKD_SECRET_KEY": self.B}):
+			self.assertIsNone(self.sys.check_key())
+			sy.refuse_wrong_key(self.sys)
+
+	def test_right_key_starts_wrong_key_refused(self):
+		with mock.patch.dict(os.environ, {"UNBLOCKD_SECRET_KEY": self.A}):
+			self.sys.add_connector("pg", self.pg)
+			self.assertIsNone(self.sys.check_key())
+			sy.refuse_wrong_key(self.sys)
+		with mock.patch.dict(os.environ, {"UNBLOCKD_SECRET_KEY": self.B}):
+			with self.assertRaises(SystemExit) as e:
+				sy.refuse_wrong_key(self.sys)
+			msg = str(e.exception.code)
+			self.assertRegex(msg, r"^refusing to start: the secret key \(UNBLOCKD_SECRET_KEY\) does not match .* 1 connector password")
+			self.assertIn("system set-password NAME --password-stdin", msg)
+			self.assertNotIn(self.A, msg)
+			self.assertNotIn(self.B, msg)
+		with mock.patch.dict(os.environ, {"UNBLOCKD_SECRET_KEY": "short"}):
+			with self.assertRaisesRegex(SystemExit, "refusing to start: the secret key .* 5 characters"):
+				sy.refuse_wrong_key(self.sys)
+		with mock.patch.dict(os.environ, {"UNBLOCKD_SECRET_KEY": self.B}):  # the fix for a lost key: re-enter, then it starts
+			self.sys.set_password("pg", "new-pw")
+			sy.refuse_wrong_key(self.sys)
+		sy.refuse_wrong_key(None)
+
+	def test_without_cryptography_warns_and_starts(self):
+		with mock.patch.dict(os.environ, {"UNBLOCKD_SECRET_KEY": self.A}):
+			self.sys.add_connector("pg", self.pg)
+		with mock.patch.dict(os.environ, {"UNBLOCKD_SECRET_KEY": self.B}), mock.patch.dict(sys.modules, {"cryptography": None}):
+			err = io.StringIO()
+			with contextlib.redirect_stderr(err):
+				sy.refuse_wrong_key(self.sys)
+			self.assertIn("can't check the secret key", err.getvalue())
+
+	def test_web_and_mcp_http_refuse_before_serving(self):
+		from unblockd import web
+		with mock.patch.dict(os.environ, {"UNBLOCKD_SECRET_KEY": self.A}):
+			self.sys.add_connector("pg", self.pg)
+		served = []
+		with mock.patch.dict(os.environ, {"UNBLOCKD_SECRET_KEY": self.B, "HOST": "127.0.0.1"}), \
+		     mock.patch.object(web.BOARDS, "system", self.sys), mock.patch.object(web, "ThreadingHTTPServer", lambda *a: served.append(a)):
+			with self.assertRaisesRegex(SystemExit, "refusing to start"):
+				web.main()
+		self.assertEqual(served, [])
+		try:
+			from unblockd import mcp_server
+		except ImportError:
+			return  # no mcp package
+		with mock.patch.dict(os.environ, {"UNBLOCKD_SECRET_KEY": self.B, "HOST": "127.0.0.1"}), \
+		     mock.patch.object(mcp_server.BOARDS, "system", self.sys), mock.patch.object(sys, "argv", ["unblockd-mcp", "--http"]), \
+		     mock.patch.dict(sys.modules, {"uvicorn": mock.Mock(run=lambda *a, **k: served.append(a))}):
+			with self.assertRaisesRegex(SystemExit, "refusing to start"):
+				mcp_server.main()
+		self.assertEqual(served, [])
+
+
 class WithoutCryptographyTest(_Base):
 	def test_clear_message_and_nothing_stored(self):
 		with mock.patch.dict(sys.modules, {"cryptography": None, "cryptography.fernet": None}):
