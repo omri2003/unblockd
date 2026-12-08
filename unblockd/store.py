@@ -186,11 +186,11 @@ FIELDS = {
 	# what complete() produced, for reviewers and downstream tickets (context().upstream): {summary, files, refs, handoff, by, at}
 	"result": (None, lambda v: v is None or (isinstance(v, dict) and set(v) <= RESULT_KEYS and isinstance(v.get("summary"), str)
 	                                          and all(_short_list(v.get(k, [])) for k in ("files", "refs", "tests", "images", "not_verified")) and isinstance(v.get("handoff", ""), str) and len(v.get("handoff", "")) <= 2000
-	                                          and isinstance(v.get("usage", {}), dict))),
+	                                          and isinstance(v.get("usage", {}), dict) and _evidence_ok(v.get("evidence", [])))),
 }
 
 
-RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified"}  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
+RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified", "evidence"}  # evidence = before / after image pairs (AI-72)  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
 CLOSES_MAX = 20  # tickets one complete(closes=) may close (AI-57)
 USAGE_KEYS = {"input", "output", "cache_read", "cache_write", "model", "source", "from", "to"}  # complete(usage=) (AI-65)
 USAGE_COUNTERS = ("input", "output", "cache_read", "cache_write")
@@ -312,6 +312,41 @@ def _field_problem(k: str, v) -> str:
 OUTCOMES = {"expired": "expired", "release": "released", "rejected": "rejected"}  # activity events that end an attempt badly
 RELEASE_OUTCOMES = ("stuck", "failed_check", "handoff")  # release(outcome=), AI-40: handoff = given on on purpose (not a failed attempt)
 WORKED_MAX = 10_080  # complete(worked_minutes=) at most a week
+
+
+EVIDENCE_MAX, CAPTION_MAX = 20, 300  # AI-72: pairs per complete, chars per caption
+EVIDENCE_KEYS = {"before", "after", "caption"}
+
+
+def _evidence_ok(v) -> bool:
+	"""A stored result.evidence: [{after, caption, before?}] of short strings (FIELDS check; complete() resolved the names)."""
+	return isinstance(v, list) and len(v) <= EVIDENCE_MAX and all(
+		isinstance(p, dict) and set(p) <= EVIDENCE_KEYS and isinstance(p.get("after"), str) and isinstance(p.get("caption"), str)
+		and len(p["caption"]) <= CAPTION_MAX and isinstance(p.get("before", ""), str) for p in v)
+
+
+def _evidence_input(evidence) -> list[dict] | None:
+	"""complete(evidence=) checked for shape before anything changes: [{after, caption, before?}], before / after = image names
+	or labels on the ticket (resolved under the lock, _evidence_names)."""
+	if evidence is None:
+		return None
+	how = ('evidence must be a list of pairs like [{"before": "drawer-light-1400.<hash>.webp", "after": "drawer-light-1400.<hash>.webp", '
+	       '"caption": "what changed"}]: images on the ticket (attach_image first); before may be left out for something new')
+	if not isinstance(evidence, list) or not evidence or len(evidence) > EVIDENCE_MAX:
+		raise TicketError(how + f" (1 to {EVIDENCE_MAX} pairs)")
+	out = []
+	for i, p in enumerate(evidence, 1):
+		if not isinstance(p, dict) or set(p) - EVIDENCE_KEYS:
+			raise TicketError(f"evidence[{i}]: keys are before, after, caption" + (f", not {', '.join(sorted(set(p) - EVIDENCE_KEYS))}" if isinstance(p, dict) else "") + ". " + how)
+		if not (isinstance(p.get("after"), str) and p["after"].strip()):
+			raise TicketError(f"evidence[{i}]: after is required (the image showing the result). " + how)
+		cap = p.get("caption")
+		if not (isinstance(cap, str) and cap.strip() and len(cap.strip()) <= CAPTION_MAX and "\n" not in cap.strip()):
+			raise TicketError(f"evidence[{i}]: caption is required: one line, up to {CAPTION_MAX} chars, saying what the reviewer should see")
+		if p.get("before") is not None and not isinstance(p["before"], str):
+			raise TicketError(f"evidence[{i}]: before must be an image name (or left out)")
+		out.append({**({"before": p["before"].strip()} if (p.get("before") or "").strip() else {}), "after": p["after"].strip(), "caption": cap.strip()})
+	return out
 
 
 def _short_list(v) -> bool:
@@ -786,6 +821,26 @@ class Store:
 			raise TicketError(f"{raw['id']} not completed: this board requires evidence (require_evidence). Pass {' and '.join(miss)}"
 			                  + (f"; a ticket with nothing to test gets the tag {' or '.join(ex)}" if ex else "")
 			                  + ". CLI: --test / --image / --not-verified (\"\" = nothing left unverified).")
+
+	def _evidence_names(self, tid: str, pairs: list[dict]) -> list[dict]:
+		"""Each pair's before / after resolved to the full stored names of images on tid (caller holds the lock). Every problem in one error."""
+		from . import media  # noqa: PLC0415 (media imports errors only, but keep store's imports light)
+		have = [m for m in self.backend.media_list(tid, repo=self.config.get("media") == "repo") if media.NAME_RE.match(m["name"])]
+		out, bad = [], []
+		for i, p in enumerate(pairs, 1):
+			q = dict(p)
+			for k in ("before", "after"):
+				if k in p:
+					try:
+						q[k] = media.resolve(self, tid, p[k], have=have)
+					except TicketError as e:  # NotFound too
+						bad.append(f"evidence[{i}].{k}: {e}")
+			if "before" in q and q.get("before") == q.get("after") and not bad:
+				bad.append(f"evidence[{i}]: before and after are the same image ({q['after']}): attach the shot from before your change")
+			out.append(q)
+		if bad:
+			raise TicketError(f"{tid} not completed: " + "; ".join(bad) + ". Attach images with attach_image (CLI attach-image) and name them by what they show")
+		return out
 
 	def worker_tools(self, profile: str | None = None) -> list[str]:
 		"""The MCP tools a worker of `profile` gets: the board's base set (`worker_tools`, default WORKER_TOOLS), minus the profile's
@@ -3449,7 +3504,7 @@ class Store:
 	             refs: list[str] | None = None, handoff: str | None = None, principal: str | None = None, request_id: str | None = None,
 	             followup: dict | None = None, session: str | None = None, closes: list[str] | None = None,
 	             touched: list[str] | None = None, usage: dict | None = None, tests: list[str] | None = None, images: list[str] | None = None,
-	             not_verified: list[str] | None = None, worked_minutes: int | None = None) -> dict:
+	             not_verified: list[str] | None = None, worked_minutes: int | None = None, evidence: list[dict] | None = None) -> dict:
 		"""Finish a claimed ticket: status done (or review when the board's `review` is on), summary appended to the body (dated, signed).
 		Also stored as `result` {summary, files, refs, handoff, by, at}: files = paths changed, refs = PR / commit / URL, handoff = what a
 		downstream ticket must know. `result.principal` = the human the claim was made for (copied from the claim). Tickets that wait on this one get it in their context() as `upstream`.
@@ -3465,8 +3520,12 @@ class Store:
 		(a Claude Code hook summing the transcript, an orchestrator, a person), stored as result.usage; a worker never guesses it.
 		tests = ["<command> -> <its last line>"], images = [screenshot paths], not_verified = [what was not checked] (CORE-23): stored in
 		`result` when given; required on a board with require_evidence (tests or images, and not_verified, [] allowed).
-		worked_minutes (AI-40) = how long the work itself took, when the claim also covered waiting: logged on the complete event."""
+		worked_minutes (AI-40) = how long the work itself took, when the claim also covered waiting: logged on the complete event.
+		evidence = [{before?, after, caption}] (AI-72): before / after = images on this ticket (media.py; name or a label only one image
+		has), stored as result.evidence with the full names; a missing, ambiguous or non-image reference refuses the complete before
+		anything changes. Pairs count as images for require_evidence; plain images=[...] stays valid."""
 		_check_result_input("complete", summary, files, refs, handoff)
+		evidence = _evidence_input(evidence)
 		closes = _closes_input(tid, closes)
 		if touched is not None:
 			_check_result_input("complete", summary, touched, None, None)
@@ -3485,7 +3544,9 @@ class Store:
 		def done():
 			if (seen := self._seen_request(agent, request_id, "complete", tid) or self._repeat(tid, agent, "complete")):
 				return seen
-			self._check_evidence(self._fresh(tid), tests, images, not_verified)  # before the claim is touched (retake writes)
+			self._check_evidence(self._fresh(tid), tests, images or evidence, not_verified)  # before the claim is touched (retake writes)
+			if evidence:
+				result["evidence"] = self._evidence_names(tid, evidence)  # refused here: nothing changed yet
 			c = self._holder(tid, agent, principal, retake=True, session=session)
 			clash[:] = [c["clash"]] if c.get("clash") else []
 			if c.get("principal"):

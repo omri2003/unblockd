@@ -255,6 +255,9 @@ def remove(store, tid: str, ref: str, by: str | None = None) -> dict:
 
 	def run():
 		name = resolve(store, tid, ref)
+		pairs = (store.get(tid).get("result") or {}).get("evidence") or []
+		if any(name in (p.get("before"), p.get("after")) for p in pairs):  # AI-72: the reviewer would see a broken pair
+			raise TicketError(f"{name} is evidence in {tid}'s result (a before / after pair): it stays while the result does")
 		if not store.backend.media_delete(tid, name, repo=_repo(store)):
 			raise NotFound(f"{tid} has no image {ref}")
 		store._log("image", tid, by or None, f"delete {name}")

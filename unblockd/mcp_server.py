@@ -565,7 +565,7 @@ def complete(id: str, agent: str | None = None, summary: str = "", files: list[s
              handoff: str | None = None, principal: str | None = None, request_id: str | None = None, followup: dict | None = None,
              closes: list[str] | None = None, touched: list[str] | None = None, next: bool = False, branch: str | None = None, board: str | None = None, by: str | None = None,
              usage: dict | None = None, tests: list[str] | None = None, images: list[str] | None = None, not_verified: list[str] | None = None,
-             worked_minutes: int | None = None) -> dict:
+             worked_minutes: int | None = None, evidence: list[dict] | None = None) -> dict:
 	"""Finish your claimed ticket (agent = your worker name, by= is accepted too): status done (review on boards that require a human look),
 	summary appended to its body. summary = cause -> fix -> tests, and what was NOT verified. Also stored as the ticket's `result`: files =
 	paths you changed, refs = PR / commit / URL, handoff = what tickets waiting on this one must know; they get it in their context as
@@ -573,6 +573,10 @@ def complete(id: str, agent: str | None = None, summary: str = "", files: list[s
 	not_verified = [what you did not check]; required on boards whose context.rules.require_evidence is set (tests or images, plus
 	not_verified, [] allowed; tickets with an exempt tag need none). worked_minutes = how long the work took, when your claim also
 	covered waiting (default: counted from your first heartbeat).
+	UI work: evidence = [{before?, after, caption}] before / after image pairs (AI-72), no HTML page: before / after = images on the
+	ticket (attach_image first; name or label) or uploaded right here with before_data / after_data = base64, before / after = the file
+	name. Name an image by what it shows, <view>-<theme>-<width> (drawer-light-1400.png), never before / after or the ticket id; one pair
+	per view (1400 light, 1400 dark, 390). caption = one line: what the reviewer should see. A missing image refuses the complete.
 	A write that timed out may still have landed: get_ticket before retrying, or retry with the same request_id (any fresh id you pick
 	per write, e.g. a uuid): a repeat changes nothing and answers already: true. Repeating your own complete / release also answers already: true.
 	Part done, rest waiting on another ticket: followup={title, done_when?, blocked_by: [ids], body?, priority?, touches?} completes this one AND
@@ -585,9 +589,26 @@ def complete(id: str, agent: str | None = None, summary: str = "", files: list[s
 	usage = {input, output, cache_read, cache_write, model, source, from, to}: token counters a hook, orchestrator or person MEASURED.
 	Never fill it yourself: you cannot see your own token use, so leave it out (a Claude Code hook may add it to this call)."""
 	agent = _who(agent, by)
+	evidence = _inline_evidence(BOARDS.get(board), id, agent, evidence) if evidence else evidence
 	return _then(_ack(BOARDS.get(board).complete(id, agent, summary, files=files, refs=refs, handoff=handoff, principal=principal,
 	                                             request_id=request_id, followup=followup, session=SESSION, closes=closes, touched=touched, usage=usage,
-	                                             tests=tests, images=images, not_verified=not_verified, worked_minutes=worked_minutes)), board, agent, next, principal, branch)
+	                                             tests=tests, images=images, not_verified=not_verified, worked_minutes=worked_minutes, evidence=evidence)), board, agent, next, principal, branch)
+
+
+def _inline_evidence(store, tid: str, agent: str, evidence) -> list:
+	"""complete(evidence=) items carrying before_data / after_data (base64): uploaded first (media.add, the before / after value as its
+	file name), the pair then names the stored image. Anything else goes to the store as given (it checks the shape)."""
+	if not isinstance(evidence, list):
+		return evidence
+	out = []
+	for p in evidence:
+		if isinstance(p, dict) and ("before_data" in p or "after_data" in p):
+			p = dict(p)
+			for k in ("before", "after"):
+				if (data := p.pop(f"{k}_data", None)) is not None:
+					p[k] = media.add(store, tid, media.decode(data), by=agent, filename=p.get(k) or None)["name"]
+		out.append(p)
+	return out
 
 
 @tool

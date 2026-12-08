@@ -254,6 +254,15 @@ complete(id, agent, summary)   or   release(id, agent, reason)
   `require_evidence` (config) a complete without a test line or image, or without `not_verified`, is refused before anything changes,
   and the error says what to pass; tickets with an exempt tag (default `no-evidence`) need none. `context.rules.require_evidence` =
   `{exempt_tags}` or `null`.
+- **Before / after pairs** (AI-72): work a person checks by eye ends with image pairs, not an HTML page:
+  `complete(..., evidence=[{"before": "drawer-light-1400.<hash>.webp", "after": "drawer-light-1400.<hash>.webp", "caption": "Empty sections are one chip row"}])`.
+  `before` / `after` name images on the ticket (see Images on tickets: the full name, or a label only one image has); `before` is left
+  out for something new; `caption` is one line (<= 300 chars), up to 20 pairs. Stored as `result.evidence` with the full names; a
+  missing, ambiguous or repeated image, a missing caption or an unknown key refuses the complete before anything changes. Pairs count
+  as images for `require_evidence`; `images=[...]` stays valid. MCP may upload in the same call (`before_data` / `after_data` =
+  base64, `before` / `after` = the file name); CLI `complete --pair BEFORE AFTER CAPTION` (repeatable; a local file is uploaded first,
+  its file name is its label; BEFORE `-` = none); REST body key `evidence`. An image used in `result.evidence` can't be deleted.
+  Convention (owner, 2026-11-23): name each image by what it shows, `<view>-<theme>-<width>`, one pair per view (1400 light, 1400 dark, 390).
 - **Notes that land as a worker finishes** (AI-50): `complete`, `release` and `ask_human` replies carry the same `inbox` (same caps,
   flag `unread_before_complete` / `_release` / `_ask`) for notes left after the worker's last heartbeat, and `complete` stores their
   numbers as `result.unread` for the reviewer.
