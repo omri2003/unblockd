@@ -122,6 +122,9 @@ BRANCH_DAYS = 14  # a linked branch with no commit for this long is still listed
 _QUEUE: dict[str, threading.RLock] = {}
 _DEC: dict[str, tuple] = {}  # board key -> (signature, {id: decorated ticket}, the state _derive patches the next board from)
 
+# Ticket keys that were removed (CORE-165: pillar_step, section, never set on any ticket). An old file still loads; _write drops them.
+DROPPED = ("pillar_step", "section")
+
 # Field -> (default, validator). Add a field here and the API + MCP accept it.
 FIELDS = {
 	"title": ("", lambda v: isinstance(v, str) and 0 < len(v.strip()) <= 200),
@@ -129,8 +132,6 @@ FIELDS = {
 	"priority": (None, lambda v: v is None or v in PRIORITIES),
 	"owner": (None, lambda v: isinstance(v, str) and 0 < len(v) <= 40),
 	"pillar": (None, lambda v: v is None or (isinstance(v, str) and len(v) <= 40)),
-	"pillar_step": (None, lambda v: v is None or (isinstance(v, int) and v > 0)),
-	"section": ("", lambda v: isinstance(v, str) and len(v) <= 80),
 	"blocked_by": ([], lambda v: isinstance(v, list) and all(isinstance(x, str) and ID_RE.match(x) for x in v)),
 	# a group (epic), not a blocker: this ticket is a part of that one. Loop-checked, the parent must exist
 	# the roadmap version this ticket ships in: a key of the board's `milestones` (separate from parent, so a ticket can be in an epic AND a version)
@@ -248,7 +249,7 @@ def summarize(t: dict, fields=()) -> dict:
 
 # The limits of the FIELDS validators above, in numbers: what an error names and what board_info returns as `limits`, so an agent can
 # check before it writes. Keep them equal to the validators (tests/test_tool_docs.py checks each one at its edge).
-LIMITS = {"title": {"chars": 200}, "section": {"chars": 80}, "owner": {"chars": 40}, "pillar": {"chars": 40},
+LIMITS = {"title": {"chars": 200}, "owner": {"chars": 40}, "pillar": {"chars": 40},
           "waiting_on": {"chars": QUESTION_MAX}, "body": {"chars": BODY_MAX, "with_notes": True},
           "done_when": {"items": 20, "chars": 200}, "guidelines": {"items": 10, "chars": 200}, "touches": {"items": 30, "chars": 200}, "docs": {"items": 30, "chars": 200},
           "tags": {"items": 20, "chars": 40}, "components": {"items": 20, "chars": 100}, "skills": {"items": 20, "chars": 100},
@@ -262,8 +263,6 @@ def _field_problem(k: str, v) -> str:
 		return f"invalid status: one of {', '.join(x for x in STATUSES if x != 'pending')}"
 	if k == "priority":
 		return "invalid priority: one of P0, P1, P2, P3 or null"
-	if k == "pillar_step":
-		return "invalid pillar_step: a whole number > 0, or null"
 	if k == "parent":
 		return "invalid parent: a ticket id like BUG-12, or null"
 	if k == "milestone":
@@ -318,7 +317,10 @@ def refuse_open_bind(host: str, token: str | None) -> None:
 	                 "or set UNBLOCKD_ALLOW_OPEN=1 if the port is only reachable by you (e.g. published on 127.0.0.1 by Docker).")
 
 
-AGENT_KEYS = {"name", "tags", "pillars", "model", "instructions", "docs", "skills", "mcp", "tools", "tools_off", "lease_minutes"}
+AGENT_KEYS = {"name", "tags", "pillars", "model", "instructions", "docs", "skills", "mcp", "tools", "tools_off", "lease_minutes", "color"}
+# a profile's badge colour (UI-123), in the order of the UI's --ag0..--ag5 tokens (static/index.html AGC; tests/test_tools.py checks they match);
+# none set = picked from a hash of the profile name
+AGENT_COLORS = ("blue", "violet", "teal", "orange", "rose", "olive")
 # what a `--tools worker` server keeps: every tool WORK_LOOP.md tells a worker to call (tests/test_tools.py checks it, AI-41)
 WORKER_TOOLS = ("claim_next", "claim_ticket", "heartbeat", "add_note", "complete", "release", "ask_human", "read_doc", "get_ticket",
                 "create_ticket", "create_tickets", "split_ticket", "update_ticket", "arch_set_edge", "arch_remove_edge", "agents_now")
@@ -383,6 +385,8 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 			raise TicketError(f"{CONFIG_FILE}: agent {ag['name']}: tags, pillars, docs, skills and mcp are lists of strings")
 		if set(ag) - AGENT_KEYS:
 			raise TicketError(f"{CONFIG_FILE}: agent {ag['name']}: unknown key(s) {', '.join(sorted(set(ag) - AGENT_KEYS))}. Allowed: {', '.join(sorted(AGENT_KEYS))}")
+		if ag.get("color") is not None and ag["color"] not in AGENT_COLORS:
+			raise TicketError(f"{CONFIG_FILE}: agent {ag['name']}: {_color_rule()}")
 		if "lease_minutes" in ag and not _minutes(ag["lease_minutes"]):
 			raise TicketError(f"{CONFIG_FILE}: agent {ag['name']}: lease_minutes must be a positive number of minutes (e.g. 30), at most 1440")
 	for k in ("lease_minutes", "lease_max_minutes"):
@@ -422,6 +426,10 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 		agents = [o["name"] for o in cfg["owners"] if o.get("kind") == "agent"]
 		cfg["default_owner"] = (agents or [cfg["owners"][0]["name"]])[0]
 	return cfg
+
+
+def _color_rule() -> str:
+	return f"color must be one of {', '.join(AGENT_COLORS)}, or null (picked from the profile name)"
 
 
 def _minutes(v) -> bool:
@@ -563,6 +571,8 @@ class Store:
 		return self.backend.read_file(path)
 
 	def _write(self, t: dict) -> None:
+		for k in DROPPED:  # CORE-165: fields that no longer exist leave an old ticket file on its next write
+			t.pop(k, None)
 		t["rev"] = t.get("rev", 0) + 1  # every ticket write goes through here (claims and heartbeats never touch the ticket)
 		self.backend.write(t)
 
@@ -745,13 +755,14 @@ class Store:
 	def tools_view(self) -> dict:
 		"""What the Agents panel shows: every tool, the default and current base set, and per profile its additions, removals and result."""
 		base = list(self.config.get("worker_tools") or WORKER_TOOLS)
-		return {"all": list(MCP_TOOLS), "default": list(WORKER_TOOLS), "base": base,
-		        "profiles": [{"name": a["name"], "tools": a.get("tools") or [], "tools_off": a.get("tools_off") or [],
+		return {"all": list(MCP_TOOLS), "default": list(WORKER_TOOLS), "base": base, "colors": list(AGENT_COLORS),
+		        "profiles": [{"name": a["name"], "tools": a.get("tools") or [], "tools_off": a.get("tools_off") or [], "color": a.get("color"),
 		                      "effective": self.worker_tools(a["name"])} for a in self.config["agents"]]}
 
 	def set_tools(self, base: list[str], profiles: dict, by: str = "human") -> dict:
-		"""Save the worker tool sets to unblockd.json: `base` = every worker's set, `profiles` = {name: {tools: [...], tools_off: [...]}}
-		(only the differences from base are stored). Only these keys are rewritten; the rest of the file stays as it is (re-indented)."""
+		"""Save the worker tool sets to unblockd.json: `base` = every worker's set, `profiles` = {name: {tools: [...], tools_off: [...], color?}}
+		(only the differences from base are stored; `color` = the profile's badge colour, one of AGENT_COLORS or None = from the name,
+		changed only when the key is sent). Only these keys are rewritten; the rest of the file stays as it is (re-indented)."""
 		by = str(by or "human").strip()[:40] or "human"
 		if self.profile_of(by):  # a worker must not widen its own tool set (same rule as update_board)
 			raise TicketError(f"the worker tool sets are the owner's to change, and {by!r} is a worker: tell the human which tool you need (release with missing=, or ask_human)")
@@ -771,6 +782,9 @@ class Store:
 		unknown = [p for p in profiles if p not in names]
 		if unknown:
 			raise TicketError(f"unknown profile(s) {', '.join(unknown)}: profiles are {', '.join(names) or 'none'}")
+		for p, ch in profiles.items():
+			if isinstance(ch, dict) and ch.get("color") is not None and ch["color"] not in AGENT_COLORS:
+				raise TicketError(f"{p}: {_color_rule()}")
 		def run():
 			raw = self.backend.read_config()[0] or {}
 			old = json.loads(json.dumps(raw))  # for the config event's before / after
@@ -789,7 +803,12 @@ class Store:
 						ag[k] = v
 					else:
 						ag.pop(k, None)
-			self._save_config(raw, by, "worker tools", before=old)
+				if "color" in ch:
+					if ch["color"]:
+						ag["color"] = ch["color"]
+					else:
+						ag.pop("color", None)
+			self._save_config(raw, by, "worker tools and badge colours", before=old)
 		self._locked(run)
 		return self.tools_view()
 

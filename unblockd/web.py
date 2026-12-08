@@ -46,8 +46,8 @@ POST   tickets/<id>/split                {"titles": [...], "sequential"?, "by"?}
 GET    tickets/<id>/context              docs + attached files to read before working it (?content=0: each doc's `sent` without its text; a sent doc over a third of the budget also gets `outline` + `outline_chars`; when a doc did not fit, `fits_budget` = the smallest budget that sends all)
 GET    knowledge                         who reads what: tickets, docs, ticket->doc (with the tag / profile it came from) and doc->doc edges, the rules that send docs, plus no_docs / broken / hubs / orphans
 GET    files                             project file paths (no .git / node_modules / tickets/, capped at 3000): what the form suggests for docs and touches
-GET    tools                             worker tool sets: {all, default, base, profiles: [{name, tools, tools_off, effective}]}
-PUT    tools                             {"base": [...], "profiles": {name: {"tools", "tools_off"}}, "by"?}  save them to unblockd.json -> the same
+GET    tools                             worker tool sets: {all, default, base, colors, profiles: [{name, tools, tools_off, color, effective}]}
+PUT    tools                             {"base": [...], "profiles": {name: {"tools", "tools_off", "color"?}}, "by"?}  save them (and badge colours) to unblockd.json -> the same
 PATCH  config                            {"changes": {key: value | null}, "by"?, "expected"?}  change the board's settings (update_board): each key replaced whole, null = back to the default;
                                          every problem in one 400, nothing written; 400 for a worker -> {changed, settings, warnings?}
 GET    roadmap                           the milestones in order with progress counts, the next one, and the unscheduled counts

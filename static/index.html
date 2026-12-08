@@ -29,6 +29,7 @@
   --mono:ui-monospace,"Cascadia Mono","SF Mono",Consolas,monospace;
   --body:-apple-system,BlinkMacSystemFont,"Segoe UI Variable Text","Segoe UI Variable","Segoe UI",system-ui,Roboto,"Helvetica Neue",sans-serif;
   --r:8px; --rc:12px; /* controls / cards and panels */
+  --ctl:36px; --ctl-sm:32px; /* THE control height: every button, field and dropdown is --ctl tall, dense bars (bulk) --ctl-sm, so controls in one row line up (owner pick 2026-12-07); 44 px on touch */
   /* elevation: soft layered shadows (dev/premium-look trial); colours via light-dark so dark mode gets deeper, not lighter, shadows */
   --shc:light-dark(rgba(16,24,40,.07),rgba(0,0,0,.45)); --shc2:light-dark(rgba(16,24,40,.12),rgba(0,0,0,.6));
   --sh1:inset 0 1px 0 var(--hl),0 1px 2px var(--shc),0 1px 3px var(--shc);
@@ -84,14 +85,15 @@ h1{font-size:clamp(1.4rem,3.2vw,1.8rem);line-height:1.1}
 .prog{display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums} .prog i{display:block;width:44px;height:5px;border-radius:3px;background:var(--line);overflow:hidden} .prog b{display:block;height:100%;background:var(--jade)}
 .card.sel{outline:2px solid var(--jade);outline-offset:-2px;background-color:var(--jade-soft)}
 .bulk{position:fixed;z-index:45;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 16px;background:var(--surface);border-top:2px solid var(--jade);box-shadow:0 -4px 16px rgba(0,0,0,.12)}
-.bulk select,.bulk input{border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:5px 8px;max-width:150px;min-width:0} .bulk input{width:110px}
+.bulk select,.bulk input{border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:5px 8px;max-width:150px;min-width:0} .bulk .dd{max-width:150px} .bulk .ddb{padding:5px 8px} .bulk input{width:110px;box-shadow:var(--sh1);line-height:1.45} .bulk .btn{align-self:stretch} /* one row, one look: the inputs sit raised like the dropdowns beside them, buttons as tall as the row */
 body.hasbulk{padding-bottom:150px} body.hasbulk .toasts{bottom:calc(var(--bulkh,90px) + 12px)}
 .lane{margin:6px 4px 0;font-size:.74rem;font-weight:700;letter-spacing:.03em;text-transform:uppercase;color:var(--muted);display:flex;gap:6px;border-bottom:1px solid var(--line);padding-bottom:2px;min-width:0} .lane:first-child{margin-top:0} .lane span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .lane .n{margin-left:auto;font-variant-numeric:tabular-nums}
 #bpanel summary{display:inline-flex;align-items:center;gap:8px;border-radius:var(--r);margin:0 -6px;padding:0 6px;cursor:pointer} #bpanel summary:hover,#bpanel[open] summary{background:var(--surface)}
 #bpanel summary[inert]{cursor:default;background:none} #bpanel summary[inert] .chev{display:none}
 .chev{width:.5em;height:.5em;border:solid var(--muted);border-width:0 2px 2px 0;transform:translateY(-.12em) rotate(45deg);flex:none} #bpanel[open] .chev{transform:translateY(.1em) rotate(-135deg)}
-#bpanel .sbody{left:0;right:auto;width:min(320px,calc(100vw - 32px));gap:2px;padding:6px}
-.bi{display:flex;justify-content:space-between;gap:12px;align-items:baseline;width:100%;text-align:left;border:0;background:none;border-radius:var(--r);padding:8px 10px;cursor:pointer;color:var(--ink);font:inherit} .bi:hover,.bi:focus-visible{background:var(--paper)} .bi[aria-current=true]{font-weight:700} .bi[aria-current=true]::after{content:"✓";order:2} .bi .hint{margin-left:auto;min-width:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden} /* UI-102: a long error (a path, a key list) stays 3 lines inside the menu; the whole text is its title */ .bi .bx{font-size:.72rem;font-weight:700;color:var(--cinnabar);border:1px solid currentColor;border-radius:99px;padding:0 6px;margin-left:4px;white-space:nowrap} /* UI-102: not only config errors (a down database, a missing folder) */
+#bpanel .sbody{left:0;right:auto;width:min(360px,calc(100vw - 32px));gap:2px;padding:6px}
+.bi{display:flex;justify-content:space-between;gap:12px;align-items:baseline;width:100%;text-align:left;border:0;background:none;border-radius:var(--r);padding:8px 10px;cursor:pointer;color:var(--ink);font:inherit} .bi:hover,.bi:focus-visible{background:var(--paper)} .bi[aria-current=true]{font-weight:700} .bi[aria-current=true]::after{content:"✓";order:2} .bi .hint{margin-left:auto;min-width:0;overflow-wrap:anywhere}
+.bie{padding:0 10px 10px;font-size:.84rem} .bie p{margin:0 0 6px} .bie .bnext{color:var(--ink)} .bie .bmsg{color:var(--muted);overflow-wrap:anywhere;max-height:12em;overflow:auto} /* UI-125: the next step first, then the server's whole message (scrolls only if huge), then Retry */ .bi .bx{font-size:.72rem;font-weight:700;color:var(--cinnabar);border:1px solid currentColor;border-radius:99px;padding:0 6px;margin-left:4px;white-space:nowrap} /* UI-102: not only config errors (a down database, a missing folder) */
 .tag{font-size:.74rem;color:var(--muted)} .chip .n{font-variant-numeric:tabular-nums;opacity:.7;margin-left:2px} .ag{font-weight:700;color:var(--slate)}
 .chip{border:1px solid var(--line);background:var(--surface);border-radius:99px;padding:3px 11px;cursor:pointer;font-size:.85rem;line-height:1.4}
 .chip:hover{border-color:var(--muted)}
@@ -133,24 +135,24 @@ body.hasbulk{padding-bottom:150px} body.hasbulk .toasts{bottom:calc(var(--bulkh,
 .nr.open{margin:6px -12px 0;padding:11px 12px 14px;background:var(--paper);border-radius:8px;border-bottom-color:transparent}
 a.btn{display:inline-block;text-decoration:none}
 .nid{background:none;border:0;padding:0;cursor:pointer;color:inherit;text-decoration:none} .nid:hover .tid{text-decoration:underline}
-.nttl{flex:1 1 10ch;min-width:0;background:none;border:0;padding:0;text-align:left;cursor:pointer;font-weight:600;overflow-wrap:anywhere}
+.nttl{flex:1 1 18ch;min-width:0;background:none;border:0;padding:0;text-align:left;cursor:pointer;font-weight:600;overflow-wrap:anywhere}
 .nttl::after{content:'';display:inline-block;width:.38em;height:.38em;margin:0 0 .15em .55em;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);opacity:.5}
 .nttl[aria-expanded=true]::after{transform:rotate(-135deg);margin-bottom:-.05em}
 .nd-bl{font-size:.78rem;color:var(--muted)} .why.park{color:var(--muted)}
 .nd-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;font-size:.9rem} .nd-h time,.nd-age{color:var(--muted);font-size:.8rem;margin-left:auto}
-.rq{color:var(--amber)} form.edit .rq-l.rqe :is(input,select,textarea){border-color:var(--amber)} /* not .empty: that is the empty-state box (dashed, centred) */
+.rq{color:var(--amber)} form.edit .rq-l.rqe :is(input,select,textarea,.ddb){border-color:var(--amber)} /* not .empty: that is the empty-state box (dashed, centred) */
 .nb{font-size:.72rem;font-weight:800;border:1px solid currentColor;border-radius:3px;padding:0 5px;color:var(--slate)} .nb.r{color:var(--plum)} .nb.s{color:var(--amber)}
 .nd-q{font-size:.9rem;color:var(--muted);margin:2px 0 0;overflow-wrap:anywhere}
 .nr:not(.open) .nd-q{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;cursor:pointer}
 .nr:not(.open) .nd-q.w{display:block;overflow:visible}
 .nd-ln{font-size:.82rem;color:var(--muted);margin:2px 0 0;overflow-wrap:anywhere}
-.late{border-left:3px solid var(--cinnabar);padding:2px 0 2px 10px;margin:8px 0} .late h4,.late h3{margin-top:0} .late .nn p{white-space:pre-wrap}
+.late{border-left:3px solid var(--cinnabar);padding:2px 0 2px 10px;margin:8px 0} .late h4,.late h3{margin-top:0} 
 .nd-rs .nd-q{color:var(--ink)} .nd-rs .nd-q b{font-weight:700} .nd-rs .rnv{margin:4px 0 0;padding:2px 8px;border-left:3px solid var(--amber);background:var(--amber-soft);border-radius:4px;font-size:.86rem;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere} .nd-rs .rnv b{color:var(--amber)} .nd-rm{margin:3px 0 0;font-size:.8rem;color:var(--muted)} .nd-rm .prb{margin:0} .nd-rm a{color:var(--jade)} /* UI-88 */
 .nd-q.lt{color:var(--ink)} .nd-q.lt b{color:var(--cinnabar)}
 .nr.open .nd-q{white-space:pre-wrap;color:var(--ink);font-size:.95rem;margin:6px 0 4px}
 .nr-x h4{margin:12px 0 4px;font-size:.8rem;color:var(--muted)} .nr-x p{margin:6px 0 0}
-.nn{list-style:none;margin:0;padding:0;display:grid;gap:7px} .nn li{border-left:2px solid var(--line);padding-left:9px}
-.nn p{margin:1px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.88rem} .nn time{color:var(--muted);font-size:.78rem}
+.nn{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:7px} .nn li{border-left:2px solid var(--line);padding-left:9px}
+.nt{margin:1px 0 0;overflow-wrap:anywhere;font-size:.88rem} .nt p{margin:0 0 4px} .nt>:last-child{margin-bottom:0} .nk{font-weight:700} .nn time{color:var(--muted);font-size:.78rem}
 .nd-f{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0} .nd-f input,.nd-f textarea{flex:1 1 200px;min-width:0;border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:5px 8px}
 .nd-f.rv{align-items:flex-start} .rqd{flex:1 1 200px;min-width:0} .rqd>summary{display:inline-block;cursor:pointer;color:var(--muted);font-size:.88rem;font-weight:600;text-decoration:underline dotted;text-underline-offset:3px;list-style:none;padding:5px 2px} .rqd>summary::-webkit-details-marker{display:none} .rqd[open]>summary{margin-bottom:4px} .rqd>textarea,.rqd>input{display:block;width:100%;margin-bottom:6px;box-sizing:border-box}
 .nd-f textarea{field-sizing:content;min-height:4.4em;max-height:45vh;resize:vertical}
@@ -314,8 +316,8 @@ a.btn{display:inline-block;text-decoration:none}
 .mvm{position:absolute;right:0;bottom:calc(100% + 4px);display:grid;min-width:130px;background:var(--surface);border:1px solid var(--ink);border-radius:var(--r);box-shadow:0 6px 18px rgba(0,0,0,.2);overflow:hidden}
 .mvm button,.ovm button{text-align:left;background:none;border:0;padding:7px 12px;cursor:pointer;font-weight:600} .mvm button:hover,.ovm button:hover{background:var(--jade-soft)}
 .qa{display:flex;gap:6px;margin-bottom:10px}
-#bulk select[data-bulk=priority]{width:7.5em}
-.qa input,.qa select{border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:6px 8px;min-width:0}
+#bulk [data-bulk=priority]+.dd{width:7.5em}
+.qa input,.qa .ddb{border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:6px 8px;min-width:0} .qa .dd{flex:0 0 5.4em;width:5.4em} .qa .ddcb .qa-p{width:100%}
 .qa-p{flex:0 0 5.4em;width:5.4em;font:700 .82rem var(--mono);text-transform:uppercase;color:var(--muted);text-align:center} .qa-t{flex:1}
 .age{white-space:nowrap} .age.stl{color:var(--amber);font-weight:700} /* not .late: that is the late-notes box (red bar, margins) and broke the card row */
 .tabs{display:none}
@@ -324,7 +326,7 @@ a.btn{display:inline-block;text-decoration:none}
   .bar{position:relative;z-index:6} .bar>#depSeg{flex:1 1 100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none} .bar .chip{flex:none;padding:6px 12px} .bar>#depSeg{overflow:visible} #depSeg .vico{flex:1;justify-content:center} .fpanel{position:static} .fbody{left:0;right:0;width:auto;max-height:none;overflow:visible} .fpanel>.fbody{top:auto;margin-top:8px} /* UI-25: right under Filters (static position), over the pills, so a chip that adds a pill no longer moves the panel */ .bar .fpanel summary{padding:8px 14px}
   .btn{padding:8px 14px} .card{padding:10px}
   #kbBtn{display:none} /* no keyboard on a phone */
-  header{position:relative} #bpanel{position:static} #bpanel .sbody{left:0;right:0;width:auto} .bi{padding:13px 12px;font-size:1rem}
+  header{position:relative} #bpanel{position:static} #bpanel .sbody{left:0;right:0;width:auto} .bi{padding:13px 12px;font-size:1rem} .bie{padding:0 12px 12px}
   .tabs{display:flex;position:sticky;top:0;z-index:5;background:var(--paper);border-bottom:1px solid var(--line);margin:0 -16px 10px;padding:0 16px}
   .tab{flex:1;white-space:nowrap;border:0;border-bottom:3px solid transparent;background:none;padding:8px 2px 7px;font-weight:700;color:var(--muted);cursor:pointer;line-height:1.15}
   .tab .n{display:block;font:800 1.1rem var(--display);font-variant-numeric:tabular-nums}
@@ -358,7 +360,23 @@ aside h3{font-size:.82rem;font-weight:700;color:var(--muted);border-top:1px soli
 .body .warn{background:var(--amber-soft);padding:6px 10px;border-radius:var(--r)}
 .dw{list-style:none;margin:0 0 8px;padding:0} .dw li{position:relative;padding-left:1.5em;margin:0 0 3px;overflow-wrap:anywhere} .dw li::before{content:'☐';position:absolute;left:0;color:var(--muted)} .dw.gl li::before{content:'–'} /* guidelines (AI-52): limits on how to work it, not checks */
 .body ul,.body ol{margin:0 0 8px;padding-left:1.3em} .body li{margin:0 0 2px;overflow-wrap:anywhere}
-.body .mdh{font-family:var(--display);font-weight:700;margin:12px 0 4px;font-size:1rem} .body h5.mdh{font-size:.95rem} .body h6.mdh{font-size:.88rem;color:var(--muted)}
+/* markdown (UI-112): one renderer (md / bodyHtml), so a heading, list, quote, code block or table looks the same in docs, Details, results, notes and chat */
+.mdh{font-family:var(--display);font-weight:700;line-height:1.3;margin:14px 0 4px;font-size:.95rem;text-wrap:balance} .mdh:first-child{margin-top:0}
+.mdh.h1{font-size:1.15rem;letter-spacing:-.01em} .mdh.h2{font-size:1.04rem} .mdh.h3{font-size:.97rem} .mdh.h4{font-size:.92rem} .mdh.h5{font-size:.88rem} .mdh.h6{font-size:.76rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.mdl{margin:0 0 8px;padding-left:1.4em} .mdl .mdl{margin:2px 0 0} .mdl li{margin:0 0 2px;overflow-wrap:anywhere} .mdl li::marker{color:var(--muted)} .mdl li>p{margin:2px 0} .mdl li>p:last-child{margin-bottom:0}
+.mdl li.mdk{list-style:none;margin-left:-1.15em} .mdbox{color:var(--muted)}
+.mdq{margin:0 0 10px;padding:1px 0 1px 12px;border-left:3px solid var(--line);color:var(--muted)} .mdq>:last-child{margin-bottom:0} .mdq .mdq{margin-top:4px}
+.mdr{border:0;border-top:1px solid var(--line);margin:14px 0}
+.mdc{margin:0 0 10px;padding:10px 12px;max-width:100%;overflow-x:auto;white-space:pre;tab-size:4;font:.8rem/1.55 var(--mono);color:var(--ink);background:var(--sunk);border:1px solid var(--line);border-radius:var(--r)}
+.mdc code{font-size:inherit;background:none;padding:0;border-radius:0;overflow-wrap:normal}
+/* a table scrolls in its own box (the page never does); shadows on its edges say there is more (they ride the scroll: background-attachment local) */
+.mdt{margin:0 0 10px;max-width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:var(--r);
+  background:linear-gradient(90deg,var(--surface) 40%,transparent) left/24px 100% no-repeat local,linear-gradient(270deg,var(--surface) 40%,transparent) right/24px 100% no-repeat local,
+  radial-gradient(farthest-side at 0 50%,var(--shc2),transparent) left/12px 100% no-repeat scroll,radial-gradient(farthest-side at 100% 50%,var(--shc2),transparent) right/12px 100% no-repeat scroll,var(--surface)}
+.mdt table{border-collapse:collapse;min-width:100%;font-size:.85rem;line-height:1.4}
+.mdt th,.mdt td{padding:6px 10px;text-align:left;vertical-align:top;min-width:5em;max-width:26em;overflow-wrap:anywhere;border-bottom:1px solid var(--line)} .mdt th,.mdt code{overflow-wrap:break-word} /* code and headers break only between words; a column never squeezes under 5em, so a wide table scrolls in its box */
+.mdt th{font-weight:650;color:var(--muted);font-size:.78rem;background:color-mix(in srgb,var(--sunk) 55%,transparent)} .mdt tbody tr:last-child td{border-bottom:0}
+.mdt th+th,.mdt td+td{border-left:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
 .body a{color:var(--jade)}
 .toast .idlink{color:inherit} .idlink{background:none;border:0;padding:0;margin:0;font:inherit;font-weight:700;color:var(--jade);cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px}
 .dwarn{display:grid;gap:3px;margin:0 0 12px;font-weight:600;font-size:.9rem}
@@ -372,7 +390,7 @@ aside h3{font-size:.82rem;font-weight:700;color:var(--muted);border-top:1px soli
 aside.dropping{outline:3px dashed var(--jade);outline-offset:-8px}
 .docv,.kb{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);max-height:calc(100% - 32px);overflow-y:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px 20px}
 .docv{z-index:41;width:min(760px,calc(100% - 32px))}
-.docv pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.84rem;background:var(--sunk);padding:10px;border-radius:var(--r)}
+.docv pre:not(.mdc){white-space:pre-wrap;overflow-wrap:anywhere;font-size:.84rem;background:var(--sunk);padding:10px;border-radius:var(--r)}
 .kb{z-index:31;width:min(560px,calc(100% - 32px));padding-bottom:18px}
 .cmdk{position:fixed;z-index:31;top:12vh;left:50%;transform:translateX(-50%);width:min(620px,calc(100% - 32px));max-height:min(520px,76vh);display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 40px rgba(10,16,13,.25);overflow:hidden}
 .cmdk input{border:0;border-bottom:1px solid var(--line);background:none;color:var(--ink);font:inherit;font-size:1.05rem;padding:14px 16px;outline:none}
@@ -406,14 +424,18 @@ kbd{font-family:var(--mono);font-size:.82rem;background:var(--sunk);border:1px s
 .spanel .sbody{z-index:8;left:auto;right:0;width:min(330px,calc(100vw - 32px))} #gmore .sbody{left:0;right:auto;width:min(240px,calc(100vw - 32px))} .sbody .hint{margin:0}
 #apanel .sbody{width:min(660px,calc(100vw - 32px));gap:8px} .astat{width:100%;border-collapse:collapse;font-size:.88rem;font-variant-numeric:tabular-nums}
 .astat th{font-size:.74rem;color:var(--muted);font-weight:700;text-align:right;padding:0 6px 5px;vertical-align:bottom} .astat td{text-align:right;padding:6px;border-top:1px solid var(--line);vertical-align:top}
-.astat th:first-child,.astat td:first-child{text-align:left;padding-left:0} .astat td:first-child b{display:block} .astat .nm{display:block;font-size:.76rem;color:var(--muted);font-weight:400;overflow-wrap:anywhere}
+.astat th:first-child,.astat td:first-child{text-align:left;padding-left:0} .astat td:first-child b{display:flex;align-items:center} .astat .nm{display:block;font-size:.76rem;color:var(--muted);font-weight:400;overflow-wrap:anywhere}
+.atw{overflow-x:auto;min-width:0} /* a phone's 8 columns (with Median tokens) are wider than the panel: the table scrolls, the page does not */ .alive td{border-top:0;padding:0 0 8px;text-align:left} .alist{list-style:none;margin:0;padding:0;display:grid;gap:6px} .ali{border-left:3px solid var(--amber);border-radius:2px;padding:2px 0 2px 10px;display:grid;gap:3px;min-width:0} .ali .liv{margin-top:0} .ali .lbar{margin-top:2px;order:9}
+.alt{font:inherit;font-size:.86rem;text-align:left;display:flex;gap:6px;align-items:baseline;min-width:0;padding:2px 0;border:0;background:none;color:var(--ink);cursor:pointer} .alt>span:not(.ltag){overflow-wrap:anywhere} .alt:hover>span:not(.ltag){text-decoration:underline} .alt .tid{flex:none}
+.ltag{flex:none;font-size:.7rem;font-weight:700;color:var(--muted);border:1px solid var(--line);border-radius:99px;padding:0 6px} .aln{display:flex;flex-wrap:wrap;gap:2px 10px;font-size:.78rem;color:var(--muted)} .aln q{color:var(--ink);font-style:normal} .aln i{font-style:normal}
 .astat td.warn{color:var(--amber);background:var(--amber-soft);font-weight:700} .astat .sub2{display:block;font-size:.72rem;color:var(--muted);font-weight:400} .astat .sub3{display:block}
 .nsug{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:6px 0 0;font-size:.8rem;color:var(--muted)} .nsg{font:inherit;font-size:.8rem;border:1px dashed var(--line);border-radius:999px;padding:2px 9px;background:var(--surface);color:var(--ink);cursor:pointer} .nsg:hover{border-color:var(--jade);border-style:solid}
 .aptabs{margin:0 0 4px} .tlbox{border:1px solid var(--line);border-radius:8px;padding:8px 10px;display:grid;gap:6px} .tlbox h4{margin:0;display:flex;justify-content:space-between;align-items:baseline;font-size:.9rem} .tlbox h4 span{font-size:.76rem;color:var(--muted);font-weight:400}
 .tls{display:flex;flex-wrap:wrap;gap:5px} .tl{font:inherit;font-family:var(--mono);font-size:.76rem;border:1px solid var(--line);border-radius:6px;padding:2px 8px;background:var(--paper);color:var(--muted);cursor:pointer}
 .tl[aria-pressed="true"]{background:var(--jade-soft);border-color:var(--jade);color:var(--ink)} .tl.inh[aria-pressed="true"]{background:none;border-color:var(--jade);border-style:dashed} .tl.off{text-decoration:line-through}
+.agcr{display:grid;gap:4px;padding-top:6px;border-top:1px dashed var(--line)} .agcs .chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px 2px 3px} .agcs .agi{width:18px;height:18px;margin:0} .agcx{font-size:.76rem;color:var(--muted);padding-left:78px} @media(max-width:600px){.agcx{padding-left:0}} .tlbox h4 .agn{display:inline-flex;align-items:center;font-size:.9rem;color:var(--ink);font-weight:700}
 .tlact{display:flex;flex-wrap:wrap;gap:8px;align-items:center} #apanel .sbody{grid-template-columns:minmax(0,1fr)} #apanel .sbody>*,.tlbox{min-width:0} #apanel .hint code{overflow-wrap:anywhere} .astat .nm{display:block}
-@media(max-width:600px){.astat{font-size:.8rem}.astat th,.astat td{padding-inline:3px}}
+@media(max-width:600px){.astat{font-size:.8rem}.astat th,.astat td{padding-inline:2px} .astat td:first-child b .agi{display:none} /* UI-123: no room for the badge in a phone's 7 columns; the live rows under it carry it */}
 .splitf{display:grid;gap:8px;margin:14px 0 4px;padding:12px;border:1px solid var(--jade);border-radius:var(--r);background:var(--jade-soft)}
 .splitf h3{margin:0;border:0;padding:0} .splitf label{font-size:.85rem;font-weight:600} .splitf .chk{display:flex;gap:6px;align-items:center}
 .splitf textarea{width:100%;min-height:84px;resize:vertical;border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:7px 9px}
@@ -428,6 +450,17 @@ form.edit .fmg{display:grid;gap:10px;grid-template-columns:1fr 1fr;padding-top:1
 .pc{max-width:100%;overflow-wrap:anywhere;display:inline-flex;align-items:center;gap:3px;border:1px solid var(--line);background:var(--surface);border-radius:12px;padding:1px 3px 1px 9px;font-size:.82rem;font-weight:600}
 .pc button{border:0;background:none;color:var(--muted);cursor:pointer;font-size:1rem;line-height:1;padding:0 4px} .pc button:hover{color:var(--cinnabar)}
 form.edit .pick .pq{flex:1 1 140px}
+/* New ticket / edit: prefix (or status) | owner | priority on one line; Blocked by = the drawer's ticket lines, growing down above the search */
+form.edit .frow{display:grid;gap:10px;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end}
+form.edit .frow2{display:grid;gap:10px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:end} form.edit .frow2>.full{grid-column:auto} /* edit: Area | Milestone */
+form.edit .fpri .lt{width:0;min-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis} /* the meaning never widens the column */
+form.edit .fpri .segc{display:flex;flex-wrap:nowrap} form.edit .fpri .chip{padding:5px 10px;font-weight:600}
+.segc [data-fprio][aria-pressed="true"]{--ind:var(--surface);color:var(--pc,var(--ink))} .segc [data-fprio]::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--pc,var(--muted));margin-right:5px;vertical-align:1px} .segc [data-fprio=""]::before{display:none} [data-fprio="P0"]{--pc:var(--cinnabar)} [data-fprio="P1"]{--pc:var(--amber)} [data-fprio="P2"]{--pc:var(--jade)} [data-fprio="P3"]{--pc:var(--slate)} /* each priority keeps its colour as a dot (the label says it too); the pressed one is written in it */
+form.edit .rq-l.rqe .segc{box-shadow:inset 0 0 0 1px var(--amber)}
+.pick[data-rows]{display:grid;gap:6px} .pick[data-rows] .pcs{display:grid} .pick[data-rows] .pcs:empty{display:none}
+.pick[data-rows] .pc{display:block;border:0;background:none;padding:0;border-radius:0;font-size:inherit;font-weight:400}
+.links .lk{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;gap:8px;align-items:baseline;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:4px 4px 4px 8px}
+.links .lk button{display:inline-block;width:auto;box-shadow:none;align-self:center;border:0;background:none;color:var(--muted);cursor:pointer;font-size:1.05rem;line-height:1;padding:4px 8px;border-radius:var(--r)} .links .lk button:hover{color:var(--cinnabar);background:var(--sunk);box-shadow:none}
 .dchips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:14px 0 0} .body+.dchips{margin-top:4px}
 .echip{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:2px 10px;border-radius:999px;font-size:.82rem;background:var(--sunk);color:var(--muted);border:1px solid transparent;overflow-wrap:anywhere} /* UI-95: flat labels, not tags */
 .echip.add{display:inline-block;padding:4px 12px;line-height:1.4;border-radius:14px;background:var(--surface);color:var(--ink);border-color:var(--amber);font:inherit;font-size:.82rem;font-weight:600;text-align:left;cursor:pointer;box-shadow:var(--sh1)} .echip.add:hover{box-shadow:var(--sh2)} .echip.add .wi{color:var(--amber)} .echip.add .wi{margin-right:3px} .echip.add .go{white-space:nowrap} .echip.add u{text-underline-offset:2px}
@@ -446,6 +479,24 @@ form.edit .lbl{display:grid;gap:4px;font-size:.85rem;font-weight:600}
 form.edit label{display:grid;gap:4px;font-size:.85rem;font-weight:600;align-content:end} /* end: a half-width field beside one with a hint line keeps its input on the same line */
 form.edit input,form.edit select,form.edit textarea{border:1px solid var(--line);background:var(--paper);border-radius:var(--r);padding:7px 9px;font-weight:400;min-width:0}
 form.edit textarea{min-height:220px;resize:vertical;font-family:var(--mono);font-size:.86rem}
+/* Dropdowns: a hidden <select> (still the value) under a raised button; the list is a popover card. Prefix = an input with the same list as suggestions */
+.dd{position:relative;display:grid;min-width:0} select.ddsel{display:none}
+.ddb{display:flex;align-items:center;gap:8px;width:100%;min-width:0;text-align:left;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:var(--r);padding:7px 10px;font-weight:400;cursor:pointer;box-shadow:var(--sh1);transition:box-shadow .15s ease-out}
+.ddb:hover{box-shadow:var(--sh2)} .ddb[aria-expanded=true]{border-color:var(--jade)} .ddb.mono .ddv{font:700 .9em var(--mono)}
+.ddv{flex:1;min-width:0;display:flex;align-items:center;gap:7px} .ddv>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .ddv.ph{color:var(--muted)}
+.ddb .chev,.ddtg .chev{transition:transform .15s ease-out} .ddb[aria-expanded=true] .chev,.ddcb[open] .ddtg .chev{transform:translateY(.1em) rotate(-135deg)}
+.ddl{position:fixed;inset:auto;margin:0;z-index:80;min-width:140px;width:max-content;max-width:min(360px,calc(100vw - 16px));max-height:300px;overflow:auto;overscroll-behavior:contain;padding:4px;list-style:none;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:var(--rc);box-shadow:var(--sh3);font-size:14px;font-weight:400;line-height:1.35;text-align:left;text-transform:none;letter-spacing:normal}
+.ddl:focus{outline:none} .ddl:focus-visible li.on{outline:2px solid var(--jade);outline-offset:-2px}
+.ddl li{display:flex;align-items:center;gap:8px;min-height:36px;padding:6px 10px 6px 8px;border-radius:var(--r);cursor:pointer;white-space:nowrap} .ddl li.on{background:color-mix(in srgb,var(--ink) 7%,transparent)}
+.ddl li[aria-selected=true]{font-weight:600} .ddk{flex:none;width:14px;text-align:center;color:var(--jade);font-weight:700} .ddl li[aria-selected=true] .ddk::before{content:"✓"}
+.ddt{min-width:0;overflow:hidden;text-overflow:ellipsis} .ddt.mono{font:700 .86em var(--mono)} .ddh{margin-left:auto;padding-left:16px;color:var(--muted);font-size:.8rem;font-weight:400}
+.ddd{flex:none;width:8px;height:8px;border-radius:50%;background:var(--dc,var(--muted))}
+.ddl mark{background:var(--jade-soft);color:var(--jade);border-radius:3px} .ddl .ddsep{min-height:0;height:1px;padding:0;margin:4px 6px;background:var(--line);cursor:default} .ddl .ddnew{color:var(--muted)} .ddl .ddnew b{color:var(--ink)}
+.ddcb.chv input{padding-right:30px} .ddtg{position:absolute;right:1px;top:1px;bottom:1px;display:flex;align-items:center;border:0;background:none;padding:0 11px;cursor:pointer;color:var(--muted)} .ddtg:hover{color:var(--ink)} .ddtg .chev{border-color:currentColor}
+form.edit .ddcb input{width:100%;font:700 .95em/calc(1.45em/.95) var(--mono);text-transform:uppercase;background:var(--surface);padding:7px 10px;box-shadow:var(--sh1);transition:box-shadow .15s ease-out} form.edit .ddcb.chv input{padding-right:30px} form.edit .ddcb input:hover{box-shadow:var(--sh2)} form.edit .ddcb[open] input{border-color:var(--jade)} form.edit .ddcb input::placeholder{text-transform:none;font:400 13.6px var(--body)} /* typeable, but looks like the pick-only buttons beside it */
+@media (pointer:coarse){.ddl li{min-height:44px} .ddb{min-height:40px}}
+@media (prefers-reduced-motion:no-preference){.ddl{animation:ddin .12s ease-out}} @keyframes ddin{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){.ddb,.ddb .chev,.ddtg .chev{transition:none}}
 /* CORE-77 / CORE-78 / AI-39: what create would add, shown while you type (POST tickets/hints) */
 .fsim{display:grid;gap:3px;padding:8px 10px;border-left:3px solid var(--amber);background:var(--amber-soft);border-radius:6px;font-size:.84rem;font-weight:400}
 .fsim p{margin:0;min-width:0} .fsim .fsr{display:flex;gap:8px;align-items:baseline} .fsim .tid{font-family:var(--mono);font-weight:700;flex:none}
@@ -458,7 +509,7 @@ form.edit textarea{min-height:220px;resize:vertical;font-family:var(--mono);font
 .formrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .msg{font-size:.88rem;color:var(--muted)} .msg.err{color:var(--cinnabar)}
 .hint{color:var(--muted);font-weight:400;font-size:.78rem}
-@media (max-width:480px){form.edit,form.edit .fmg{grid-template-columns:1fr}}
+@media (max-width:480px){form.edit,form.edit .fmg{grid-template-columns:1fr} form.edit .frow{grid-template-columns:minmax(0,1fr) auto} form.edit .frow>:first-child{grid-column:1/-1} form.edit .frow2{grid-template-columns:1fr}}
 /* view switch + graph. Graph = Obsidian-style force layout: arrows point from
    the blocker to what it blocks, and blockers drift left of what they block. */
 .trow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -505,21 +556,20 @@ form.edit textarea{min-height:220px;resize:vertical;font-family:var(--mono);font
 @media (min-width:1100px){body.chat-open .wrap{margin-right:420px}}
 .chead{display:flex;align-items:center;gap:8px;padding:14px 16px 10px;border-bottom:1px solid var(--line)}
 .chead h2{font-size:1.05rem;margin-right:auto}
-.clog{flex:1;overflow-y:auto;padding:14px 16px;display:grid;gap:12px;align-content:start}
+.clog{flex:1;overflow-y:auto;padding:14px 16px;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-content:start}
 .cm{max-width:92%;overflow-wrap:anywhere}
 .cm.user{justify-self:end;background:var(--jade-soft);border-radius:10px 10px 2px 10px;padding:8px 11px}
 .cm.bot{justify-self:start}
-.cm.bot p{margin:0 0 8px}.cm.bot p:last-child{margin:0}
+.cm p{margin:0 0 8px}.cm p:last-child{margin:0}
 .cm.err{color:var(--cinnabar)}
 .cm .used{display:block;margin-top:4px;font-size:.76rem;color:var(--muted)}
 .prop{border:1px solid var(--line);background:var(--paper);border-radius:var(--r);padding:8px 10px;margin-top:8px;display:grid;gap:4px}
 .prop .pt{font-weight:600}.prop .pm{font-size:.8rem;color:var(--muted)}.prop .row{display:flex;gap:6px;align-items:center}
 .prop.off{opacity:.55}
-.cm table{border-collapse:collapse;font-size:.88rem}.cm td,.cm th{border:1px solid var(--line);padding:3px 6px;text-align:left}
 .ref{border:1px solid var(--line);background:var(--paper);border-radius:4px;padding:0 5px;font:inherit;font-weight:700;cursor:pointer;color:var(--ink);text-decoration:none;white-space:nowrap}
 .ref:hover{border-color:var(--ink)} .ref.bref{color:var(--slate)}
 .cempty{color:var(--muted);font-size:.9rem}
-.cempty code{cursor:pointer}
+.cempty .cask{display:block;width:100%;min-height:var(--ctl);margin:0 0 6px;padding:6px 12px;text-align:left;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh1);cursor:pointer} .cempty .cask:hover{box-shadow:var(--sh2)} /* example questions: buttons (keyboard reaches them), body font, not code */
 .cform{border-top:1px solid var(--line);padding:10px 12px;position:relative}
 .cform textarea{width:100%;min-height:64px;max-height:200px;resize:vertical;border:1px solid var(--line);background:var(--paper);border-radius:var(--r);padding:8px 10px}
 .cform .formrow{margin-top:6px;justify-content:space-between}
@@ -608,6 +658,7 @@ i.c-done{background:var(--jade)} i.c-review{background:var(--plum)} i.c-doing{ba
 .dchev .chev{transition:transform .15s ease-out} .dchev[aria-expanded=false] .chev{transform:translateY(0) rotate(-45deg)} .dband h3 .dbh{flex:1}
 .dgrp.shut h3,.dband.shut h3{margin-bottom:0} .dhit{font-style:normal;font-weight:700;color:var(--jade)} .dgh .dhit{margin-left:auto;font-size:.74rem}
 .dq{flex:1 1 220px;max-width:340px;min-width:0;padding:6px 10px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);color:var(--ink);font:inherit;box-shadow:var(--sh1)} .dqn{font-variant-numeric:tabular-nums;min-width:0}
+@media (max-width:600px){.dq{flex-basis:100%;max-width:none} .dqn{order:1}} /* phone: the search takes the row, Collapse all and Refresh share the next one */
 .dbh{position:relative;display:flex;align-items:center;gap:7px;width:100%;min-height:26px;padding:2px 4px;border:0;border-radius:6px;background:none;color:var(--ink);font:inherit;font-size:.84rem;font-weight:700;text-align:left;cursor:pointer;min-width:0}
 .dbh:hover,.dbh.on{background:var(--surface)} .dbh.sel{box-shadow:0 0 0 1.5px var(--ink)}
 .dbh em{font-style:normal;font-weight:400;color:var(--muted);font-size:.78rem;white-space:nowrap} .dbh .bn{white-space:nowrap}
@@ -718,16 +769,16 @@ i.c-done{background:var(--jade)} i.c-review{background:var(--plum)} i.c-doing{ba
 .mleg{position:absolute;left:10px;bottom:10px;z-index:6;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;max-width:calc(100% - 220px);background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--sh1);padding:5px 10px;font-size:.8rem;color:var(--muted);cursor:default}
 .mleg span{display:inline-flex;align-items:center;gap:6px;color:var(--ink)} .mleg svg{flex:none;overflow:visible}
 #mAh path{fill:var(--muted)} #mAhS path{fill:var(--ink)} #mAhX path{fill:var(--cinnabar)}
-.mc{position:absolute;width:184px;height:76px;display:flex;flex-direction:column;justify-content:center;gap:1px;padding:6px 12px;text-align:left;cursor:pointer;min-width:0;overflow:hidden;
+.mc{position:absolute;width:184px;height:76px;display:flex;flex-direction:column;justify-content:safe center;gap:1px;padding:6px 12px;text-align:left;cursor:pointer;min-width:0;overflow:hidden;
   border:1px solid var(--line);border-radius:var(--r);background:color-mix(in srgb,var(--surface),var(--slate) calc(var(--h,0)*24%));transition:opacity .18s ease-out}
 .mc:hover{border-color:var(--ink)}
 .mc.doing{outline:2px solid var(--amber);outline-offset:-2px}
 .mc.on{border-color:var(--ink);box-shadow:0 0 0 2px var(--ink)}
 .mc.fade{opacity:.4} .mc.fade:hover{opacity:1}
 .mc .t{font:700 .92rem var(--display);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:12px}
-.mc .k{font:.72rem var(--mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mc .n{display:flex;flex-wrap:nowrap;overflow:hidden;white-space:nowrap;gap:0 9px;font-size:.74rem;font-weight:700;font-variant-numeric:tabular-nums;margin-top:3px}
-.mc .c-doing{color:var(--amber)} .mc .c-todo{color:var(--muted)} .mc .c-pending{color:var(--slate)} .mc .c-review{color:var(--plum)}
+.mc .k{font:.72rem/1.2 var(--mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mc .n{display:flex;flex-wrap:wrap;overflow:hidden;white-space:nowrap;gap:0 8px;line-height:1.2;font-size:.74rem;font-weight:700;font-variant-numeric:tabular-nums;margin-top:3px}
+/* counts wrap to a second line instead of being cut ("2 revi"); tight line-height keeps title + key + 2 lines inside the fixed 76 px node */ .mc .c-doing{color:var(--amber)} .mc .c-todo{color:var(--muted)} .mc .c-pending{color:var(--slate)} .mc .c-review{color:var(--plum)}
 .mc .pd{position:absolute;top:9px;right:9px;width:8px;height:8px;border-radius:50%;background:var(--cinnabar)}
 .maptip{position:absolute;z-index:5;max-width:320px;background:var(--ink);color:var(--paper);border-radius:6px;padding:6px 10px;font-size:.82rem;pointer-events:none;box-shadow:0 6px 18px rgba(0,0,0,.25)} .maptip code{color:inherit;background:none;padding:0}
 .mapmsg{background:var(--sunk);border-radius:8px;padding:18px 20px;max-width:640px} .mapmsg p{margin:0 0 8px} .mapmsg ol{margin:0;padding-left:20px;display:grid;gap:6px}
@@ -785,7 +836,7 @@ i.c-done{background:var(--jade)} i.c-review{background:var(--plum)} i.c-doing{ba
 .card.dc{border-radius:10px;padding:5px 12px 5px 15px}
 .card.dragging{transform:none}
 .seal{border-radius:5px}
-.qa input,.qa select{border-radius:10px;padding:7px 10px;box-shadow:var(--sh1)}
+.qa input,.qa .ddb{border-radius:10px;padding:7px 10px;box-shadow:var(--sh1)}
 .mv summary{box-shadow:var(--sh1)}
 .lrow{box-shadow:none} .lsec{border-radius:var(--rc);box-shadow:var(--sh1)} .lsec .lane{padding:0 4px 4px}
 .lsec .lane+.lrow,.lsec .props+.lrow{border-top-left-radius:var(--rc);border-top-right-radius:var(--rc)} .lrow:last-child{border-bottom-left-radius:var(--rc);border-bottom-right-radius:var(--rc)}
@@ -822,12 +873,12 @@ body{font-optical-sizing:auto} h1{letter-spacing:-.02em} .logo{font-weight:700}
 /* 8 material discipline: only objects float */
 .hdr .btn.ghost{background:transparent;border-color:transparent;box-shadow:none;font-weight:500}
 .hdr .btn.ghost:hover,.hdr .spanel[open]>summary.btn.ghost{background:var(--sunk);border-color:transparent;box-shadow:none}
-.hdr .btn.q{color:var(--muted)} .hdr .btn.q:hover{color:var(--ink)}
-.qa input,.qa select{background:transparent;border:1px dashed color-mix(in srgb,var(--ink) 30%,var(--line));box-shadow:none;transition:background-color .15s ease-out,box-shadow .15s ease-out}
-.qa input:hover,.qa select:hover{border-style:solid}
-.qa input:focus,.qa select:focus,.qa-t:not(:placeholder-shown){background:var(--surface);border-style:solid;border-color:var(--line);box-shadow:var(--sh2)}
-/* UI-104: a board with schema prefixes gets a <select> here; same dashed box, its own small arrow so it still reads as a picker */
-.qa select.qa-p{appearance:none;-webkit-appearance:none;cursor:pointer;padding-right:18px;text-align-last:center;color:var(--muted);background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);background-position:calc(100% - 11px) 52%,calc(100% - 7px) 52%;background-size:4px 4px,4px 4px;background-repeat:no-repeat}
+.hdr .btn.q{color:var(--muted)} .gico{display:block;flex:none} /* the Settings gear: an 18 px stroke icon like the view switch and Filters, not a ~10 px text glyph */ .hdr .btn.q:hover{color:var(--ink)}
+.qa input,.qa .ddb{background:transparent;border:1px dashed color-mix(in srgb,var(--ink) 30%,var(--line));box-shadow:none;transition:background-color .15s ease-out,box-shadow .15s ease-out}
+.qa input:hover,.qa .ddb:hover{border-style:solid}
+.qa input:focus,.qa .ddb:focus,.qa .ddb[aria-expanded=true],.qa-t:not(:placeholder-shown){background:var(--surface);border-style:solid;border-color:var(--line);box-shadow:var(--sh2)}
+/* UI-104: a board with schema prefixes gets a <select> here (shown as the dropdown button); same dashed box, its own small arrow so it still reads as a picker */
+.qa .ddb{justify-content:center;gap:4px;padding:7px 8px;color:var(--muted);font:700 .82rem var(--mono)} .qa .ddb .ddv{flex:0 1 auto} .qa .ddb .chev{width:.42em;height:.42em}
 .mv summary{box-shadow:none}
 .card.blocked{box-shadow:none} .card.blocked:hover{transform:none;box-shadow:var(--sh1)}
 .card.cur,.lrow.cur{outline:2px solid color-mix(in srgb,var(--ink) 55%,transparent);outline-offset:2px} .card.cur{box-shadow:var(--sh2)}
@@ -882,6 +933,10 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 .vl{display:grid;grid-template-columns:0fr;opacity:0;transition:grid-template-columns .2s ease-out,margin-left .2s ease-out,opacity .15s ease-out} .vl>span{overflow:hidden;white-space:nowrap}
 .vico[aria-pressed="true"] .vl{grid-template-columns:1fr;margin-left:6px;opacity:1}
 @media (prefers-reduced-motion:no-preference){::view-transition-old(root),::view-transition-new(root){animation-duration:.15s;animation-timing-function:ease-out}}
+/* one control height (--ctl): text-size .btn.sm and things inside a card keep their own */
+.btn:not(.sm),.ddb,.bar input[type=search],form.edit :is(input:not([type=checkbox]):not([type=radio]),select){min-height:var(--ctl)} .btn:not(.sm){display:inline-flex;align-items:center;justify-content:center;gap:6px;padding-block:0} .bar input[type=search]{height:var(--ctl);padding-block:0} /* height from --ctl, not padding: padding made 34 / 36 / 38 px neighbours */
+.bulk :is(.btn,.ddb,input,select){min-height:var(--ctl-sm)}
+@media (pointer:coarse){:root{--ctl:44px;--ctl-sm:44px}}
 @media (prefers-reduced-motion:reduce){.card.justdone,.card.justdone .dl1>*,.dtk{animation:none} .dtk{display:none} .dhow>summary::before{transition:none} .ld i,.topbar::before{animation:none} .topbar::before{width:100%;opacity:.55} .dcard{transition:none} body.peek .wrap{transition:none} .rmrow .chev{transition:none} .dg-sx .chev{transition:none} .pulse,.card.flash,.toast,.dots::after{animation:none} .eg,.mc,.mapin,.mapin.anim,.mapin.rs .mc,.btn,.card,.rmi,.nbadge,.vico,.links button,.qa input,.qa select{transition:none} .card:hover,.btn:active,.nbadge:active,.vico:active,.card:active,.rmi:active,.links button:active{transform:none} aside,.fbody,.ovm,.mvm,.cmdk{animation:none} .liv .pulse::after{display:none} .ind,.ind.go,.vl,.sl>*,.nx-body,.nx-more,.nexttog .chev,.dg-body,.digest .chev,.dchev .chev{transition:none}}
 </style>
 </head>
@@ -889,7 +944,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 <div class="wrap">
   <header>
     <div class="trow"><div class="logo"><i class="mark" aria-hidden="true"></i>unblockd</div><details class="spanel" id="bpanel"><summary id="bsum" title="Switch board (B)"><h1 id="appTitle">Tickets</h1><i class="chev" aria-hidden="true"></i></summary><div class="fbody sbody" id="bbody"></div></details><div class="vico-g" id="viewSeg" role="group" aria-label="View"></div><button type="button" class="nbadge" id="needsBadge" hidden title="Needs you (i)" aria-label="Needs you"></button><details class="spanel" id="mpanel"><summary class="btn ghost" id="mSum" aria-label="More: Ask AI, Agents, Settings, layout" title="More">⋯</summary><div class="fbody sbody" id="mbody"></div></details></div>
-    <div class="hdr"><button class="btn ghost" id="chatBtn" type="button" title="Ask AI about this board (c)" aria-label="Ask AI about this board">Ask AI</button><button class="btn" id="newBtn" type="button" title="New ticket (n)">New ticket</button><details class="spanel" id="apanel"><summary class="btn ghost" id="agBtn" title="Agent stats: per-profile cycle times from the activity log">Agents</summary><div class="fbody sbody" id="abody"></div></details><details class="spanel" id="spanel"><summary class="btn ghost q" aria-label="Settings" title="Settings (this browser). t cycles the theme">⚙</summary><div class="fbody sbody" id="sbody">
+    <div class="hdr"><button class="btn ghost" id="chatBtn" type="button" title="Ask AI about this board (c)" aria-label="Ask AI about this board">Ask AI</button><button class="btn" id="newBtn" type="button" title="New ticket (n)">New ticket</button><details class="spanel" id="apanel"><summary class="btn ghost" id="agBtn" title="Agent stats: per-profile cycle times from the activity log">Agents</summary><div class="fbody sbody" id="abody"></div></details><details class="spanel" id="spanel"><summary class="btn ghost q" aria-label="Settings" title="Settings (this browser). t cycles the theme"><svg class="gico" viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="4.2"/><circle cx="8" cy="8" r="1.6"/><path d="M8 1.6v2.2M8 12.2v2.2M1.6 8h2.2M12.2 8h2.2M3.5 3.5l1.5 1.5M11 11l1.5 1.5M3.5 12.5L5 11M11 5l1.5-1.5"/></svg></summary><div class="fbody sbody" id="sbody">
       <div class="seg" id="setTheme" data-l="Theme" role="group" aria-label="Theme"></div>
       <div class="seg" id="setDensity" data-l="Density" role="group" aria-label="Density"></div>
       <div class="seg" id="setDigest" data-l="Digest" role="group" aria-label="While you were away digest"></div>
@@ -993,7 +1048,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
   <form class="cform" id="cform">
     <ul class="ac" id="ac" role="listbox" hidden></ul>
     <label for="cin" class="hint">Link a ticket with <code>#</code>, another board's ticket with <code>#board/ID</code>, a board with <code>@</code></label>
-    <textarea id="cin" placeholder="What's blocking the combat pillar?" aria-autocomplete="list" aria-controls="ac"></textarea>
+    <textarea id="cin" placeholder="What's blocking the next release?" aria-autocomplete="list" aria-controls="ac"></textarea>
     <div class="formrow"><span class="msg" id="cmsg" role="status"></span><button class="btn" type="submit" id="csend">Ask</button></div>
   </form>
 </section>
@@ -1141,9 +1196,10 @@ const justDone=new Map(); // UI-121: ticket id -> when a poll brought it to done
 // Ticket picker (blocked_by in the edit form, Parent in the bulk bar): only tickets on this board can be chosen, so no free-text id is ever submitted.
 // multi: chips (.pc) are the value, read with pickIds(). single: choosing calls bulk('parent', id|'-') and keeps no chips.
 const pickChip=(id,l=id)=>`<span class="pc" data-id="${esc(id)}">${esc(l)}<button type="button" data-pkrm aria-label="Remove ${esc(l)}">×</button></span>`;
+const pickRow=id=>`<li class="pc" data-id="${esc(id)}"><span class="lk">${linkInner(BY.get(id))}<button type="button" data-pkrm aria-label="Remove ${esc(id)}" title="Remove">×</button></span></li>`; // o.rows: a chosen ticket as the drawer's line (id, status, title), one per line, list grows down above the search
 const pickIds=id=>[...$(id).querySelectorAll('.pc')].map(c=>c.dataset.id);
 // o.comp: the same picker over the architecture's components (chip = title, value = key) for a ticket's `components`
-const pickHtml=(id,sel,o={})=>`<div class="pick" id="${id}" data-skip="${esc(o.skip||'')}" ${o.single?'data-single="1"':''} ${o.none?'data-none="1"':''} ${o.comp?'data-comp-pick="1"':''} ${o.reg?`data-reg="${o.reg}"`:''} ${o.one?'data-one="1"':''} ${o.free?`data-free="${o.free}"`:''} ${o.ws?'data-ws="1"':''} ${o.pdraft?`data-pdraft="${esc(o.pdraft)}"`:''} ${o.act?`data-act="${o.act}" data-for="${esc(o.for)}"`:''}><span class="pcs">${o.free?sel.map(x=>pickChip(x)).join(''):o.reg?sel.filter(k=>k in (CFG[o.reg]||{})).map(k=>pickChip(k)).join(''):o.comp?sel.filter(k=>COMPS().some(c=>c.key===k)).map(k=>pickChip(k,ctitle(k))).join(''):sel.filter(x=>BY.has(x)).map(x=>pickChip(x)).join('')}</span><input class="pq" role="combobox" autocomplete="off"${o.draft?` data-draft="${esc(o.draft)}" value="${esc(DRAFTS[o.draft]||'')}"`:''}${o.title?` title="${esc(o.title)}"`:''} placeholder="${o.reg?'Search '+(o.reg==='mcp'?'MCP servers':'skills')+'…':o.comp?'Search components…':o.ph||'Search id or title…'}" aria-label="${o.label||(o.reg?(o.reg==='mcp'?'MCP servers':'Skills')+': search':o.comp?'Components: search':(o.ph?'Parent':'Blocked by')+': search tickets')}"><ul class="pl" hidden></ul></div>`;
+const pickHtml=(id,sel,o={})=>`<div class="pick" id="${id}" data-skip="${esc(o.skip||'')}" ${o.single?'data-single="1"':''} ${o.none?'data-none="1"':''} ${o.comp?'data-comp-pick="1"':''} ${o.reg?`data-reg="${o.reg}"`:''} ${o.one?'data-one="1"':''} ${o.free?`data-free="${o.free}"`:''} ${o.ws?'data-ws="1"':''} ${o.pdraft?`data-pdraft="${esc(o.pdraft)}"`:''} ${o.act?`data-act="${o.act}" data-for="${esc(o.for)}"`:''} ${o.rows?'data-rows="1"':''}><${o.rows?'ul':'span'} class="pcs${o.rows?' links':''}">${o.rows?sel.filter(x=>BY.has(x)).map(pickRow).join(''):o.free?sel.map(x=>pickChip(x)).join(''):o.reg?sel.filter(k=>k in (CFG[o.reg]||{})).map(k=>pickChip(k)).join(''):o.comp?sel.filter(k=>COMPS().some(c=>c.key===k)).map(k=>pickChip(k,ctitle(k))).join(''):sel.filter(x=>BY.has(x)).map(x=>pickChip(x)).join('')}</${o.rows?'ul':'span'}><input class="pq" role="combobox" autocomplete="off"${o.draft?` data-draft="${esc(o.draft)}" value="${esc(DRAFTS[o.draft]||'')}"`:''}${o.title?` title="${esc(o.title)}"`:''} placeholder="${o.reg?'Search '+(o.reg==='mcp'?'MCP servers':'skills')+'…':o.comp?'Search components…':o.ph||'Search id or title…'}" aria-label="${o.label||(o.reg?(o.reg==='mcp'?'MCP servers':'Skills')+': search':o.comp?'Components: search':(o.ph?'Parent':'Blocked by')+': search tickets')}"><ul class="pl" hidden></ul></div>`;
 // Suggestions for the free pickers (docs, touches, tags). FILES = GET /files, fetched when the form opens.
 let FILES={b:null,files:[],truncated:false};
 const dirsOf=fs=>[...new Set(fs.flatMap(f=>f.split('/').slice(0,-1).map((_,i,a)=>a.slice(0,i+1).join('/')+'/')))].sort();
@@ -1186,7 +1242,7 @@ function pickAdd(box,id,quiet){
   if(box.dataset.single){box.querySelector('.pl').hidden=true;bulk('parent',id);return;}
   if(box.dataset.act){box.querySelector('.pl').hidden=true;addBlocker(box.dataset.act,box.dataset.for,id);return;} // UI-8: the drawer's "+ blocker" pickers act on pick
   if(box.dataset.one) box.querySelectorAll('.pc').forEach(c=>c.remove()); // a picker for one value: choosing replaces
-  box.querySelector('.pcs').insertAdjacentHTML('beforeend',box.dataset.compPick?pickChip(id,ctitle(id)):pickChip(id)); markReq(); if(quiet)return; pickList(box); q.focus();
+  box.querySelector('.pcs').insertAdjacentHTML('beforeend',box.dataset.rows?pickRow(id):box.dataset.compPick?pickChip(id,ctitle(id)):pickChip(id)); markReq(); if(quiet)return; pickList(box); q.focus();
   if(box.dataset.pdraft) DRAFTS[box.dataset.pdraft]=id;
 }
 document.addEventListener('input',e=>{const b=e.target.closest?.('.pick');if(!b)return;if(b.dataset.free&&/,/.test(e.target.value)&&e.target.value.trim()!==','){pickTyped(b);return;}pickList(b);});
@@ -1248,6 +1304,7 @@ async function load(force){
     renderBar(); DATA=live; try{render();}finally{DATA=false;live=true;} if(state.view==='docs'&&docDue){docDue=false;loadDocs();} if((state.view==='map'||CFG.architecture)&&archDue){archDue=false;loadMap();} if(!$('chat').hidden&&!CH.busy) renderChat();
     if(openId && !editing){ BY.has(openId) ? showTicket(openId,true) : closeDrawer(); }
   };
+  if($('apanel').open&&AP.tab==='stats'&&AP.ev&&liveSig()!==apLive){const f=document.activeElement,k=f?.dataset?.open??f?.dataset?.aprange??f?.dataset?.aptab;renderAgents();if(k!=null)$('abody').querySelector(`[data-open="${k}"],[data-aprange="${k}"],[data-aptab="${k}"]`)?.focus();} // UI-53: a claim came or went while the panel is open: its lists follow, focus kept
   if(!force&&menuBusy()) return; // a re-render would destroy the open menu: keep the data, paint when it closes
   paint();
 }
@@ -1261,11 +1318,11 @@ const ARCHF=['id','status','effective_status','touches','components'], DOCF=['id
 const sigOf=(ts,f)=>JSON.stringify(ts.map(t=>f.map(k=>t[k])));
 let archSig=null, docSig=null, archDue=false, docDue=false;
 function paintBeats(){ // the liveness line (time + lease bar) of every card, and the open drawer's "last heard": nothing else reads a heartbeat
-  document.querySelectorAll('time[data-hb]').forEach(e=>{ const c=BY.get(e.closest('[data-open]')?.dataset.open)?.claim; if(c?.heartbeat_at) e.dataset.hb=c.heartbeat_at; if(c?.expires_at) e.dataset.exp=c.expires_at; });
+  document.querySelectorAll('time[data-hb]').forEach(e=>{ const c=BY.get(e.dataset.tid||e.closest('[data-open]')?.dataset.open)?.claim; if(c?.heartbeat_at) e.dataset.hb=c.heartbeat_at; if(c?.expires_at) e.dataset.exp=c.expires_at; });
   tickAges(); if(openId&&!editing&&!$('drawer').hidden&&BY.has(openId)&&!paint) showTicket(openId,true);
 }
 let DATA=false, live=false, DROP=null; // DATA: true only while paint() renders fresh ticket data (not the first paint: `live`). Only those renders animate (cards slide, Needs rows fade); a filter, search, group, view or board change just redraws. DROP: where the last drag ended, so that card slides from the pointer
-const MENUS='.mv[open],.ovf[open],#fpanel[open],#spanel[open],#apanel[open],#bpanel[open],#gmore[open],#mpanel[open]'; // the popovers: at most one is open at a time
+const MENUS='.mv[open],.ovf[open],#fpanel[open],#spanel[open],#apanel[open],#bpanel[open],#gmore[open],#mpanel[open],.dd[open]'; // the popovers: at most one is open at a time
 const menuBusy=()=>!!document.querySelector(MENUS);
 const closeMenus=keep=>document.querySelectorAll(MENUS).forEach(d=>d.contains(keep)||(d.open=false)); // all of them, except the one holding `keep`
 const flushPaint=()=>setTimeout(()=>{ if(paint&&!menuBusy()) paint(); });
@@ -1287,6 +1344,7 @@ const chips=(el,items,cur,attr)=>{el.innerHTML=chipsHtml(items,cur,attr);slidePi
 // Motion helper for EVERY segmented control: one .ind slides behind the single pressed button. A control rebuilt with innerHTML starts from where its last indicator was (PL),
 // so the 4 s poll re-placing the same value does not animate. Hidden controls are placed when they get a size (ResizeObserver). [data-track] = buttons change size too (#viewSeg): follow them per frame.
 const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+{ const n=matchMedia('(max-width: 600px)'), h=()=>{ $('q').placeholder=n.matches?'Search or an ID':'Search, an ID, or /regex/'; }; n.addEventListener('change',h); h(); } // the long hint is cut off on a phone; the tooltip still explains regex
 const PL=new Map(); // control key -> {k: pressed value, r: rect}
 const plRO=new ResizeObserver(es=>es.forEach(({target:el})=>{if(!el.isConnected)return plRO.unobserve(el);const z=el.offsetWidth+'x'+el.offsetHeight;if(z!==el._sz){el._sz=z;slidePill(el,true);}}));
 function slidePill(el,instant){
@@ -1352,7 +1410,7 @@ function matches(t){
   if(state.agent!=='ALL' && (state.agent==='NONE' ? !unrouted(t) : t.agent!==state.agent)) return false;
   if(state.prio.length && !state.prio.includes(t.priority)) return false;
   if(state.q&&state.rx!==null){ if(state.rxErr||!(state.rx.test(t.id+' '+t.title)||state.rx.test(t.id))) return false; }
-  else if(state.q){ const hay=(t.id+' '+t.title+' '+t.body+' '+(t.notes||[]).map(n=>n.text).join(' ')+' '+t.section+' '+t.owner+' '+(t.tags||[]).join(' ')+' '+(t.agent||'')).toLowerCase(); if(!state.q.toLowerCase().split(/\s+/).every(w=>hay.includes(w))) return false; }
+  else if(state.q){ const hay=(t.id+' '+t.title+' '+t.body+' '+(t.notes||[]).map(n=>n.text).join(' ')+' '+t.owner+' '+(t.tags||[]).join(' ')+' '+(t.agent||'')).toLowerCase(); if(!state.q.toLowerCase().split(/\s+/).every(w=>hay.includes(w))) return false; }
   return true;
 }
 // ---------- show mode: Only / Paths / Dim, applied to every filter ----------
@@ -1400,6 +1458,7 @@ function renderPills(){
 const VIEWK=['board','graph','docs','map','roadmap'], DEPS=['ALL','FREE','BLOCKED'];
 function urlWrite(){ // the view lives in the address bar (non-default values only): a link reproduces it. replaceState, so no history spam; ?board= and #ID stay
   const g=state.view==='graph',u=new URLSearchParams(location.search),sk=g?'showGraph':'showBoard';
+  if((u.get('board')||BOARD0).replace(/[^a-z0-9_-]/g,'')!==BOARD) return; // UI-126: Back/Forward already moved the address to another board's entry while switchBoard waits for its meta: a render now (a poll finding this board changed) must not write this board's view over it
   const v={view:state.view==='board'?'':state.view,q:state.q,pillar:state.pillar==='ALL'?'':state.pillar,owner:state.owner==='ALL'?'':state.owner,me:mineOn()?'1':'',agent:state.agent==='ALL'?'':state.agent,parent:state.parent==='ALL'?'':state.parent,comp:state.comp==='ALL'?'':state.comp,milestone:state.ms==='ALL'?'':state.ms==='NONE'?'-':state.ms,
     priority:state.prio.join(','),show:state[sk]===(g?'dim':'only')?'':state[sk],group:state.group==='none'?'':state.group,layout:state.view==='board'&&state.layout==='list'?'list':'',dep:g&&state.dep!=='ALL'?state.dep:''};
   for(const k in v)v[k]?u.set(k,v[k]):u.delete(k);
@@ -1489,7 +1548,10 @@ function foldUi(t){ // {cls, attrs, badge, bar, html} for a parent card on the c
 }
 const quietOwner=t=>!!t.owner&&t.owner===CFG.default_owner&&!HUMAN.has(t.owner); // UI-120: a card leaves out the board's default AI owner (the drawer and List view keep it); a person always shows
 const agProf=c=>c.profile||String(c.agent||'').replace(/-\d+$/,''); // backend-1 and backend-2 share backend's badge
-const agHue=n=>{let h=0;for(const ch of n)h=(h*31+ch.charCodeAt(0))>>>0;return h%6;};
+const AGC=['blue','violet','teal','orange','rose','olive']; // UI-123: the badge colours a profile can pick (agents[].color), in --ag0..--ag5 order; store.AGENT_COLORS is the same list (tests/test_tools.py)
+const agHash=n=>{let h=0;for(const ch of n)h=(h*31+ch.charCodeAt(0))>>>0;return h%6;};
+const agHue=(n,c=(CFG.agents||[]).find(a=>a.name===n)?.color)=>AGC.includes(c)?AGC.indexOf(c):agHash(n); // the profile's chosen colour, else one from its name
+const agSw=i=>`<span class="agi" style="--agb:var(--ag${i}b);--agf:var(--ag${i}f)" aria-hidden="true">${glyph('agent')}</span>`; // a badge swatch (the colour picker)
 const agBadge=c=>{const n=agProf(c);return n?`<span class="agi" style="--agb:var(--ag${agHue(n)}b);--agf:var(--ag${agHue(n)}f)" title="AI agent · profile ${esc(n)}" aria-hidden="true">${glyph('agent')}</span>`:glyph('agent');}; // UI-122: the robot says it is an agent, the tint which profile
 function card(t){
   const s=t.effective_status; let why='';
@@ -1498,7 +1560,7 @@ function card(t){
   else if(s==='doing'&&t.open_blockers.length) why=`<span class="why">Needs ${esc(t.open_blockers.join(', '))}</span>`;
   else if(partsDone(t)) why=`<span class="why pdn">✓ All ${t.progress.total} parts done · close it?</span>`; // UI-101: the drawer has the Close it button
   const openBlocks=t.unblocks||0;
-  const meta=[t.pillar?`<span>${esc(pname(t.pillar))}${t.pillar_step?` step ${t.pillar_step}`:''}</span>`:'',openBlocks&&s!=='done'?`<span class="unb" title="${openBlocks} open ticket${openBlocks>1?'s':''} wait${openBlocks>1?'':'s'} on this one, directly or down the chain">${ULOCK}${openBlocks} waiting on it</span>`:'', // UI-110 (owner pick: design D)
+  const meta=[t.pillar?`<span>${esc(pname(t.pillar))}</span>`:'',openBlocks&&s!=='done'?`<span class="unb" title="${openBlocks} open ticket${openBlocks>1?'s':''} wait${openBlocks>1?'':'s'} on this one, directly or down the chain">${ULOCK}${openBlocks} waiting on it</span>`:'', // UI-110 (owner pick: design D)
     t.parent?`<span title="Part of ${esc(t.parent)}">↑ ${esc(t.parent)}</span>`:'',
     fu?.bar||(t.progress?.total?`<span class="prog" title="${t.progress.done} of ${t.progress.total} parts done"><i><b style="width:${100*t.progress.done/t.progress.total}%"></b></i>${t.progress.done}/${t.progress.total}</span>`:''),
     SET.tags==='on'&&t.agent&&s!=='done'?`<span class="ag" title="Agent profile that should work this">→ ${esc(t.agent)}</span>`:'', // tags and the agent hint: Settings > Tags (UI-46: off by default, the drawer shows them)
@@ -1516,9 +1578,9 @@ function card(t){
 }
 function renderBulk(){ // rebuilt only when the selection changes or after an edit (never by the poll: it would eat a half-typed tag)
   const el=$('bulk'),n=SEL.size; el.hidden=!n; document.body.classList.toggle('hasbulk',!!n); if(!n){el.innerHTML='';return;}
-  const sel=(f,l,o)=>`<select data-bulk="${f}" aria-label="${esc(l)}"><option value="">${esc(l)}…</option>${o.map(([v,x])=>`<option value="${esc(v)}">${esc(x)}</option>`).join('')}</select>`;
-  el.innerHTML=`<b>${n} selected</b>${sel('status','Status',COLS.filter(c=>c[0]!=='pending'))}${sel('owner','Owner',CFG.owners.map(o=>[o.name,o.name]))}${sel('priority','Priority',PLAB.map(([v,l])=>[v||'-',l]))}${PILLARS.length?sel('pillar',CFG.pillar_label,[...PILLARS.map(p=>[p,pname(p)]),['-','None']]):''}${COMPS().length?sel('components','Component',COMPS().map(c=>[c.key,c.title])):''}<input data-bulk="tags" placeholder="+ tag" aria-label="Add tag">${pickHtml('bulkParent',[],{single:1,none:1,ph:'Parent…'})}<button type="button" class="btn ghost sm" data-bulkclear>Clear</button>`;
-  document.documentElement.style.setProperty('--bulkh',el.offsetHeight+'px');
+  const sel=(f,l,o)=>`<select data-bulk="${f}" aria-label="${esc(l)}"><option value="" hidden>${esc(l)}…</option>${o.map(x=>ddOpt(x)).join('')}</select>`; // the placeholder is hidden: the list shows only real choices
+  el.innerHTML=`<b>${n} selected</b>${sel('status','Status',COLS.filter(c=>c[0]!=='pending').map(ddStatus))}${sel('owner','Owner',CFG.owners.map(ddOwner))}${sel('priority','Priority',PLAB.map(([v,l])=>[v||'-',l,l.split(' – ')[1],`var(--${({P0:'cinnabar',P1:'amber',P2:'jade',P3:'slate'})[v]||'muted'})`,v||'None']))}${PILLARS.length?sel('pillar',CFG.pillar_label,[...PILLARS.map(ddPillar),['-','None']]):''}${COMPS().length?sel('components','Component',COMPS().map(c=>[c.key,c.title])):''}<input data-bulk="tags" placeholder="+ tag" aria-label="Add tag">${pickHtml('bulkParent',[],{single:1,none:1,ph:'Parent…'})}<button type="button" class="btn ghost sm" data-bulkclear>Clear</button>`;
+  ddScan(el); document.documentElement.style.setProperty('--bulkh',el.offsetHeight+'px');
 }
 async function bulk(field,val){ // ONE request for the whole selection (PATCH tickets = update_many, all or nothing); its Undo is one request too
   const ids=[...SEL].filter(id=>BY.has(id)); if(!ids.length) return;
@@ -1531,8 +1593,8 @@ async function bulk(field,val){ // ONE request for the whole selection (PATCH ti
 document.addEventListener('change',e=>{const f=e.target.dataset?.bulk,v=e.target.value.trim();if(f&&v)bulk(f,v);});
 const SKEY={'1':'todo','2':'doing','3':'review','4':'done',x:'done'}; // UI-7: status keys (the drawer's status buttons name them)
 const mvMenu=t=>`<details class="mv"><summary aria-label="Move ${esc(t.id)} to another column">Move to ▸</summary><div class="mvm">${COLS.filter(([k])=>k!==(onBr(t).length?'doing':t.status)&&k!=='pending').map(([k,n])=>`<button type="button" data-moveto="${k}" data-id="${esc(t.id)}">${n}</button>`).join('')}</div></details>`;
-const ord=t=>[t.pillar?PILLARS.indexOf(t.pillar):9, t.pillar_step||99, prioIdx(t.priority)];
-function cmp(a,b){const x=ord(a),y=ord(b);for(let i=0;i<3;i++)if(x[i]!==y[i])return x[i]-y[i];return 0;}
+const ord=t=>[t.pillar?PILLARS.indexOf(t.pillar):9, prioIdx(t.priority)];
+function cmp(a,b){const x=ord(a),y=ord(b);for(let i=0;i<x.length;i++)if(x[i]!==y[i])return x[i]-y[i];return 0;}
 const hm=d=>d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
 const ago=iso=>{const s=Math.max(0,(Date.now()-Date.parse(iso))/1000);return s<60?'just now':s<3600?`${Math.round(s/60)} min ago`:s<86400?`${Math.round(s/3600)} h ago`:`${Math.round(s/86400)} d ago`;};
 // "While you were away" (API-7): GET digest?since= groups the board's activity on the server, ONE row per ticket, so every device and
@@ -1601,9 +1663,14 @@ let NMARK=''; // ids of this board's failed-N-times cards; a change repaints the
 let DLATE=''; // the open drawer's late notes (AI-50) as last drawn: a change re-renders the drawer
 const DRAFTS={}; let NEEDS=[], nLoaded=false, nErr='', NX=null, npSig='', npShown=false, nTok=0, nEtag=null, lastNFocus=null; // NX = the one expanded row's key
 const KIND={question:'Question',review:'Review',proposal:'Proposal',stuck:'Stuck',late_note:'Note after done'}, nkey=(g,i)=>g.id+'/'+i.id;
-const noteLine=n=>{const k=n.kind; return k==='answer'?`Answer to “${n.q}”: ${n.text}`:k==='question'?'Question: '+n.text:k==='rejected'?'Rejected: '+n.text:k==='released'?'Released: '+n.text:k==='complete'?(n.status==='review'?'Finished, for review: ':'Finished: ')+n.text:k==='decision'?'Decision: '+n.text:k==='finding'?'Finding: '+n.text:k==='warning'?'Warning: '+n.text:n.text;}; // a ticket's notes ({by, at, kind, text}, the store's _append_note) in words; claim notes and attempts have text only
+const noteKind=n=>{const k=n.kind; return k==='answer'?`Answer to “${n.q}”:`:k==='question'?'Question:':k==='rejected'?'Rejected:':k==='released'?'Released:':k==='complete'?(n.status==='review'?'Finished, for review:':'Finished:'):k==='decision'?'Decision:':k==='finding'?'Finding:':k==='warning'?'Warning:':'';};
+const noteLine=n=>{const k=noteKind(n); return k?k+' '+n.text:n.text;};
+// a note as markdown (UI-112): its kind in bold leads the first paragraph; cut = the Needs panel's cap, made at a line break so a code block is not cut mid-line
+const noteHtml=(n,cut)=>{let t=String(n.text||''); if(cut&&t.length>cut){t=t.slice(0,cut); const b=t.lastIndexOf('\n'); t=(b>cut/2?t.slice(0,b):t)+' …';}
+  const k=noteKind(n),h=bodyHtml(t,{h:5,none:''}),lab=k&&`<b class="nk">${esc(k)}</b>`;
+  return `<div class="nt">${!lab?h:h.startsWith('<p>')?'<p>'+lab+' '+h.slice(3):`<p>${lab}</p>${h}`}</div>`;}; // a ticket's notes ({by, at, kind, text}, the store's _append_note) in words; claim notes and attempts have text only
 const lateFor=(bd,id)=>NEEDS.find(g=>g.id===bd)?.items.find(i=>i.id===id)?.late||[]; // AI-50: notes that came after the work was finished (Store.late_notes)
-const lateHtml=(late,by,h='h4')=>late.length?`<div class="late"><${h}>${late.length===1?'A note':late.length+' notes'} after ${by?esc(by)+' finished':'it was done'}</${h}><ul class="nn">${late.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(ntime(n.at))}</time>${n.unread?' <span class="hint">· came before it finished, never read by the agent</span>':''}<p>${esc(noteLine(n))}</p></li>`).join('')}</ul></div>`:'';
+const lateHtml=(late,by,h='h4')=>late.length?`<div class="late"><${h}>${late.length===1?'A note':late.length+' notes'} after ${by?esc(by)+' finished':'it was done'}</${h}><ul class="nn">${late.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(ntime(n.at))}</time>${n.unread?' <span class="hint">· came before it finished, never read by the agent</span>':''}${noteHtml(n)}</li>`).join('')}</ul></div>`:'';
 const lateLine=(late,by)=>late.length?`<p class="nd-q lt"><b>${late.length===1?'A note':late.length+' notes'} after ${by?esc(by)+' finished':'it was done'}:</b> ${esc(late[late.length-1].by)}: ${esc(late[late.length-1].text)}</p>`:'';
 // UI-88: a collapsed review row says what was done before its Approve button: summary's first line, the NOT verified part, files + PR
 const revLine=i=>{const r=i.result;if(!r)return '';const [main,nv]=splitNV(r.summary),first=(main.split('\n').map(l=>l.replace(/^[\s#>*-]+/,'').trim()).find(Boolean)||'');
@@ -1635,7 +1702,7 @@ function qsHtml(t,DB){ // the drawer's Questions section: the open one (with the
   return `<h3>Questions <span class="hint">${hint}</span></h3>${open?`<p class="qmeta"><b>${esc(t.asked_by)}</b> asked${t.asked_at?` <time data-since="${esc(t.asked_at)}">${esc(ago(t.asked_at))}</time>`:''} · waiting on you</p><p class="nd-q">${esc(open)}</p><form class="nd-f" data-nform="answer" data-id="${esc(t.id)}">${draftField('da:'+curBoard()+'/'+t.id,'','Your answer…','textarea')}<button class="btn sm" type="submit">Send answer</button></form>`:''}${qPastHtml(t,past)}`;
 }
 function notesHtml(t){const all=(t.notes||[]).filter(n=>!sameAsResult(n,t.result)),ns=oneEach(all.filter(n=>!QKIND.has(n.kind))); if(!ns.length) return '';
-  return `<h3>Notes <span class="hint">${ns.length}${all.some(n=>QKIND.has(n.kind))?' · questions are above':''}</span></h3><ol class="nn">${ns.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(ntime(n.at))}</time>${n.pinned&&!n.superseded_by?' <span class="hint" title="Always sent to the next agent">· pinned</span>':''}${n.superseded_by?` <span class="hint">· replaced by note ${esc(n.superseded_by)}</span>`:''}${repHtml(n)}<p>${esc(noteLine(n))}</p></li>`).join('')}</ol>`;}
+  return `<h3>Notes <span class="hint">${ns.length}${all.some(n=>QKIND.has(n.kind))?' · questions are above':''}</span></h3><ol class="nn">${ns.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(ntime(n.at))}</time>${n.pinned&&!n.superseded_by?' <span class="hint" title="Always sent to the next agent">· pinned</span>':''}${n.superseded_by?` <span class="hint">· replaced by note ${esc(n.superseded_by)}</span>`:''}${repHtml(n)}${noteHtml(n)}</li>`).join('')}</ol>`;}
 async function loadNeeds(){ // ETag: an idle poll costs headers only; ?board= = this board only (API-18: every board cost ~1 s per call)
   if(!BOARDS.length) return; const tok=++nTok;
   try{ const r=await fetch('/api/needs?board='+encodeURIComponent(curBoard()),{cache:'no-store',headers:nEtag?{'If-None-Match':nEtag}:{}}); if(r.status===304||tok!==nTok) return; if(!r.ok){ nErr='the server answered '+r.status; if(!$('npanel').hidden) renderNeedsPanel(); return; } const j=await r.json(); if(tok!==nTok) return; NEEDS=j; nLoaded=true; nErr=''; nEtag=r.headers.get('ETag'); } // the tag moves WITH the data: a superseded request must not leave a tag whose data was dropped (later polls would 304 forever)
@@ -1723,7 +1790,7 @@ function needsRow(g,i){
   const notes=oneEach((i.notes||[]).filter(n=>!(i.kind==='question'&&isAsk(n,i.waiting_on))&&!sameAsResult(n,i.result))).slice(-3);
   const dw=((i.done_when||[]).length?`<h4>Done when</h4><ul class="dw">${i.done_when.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>`:'')+glHtml(i.guidelines);
   const late=i.late||[],lby=i.kind==='review'?i.result?.by||'the agent':'',lx=lateHtml(late,lby); // a done ticket: "after it was done" (it may have been approved since)
-  const x=open?`<div class="nr-x">${lx}${i.kind==='late_note'?`<h4>Result</h4>${resultHtml(i.result,1)||'<p class="none">No result recorded.</p>'}`:''}${i.kind==='review'?`<h4>Result</h4>${resultHtml(i.result,0,i.pr)||'<p class="none">No result recorded.</p>'}`:''}${i.kind==='proposal'?`${dw}<h4>Details</h4><div class="body">${bodyHtml((i.body||'').slice(0,3000))||'<p class="none">No details.</p>'}</div>`:dw}${notes.length&&i.kind!=='late_note'?`<h4>Latest notes</h4><ul class="nn">${notes.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(hm(new Date(n.at)))}</time>${repHtml(n)}<p>${esc(noteLine(n).length>900?noteLine(n).slice(0,900)+'…':noteLine(n))}</p></li>`).join('')}</ul>`:''}${i.kind==='stuck'||i.kind==='late_note'?'':`<p>${openBtn('btn ghost sm')}</p>`}</div>`:'';
+  const x=open?`<div class="nr-x">${lx}${i.kind==='late_note'?`<h4>Result</h4>${resultHtml(i.result,1)||'<p class="none">No result recorded.</p>'}`:''}${i.kind==='review'?`<h4>Result</h4>${resultHtml(i.result,0,i.pr)||'<p class="none">No result recorded.</p>'}`:''}${i.kind==='proposal'?`${dw}<h4>Details</h4><div class="body">${bodyHtml((i.body||'').slice(0,3000))||'<p class="none">No details.</p>'}</div>`:dw}${notes.length&&i.kind!=='late_note'?`<h4>Latest notes</h4><ul class="nn">${notes.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(hm(new Date(n.at)))}</time>${repHtml(n)}${noteHtml(n,900)}</li>`).join('')}</ul>`:''}${i.kind==='stuck'||i.kind==='late_note'?'':`<p>${openBtn('btn ghost sm')}</p>`}</div>`:'';
   const ob=i.open_blockers||[],mb=i.missing_blockers||[],obl=ob.map(b=>`${b.id} (${NAME[b.effective_status]||b.effective_status})`).join(', '),obi=ob.map(b=>b.id).join(', ');
   const why=[ob.length&&`In progress but blocked by ${obl}. Move it back to To do? It will wait for ${obi} automatically.`,
     !ob.length&&i.stale_days!=null&&`In progress for ${i.stale_days} days with no update. Still being worked on? Release it so someone can pick it up.`,
@@ -1863,12 +1930,13 @@ let AP={days:store.get('agentDays',7),ev:null,err:'',tab:pickOf(store.get('agent
 const profOf=a=>(CFG.agents||[]).map(p=>p.name).filter(p=>a===p||a.startsWith(p+'-')).sort((x,y)=>y.length-x.length)[0]||'Not in a profile';
 const median=a=>{const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length?s.length%2?s[m]:(s[m-1]+s[m])/2:null;}; // check: median([3,1,2])===2, median([1,2,3,10])===2.5, median([])===null
 const dur=ms=>ms==null?'–':ms<6e4?'<1 min':ms<36e5?`${Math.round(ms/6e4)} min`:ms<1728e5?`${(ms/36e5).toFixed(1)} h`:`${(ms/864e5).toFixed(1)} d`; // check: dur(42*6e4)==='42 min', dur(3.1*36e5)==='3.1 h'
+const AGEV=new Set(['claim','heartbeat','complete','release','expired','dropped','split']); // the work events the stats read: a person's note or a settings save (agent "human") is not a worker
 function agentStats(ev){ // ev oldest first (AI-40). check: claim t0, first heartbeat t0+25min, complete t0+55min -> d=[30 min]; complete worked_minutes:20 -> d=[20 min];
   // release outcome failed_check -> failed, handoff -> hand, stuck / none / expired -> stuck (only if that claim was seen in range, else the rate could pass 100%);
   // a claim on a ticket with children (a lead holding its epic while sub-agents work) counts in no profile: lead++ only
-  const P={},open=new Map(),par=new Set(T.filter(t=>t.children?.length).map(t=>t.id)),g=a=>P[profOf(a)]??={names:new Set(),fin:0,claims:0,stuck:0,failed:0,hand:0,split:0,now:0,d:[]};
+  const P={},open=new Map(),par=new Set(T.filter(t=>t.children?.length).map(t=>t.id)),g=a=>P[profOf(a)]??={names:new Set(),fin:0,claims:0,stuck:0,failed:0,hand:0,split:0,now:0,d:[],live:[]};
   let lead=0;
-  for(const e of ev){ if(!e.agent) continue; const k=e.ticket+'\0'+e.agent;
+  for(const e of ev){ if(!e.agent||!AGEV.has(e.event)) continue; const k=e.ticket+'\0'+e.agent;
     if(par.has(e.ticket)&&e.event!=='split'){ if(e.event==='claim') lead++; continue; }
     const r=g(e.agent); r.names.add(e.agent);
     if(e.event==='claim'){r.claims++;open.set(k,{c:Date.parse(e.ts),hb:null});}
@@ -1877,9 +1945,17 @@ function agentStats(ev){ // ev oldest first (AI-40). check: claim t0, first hear
     else if(e.event==='release'||e.event==='expired'){if(open.has(k)) e.outcome==='failed_check'?r.failed++:e.outcome==='handoff'?r.hand++:r.stuck++; open.delete(k);}
     else if(e.event==='dropped') open.delete(k);
     else if(e.event==='split') r.split++; }
-  for(const t of T) if(t.claim){ if(par.has(t.id)){lead++;continue;} const r=g(t.claim.agent);r.names.add(t.claim.agent);r.now++;}
+  for(const t of T) if(t.claim){ const r=g(t.claim.agent),ld=par.has(t.id); r.names.add(t.claim.agent); r.live.push({t,lead:ld}); if(ld)lead++; else r.now++; } // UI-53: a lead's claim is listed (marked) but not counted
+  for(const r of Object.values(P)) r.live.sort((x,y)=>x.t.claim.agent.localeCompare(y.t.claim.agent)||x.t.id.localeCompare(y.t.id));
   return {rows:Object.entries(P).sort(([a],[b])=>a.localeCompare(b)),lead};
 }
+// UI-53: what each live worker is on, under its profile's row: the card's liveness line (tickAges fills the age and lease bar, paintBeats moves the
+// heartbeat, so the poll never re-renders for an age), the ticket (opens the drawer), the last heartbeat note and how long the claim has run
+const aliHtml=({t,lead})=>{const c=t.claim;return `<li class="ali"><span class="liv"><span class="who">${agBadge(c)}${esc(c.agent)}${c.principal?' for '+esc(c.principal):''}</span><span class="st"><i class="pulse" aria-hidden="true"></i>${glyph('clock')}<time data-tid="${esc(t.id)}" data-hb="${esc(c.heartbeat_at)}"${c.expires_at?` data-exp="${esc(c.expires_at)}"`:''}${c.until?` data-until="${esc(c.until)}"`:''} data-ag="${esc(c.agent)}"></time></span></span><span class="lbar" role="img"><i></i></span>`
+  +`<button type="button" class="alt" data-open="${esc(t.id)}" title="Open ${esc(t.id)}"><b class="tid">${esc(t.id)}</b><span>${esc(t.title)}</span>${lead?'<span class="ltag" title="A lead holding its epic while other agents work the children: not counted in the stats">lead</span>':''}</button>`
+  +`<span class="aln">${c.note?`<q>${esc(c.note)}</q>`:'<i>No note yet</i>'}<span>claimed <time data-since="${esc(c.claimed_at)}"></time></span></span></li>`;};
+const liveSig=()=>JSON.stringify(T.filter(t=>t.claim).map(t=>[t.id,t.title,t.children?.length,t.claim.agent,t.claim.principal,t.claim.note,t.claim.claimed_at,t.claim.until])); // what the live lists show, heartbeats aside
+let apLive='';
 async function loadAgents(){
   const my=++apTok; AP.ev=null; AP.err=''; renderAgents();
   try{const ev=(await jf(API+'/activity?limit=1000000&since='+encodeURIComponent(new Date(Date.now()-AP.days*864e5).toISOString()))).reverse(); if(my!==apTok) return; AP.ev=ev;
@@ -1893,15 +1969,20 @@ function renderAgents(){
     const g=UG[profOf(t.result.by||'')]??={i:[],o:[]}; g.i.push((u.input||0)+(u.cache_read||0)+(u.cache_write||0)); g.o.push(u.output||0);}
   const hasU=rows.some(([p])=>UG[p]);
   const body=AP.err?`<p class="hint">Could not load activity: ${esc(AP.err)}</p>`:!AP.ev?ldHtml('Reading agent activity'):!rows.length?`<p class="hint">No agent activity in the last ${AP.days} days. Claims, completions and splits by agents show up here once they happen.</p>`
-    :`<table class="astat"><thead><tr><th>Profile</th><th>Finished</th><th title="First heartbeat (else the claim) to complete, same ticket and agent; or the minutes the worker reported">Median work time</th><th title="(expired + released as stuck) / claims. A failed check or a handoff is not stuck. 30% or more: tickets too big or instructions weak">Stuck rate</th><th title="Released because a test or gate failed, or handed on on purpose">Failed checks, handoffs</th><th>Splits</th><th>Working now</th>${hasU?'<th title="Median per finished ticket with measured token usage (from a hook or the orchestrator, never the agent). Input counts fresh input plus cache reads and writes">Median tokens</th>':''}</tr></thead><tbody>${rows.map(([p,r])=>{
+    :`<div class="atw"><table class="astat"><thead><tr><th>Profile</th><th>Finished</th><th title="First heartbeat (else the claim) to complete, same ticket and agent; or the minutes the worker reported">Median work time</th><th title="(expired + released as stuck) / claims. A failed check or a handoff is not stuck. 30% or more: tickets too big or instructions weak">Stuck rate</th><th title="Released because a test or gate failed, or handed on on purpose">Failed checks, handoffs</th><th>Splits</th><th>Working now</th>${hasU?'<th title="Median per finished ticket with measured token usage (from a hook or the orchestrator, never the agent). Input counts fresh input plus cache reads and writes">Median tokens</th>':''}</tr></thead><tbody>${rows.map(([p,r])=>{
       const rate=r.claims?r.stuck/r.claims:null, bad=rate!=null&&rate>=.3;
-      return `<tr><td><b>${esc(p)}</b><span class="nm" title="${esc([...r.names].sort().join(', '))}">${r.names.size} ${r.names.size===1?'worker':'workers'}</span></td><td>${r.fin}</td><td>${dur(median(r.d))}</td><td${bad?' class="warn" title="30% or more of claims ended stuck: split the tickets or tighten the instructions"':''}>${rate==null?'–':(bad?'⚠ ':'')+Math.round(rate*100)+'%'}<span class="sub2">${r.stuck} of ${r.claims}</span></td><td>${r.failed||r.hand?[r.failed&&`${r.failed} failed ${r.failed===1?'check':'checks'}`,r.hand&&`${r.hand} handed off`].filter(Boolean).map(x=>`<span class="sub3">${x}</span>`).join(''):'–'}</td><td>${r.split}</td><td>${r.now}</td>${hasU?`<td>${UG[p]?`${tk(median(UG[p].i))} in · ${tk(median(UG[p].o))} out<span class="sub2">${UG[p].i.length} measured</span>`:'–'}</td>`:''}</tr>`;}).join('')}</tbody></table>${st.lead?`<p class="hint">${st.lead} ${st.lead===1?'claim':'claims'} on parent tickets (a lead holding its epic while other agents work the children) not counted.</p>`:''}`;
+      return `<tr><td><b>${p==='Not in a profile'?'':agBadge({profile:p})}${esc(p)}</b><span class="nm" title="${esc([...r.names].sort().join(', '))}">${r.names.size} ${r.names.size===1?'worker':'workers'}</span></td><td>${r.fin}</td><td>${dur(median(r.d))}</td><td${bad?' class="warn" title="30% or more of claims ended stuck: split the tickets or tighten the instructions"':''}>${rate==null?'–':(bad?'⚠ ':'')+Math.round(rate*100)+'%'}<span class="sub2">${r.stuck} of ${r.claims}</span></td><td>${r.failed||r.hand?[r.failed&&`${r.failed} failed ${r.failed===1?'check':'checks'}`,r.hand&&`${r.hand} handed off`].filter(Boolean).map(x=>`<span class="sub3">${x}</span>`).join(''):'–'}</td><td>${r.split}</td><td>${r.now}</td>${hasU?`<td>${UG[p]?`${tk(median(UG[p].i))} in · ${tk(median(UG[p].o))} out<span class="sub2">${UG[p].i.length} measured</span>`:'–'}</td>`:''}</tr>${r.live.length?`<tr class="alive"><td colspan="${hasU?8:7}"><ul class="alist" aria-label="${esc(p)}: working now">${r.live.map(aliHtml).join('')}</ul></td></tr>`:''}`;}).join('')}</tbody></table></div>${st.lead?`<p class="hint">${st.lead} ${st.lead===1?'claim':'claims'} on parent tickets (a lead holding its epic while other agents work the children) not counted.</p>`:''}`;
+  apLive=liveSig();
   const tabs=`<div class="seg aptabs" id="apTab" role="group" aria-label="Agents panel">${chipsHtml([['stats','Activity'],['tools','Profiles and tools']],AP.tab,'aptab')}</div>`;
-  $('abody').innerHTML=tabs+(AP.tab==='tools'?toolsHtml():seg+body);slideAll($('abody'));
+  $('abody').innerHTML=tabs+(AP.tab==='tools'?toolsHtml():seg+body);slideAll($('abody'));tickAges();
 }
 // Profiles and tools: the MCP tools a worker gets (`--tools worker`): every worker's base set, and per profile what it adds or switches off. Saved to unblockd.json (PUT /tools)
 async function loadTools(){ try{AP.tl=await jf(API+'/tools');AP.draft=null;AP.terr='';}catch(er){AP.terr=String(er.message||er);} renderAgents(); }
-const tdraft=()=>AP.draft??={base:[...AP.tl.base],profiles:Object.fromEntries(AP.tl.profiles.map(p=>[p.name,{tools:[...p.tools],tools_off:[...p.tools_off]}]))};
+const tdraft=()=>AP.draft??={base:[...AP.tl.base],profiles:Object.fromEntries(AP.tl.profiles.map(p=>[p.name,{tools:[...p.tools],tools_off:[...p.tools_off],color:p.color??null}]))};
+function agcHtml(d,n){ // UI-123: the profile's badge colour, part of the same draft as its tools: Auto (from the name) or one of the 6, each a swatch + its word
+  const c=d.profiles[n].color,eff=p=>agHue(p,d.profiles[p].color),also=Object.keys(d.profiles).filter(p=>p!==n&&eff(p)===eff(n));
+  return `<div class="agcr"><div class="seg agcs" data-l="Badge" role="group" aria-label="Badge colour for ${esc(n)}">${chipsHtml([[n+':',`${agSw(agHash(n))}auto`],...AGC.map((x,i)=>[n+':'+x,agSw(i)+x])],n+':'+(c||''),'agc')}</div>${also.length?`<span class="agcx">also used by ${esc(also.join(', '))}</span>`:''}</div>`;
+}
 function toolsHtml(){
   if(AP.terr) return `<p class="hint">Could not load the tools: ${esc(AP.terr)}</p>`;
   if(!AP.tl) return ldHtml('Reading profiles and tools');
@@ -1909,10 +1990,10 @@ function toolsHtml(){
   const btn=(attr,t,on,cls='')=>`<button type="button" class="tl${cls}" ${attr} data-t="${esc(t)}" aria-pressed="${on}">${on?'✓ ':''}${esc(t)}</button>`;
   const baseBox=`<div class="tlbox"><h4>Every worker <span>${d.base.length} tools</span></h4><div class="tls">${shown.map(t=>btn('data-tb',t,d.base.includes(t))).join('')}</div></div>`;
   const prof=AP.tl.profiles.map(p=>{const c=d.profiles[p.name],eff=[...d.base.filter(t=>!c.tools_off.includes(t)),...c.tools.filter(t=>!d.base.includes(t))];
-    return `<div class="tlbox"><h4>${esc(p.name)} <span>${eff.length} tools${c.tools.length||c.tools_off.length?` · ${[c.tools.length&&'+'+c.tools.length,c.tools_off.length&&'−'+c.tools_off.length].filter(Boolean).join(' ')} vs every worker`:''}</span></h4><div class="tls">${shown.map(t=>{const inh=d.base.includes(t),on=inh?!c.tools_off.includes(t):c.tools.includes(t);
-      return btn(`data-tp="${esc(p.name)}"`,t,on,(inh?' inh':'')+(inh&&!on?' off':''));}).join('')}</div></div>`;}).join('');
-  const dirty=JSON.stringify(d)!==JSON.stringify({base:AP.tl.base,profiles:Object.fromEntries(AP.tl.profiles.map(p=>[p.name,{tools:p.tools,tools_off:p.tools_off}]))});
-  return `<p class="hint">The tools a worker's MCP connection gets (<code>unblockd.mcp_server --tools worker --profile &lt;name&gt;</code>). Fewer tools = fewer tokens on every turn. Dashed = from Every worker; click to switch it off for that profile only. Workers pick changes up when they next start.</p>
+    return `<div class="tlbox"><h4><span class="agn">${agSw(agHue(p.name,c.color))}${esc(p.name)}</span> <span>${eff.length} tools${c.tools.length||c.tools_off.length?` · ${[c.tools.length&&'+'+c.tools.length,c.tools_off.length&&'−'+c.tools_off.length].filter(Boolean).join(' ')} vs every worker`:''}</span></h4><div class="tls">${shown.map(t=>{const inh=d.base.includes(t),on=inh?!c.tools_off.includes(t):c.tools.includes(t);
+      return btn(`data-tp="${esc(p.name)}"`,t,on,(inh?' inh':'')+(inh&&!on?' off':''));}).join('')}</div>${agcHtml(d,p.name)}</div>`;}).join('');
+  const dirty=JSON.stringify(d)!==JSON.stringify({base:AP.tl.base,profiles:Object.fromEntries(AP.tl.profiles.map(p=>[p.name,{tools:p.tools,tools_off:p.tools_off,color:p.color??null}]))});
+  return `<p class="hint">The tools a worker's MCP connection gets (<code>unblockd.mcp_server --tools worker --profile &lt;name&gt;</code>). Fewer tools = fewer tokens on every turn. Dashed = from Every worker; click to switch it off for that profile only. Workers pick changes up when they next start. Badge colour = the tint of the profile's robot on cards, the ticket panel and here.</p>
     ${baseBox}${prof||'<p class="hint">No agent profiles on this board yet (agents in unblockd.json): every worker gets the set above.</p>'}
     <div class="tlact"><button type="button" class="btn sm" data-tsave${dirty?'':' disabled'}>Save to unblockd.json</button>${dirty?'<button type="button" class="btn ghost sm" data-treset>Undo changes</button>':''}<button type="button" class="btn ghost sm" data-tmore>${AP.more?'Fewer tools':'All '+all.length+' tools'}</button></div>`;
 }
@@ -1923,16 +2004,16 @@ const busyOf=(ag,hb,until,exp)=>{const u=Date.parse(until||''),h=Date.parse(hb||
   if(h<u) return {k:'over',u,tip:`${ag} said it would be done by ${at} and hasn't been heard from since (last heard ${heard}).${x>Date.now()?` The claim ends at ${hm(new Date(x))} if it stays silent.`:''}`};
   return {k:''};};
 // heartbeat ages on cards: filled from the timestamp, so the JSON stays stable between polls; late = older than half the lease (10 min if unknown)
-function tickAges(){document.querySelectorAll('[data-since]').forEach(e=>{const d=e.dataset.since,n=Math.floor((Date.now()-Date.parse(d))/864e5);e.textContent=d.includes('T00:00:00')?(n<1?'today':n+'d'):ago(d);e.title=e.dataset.since;});
+function tickAges(root=document){root.querySelectorAll('[data-since]').forEach(e=>{const d=e.dataset.since,n=Math.floor((Date.now()-Date.parse(d))/864e5);e.textContent=d.includes('T00:00:00')?(n<1?'today':n+'d'):ago(d);e.title=e.dataset.since;});
   const short=ms=>{const m=ms/6e4;return ms<6e4?Math.round(ms/1e3)+' s':m<60?Math.round(m)+' min':m<1440?Math.round(m/60)+' h':Math.round(m/1440)+' d';};
-  document.querySelectorAll('[data-hb]').forEach(e=>{const hb=Date.parse(e.dataset.hb),ex=Date.parse(e.dataset.exp||''),lease=ex>hb?Math.round((ex-hb)/6e4):CFG.lease_minutes||20, // the claim's own lease: its profile's, or a heartbeat(until=) (CORE-83)
+  root.querySelectorAll('[data-hb]').forEach(e=>{const hb=Date.parse(e.dataset.hb),ex=Date.parse(e.dataset.exp||''),lease=ex>hb?Math.round((ex-hb)/6e4):CFG.lease_minutes||20, // the claim's own lease: its profile's, or a heartbeat(until=) (CORE-83)
     ms=Math.max(0,Date.now()-hb),q=ms>lease*30000,l=e.closest('.liv'),pct=Math.min(100,100*ms/(lease*6e4)),lb=l.nextElementSibling,tip=`${Math.min(lease,Math.round(ms/6e4))} of ${lease} min lease used`;
     b=busyOf(e.dataset.ag,e.dataset.hb,e.dataset.until,e.dataset.exp);
     e.textContent=b.k==='busy'?b.word:b.k==='over'?'overdue · '+short(Date.now()-b.u):(q?'quiet · ':'live · ')+short(ms);l.classList.toggle('quiet',q&&!b.k);l.classList.toggle('busy',b.k==='busy');l.classList.toggle('over',b.k==='over');
     l.title=b.k?b.tip:q?'No heartbeat for a while. The claim expires if it stays quiet.':'Heard from recently';
     if(lb?.classList.contains('lbar')){lb.firstChild.style.width=pct+'%';lb.title=tip;lb.setAttribute('aria-label',tip);}});
-  document.querySelectorAll('[data-bz]').forEach(e=>{const c=BY.get(e.dataset.bz)?.claim,b=c?busyOf(c.agent,c.heartbeat_at,c.until,c.expires_at):{k:''};e.hidden=!b.k;e.classList.toggle('over',b.k==='over');e.lastChild.textContent=b.k==='busy'?`running a long step until ${hm(new Date(b.u))}`:b.k==='over'?`overdue: said it would be done by ${hm(new Date(b.u))}`:'';e.title=b.tip||'';}); // the drawer's claim line says the same (UI-87)
-  document.querySelectorAll('[data-up]').forEach(e=>{const d=Math.floor((Date.now()-Date.parse(e.dataset.up+'T00:00:00'))/864e5);if(isNaN(d))return;const done=e.dataset.st==='done';
+  root.querySelectorAll('[data-bz]').forEach(e=>{const c=BY.get(e.dataset.bz)?.claim,b=c?busyOf(c.agent,c.heartbeat_at,c.until,c.expires_at):{k:''};e.hidden=!b.k;e.classList.toggle('over',b.k==='over');e.lastChild.textContent=b.k==='busy'?`running a long step until ${hm(new Date(b.u))}`:b.k==='over'?`overdue: said it would be done by ${hm(new Date(b.u))}`:'';e.title=b.tip||'';}); // the drawer's claim line says the same (UI-87)
+  root.querySelectorAll('[data-up]').forEach(e=>{const d=Math.floor((Date.now()-Date.parse(e.dataset.up+'T00:00:00'))/864e5);if(isNaN(d))return;const done=e.dataset.st==='done';
     e.hidden=!done&&d<STALE; // an open card shows its age only once it is stale (UI-46): "today" on every card said nothing
     e.textContent=d<1?'today':d+'d';e.title=done?'Closed '+(d<1?'today':d+' days ago'):'No update for '+d+' days';e.classList.toggle('stl',e.dataset.st==='doing'&&d>=STALE);});}
 setInterval(tickAges,15000);
@@ -1962,8 +2043,98 @@ function boardPrefix(){ // remembered per board, else the prefix most tickets he
   return Object.entries(c).sort((a,b)=>b[1]-a[1])[0]?.[0]||'';
 }
 const qaPrefix=()=>boardPrefix()||'TASK'; // quick add and chat proposals need one; the New ticket form shows boardPrefix() (UI-94: never a made-up prefix the board does not use)
-const prefixDl=id=>`<datalist id="${id}">${[...new Set([...PILLARS,...T.map(x=>x.id.replace(/-\d+[a-z]?$/,''))])].map(x=>`<option value="${esc(x)}">`).join('')}</datalist>`; // prefixes for a plain prefix input: pillar keys + those used on the board
-const qaForm=()=>`<form class="qa" autocomplete="off">${CFG.schema?.prefixes?`<select class="qa-p" aria-label="ID prefix" title="ID prefix, remembered">${Object.entries(CFG.schema.prefixes).map(([k,m])=>`<option value="${esc(k)}" title="${esc(m)}"${k===qaPrefix()?' selected':''}>${esc(k)}</option>`).join('')}</select>`:`<input class="qa-p" list="dl-qa" value="${esc(qaPrefix())}" aria-label="ID prefix" maxlength="12" title="ID prefix, remembered">${prefixDl('dl-qa')}`}<input class="qa-t" placeholder="Add a ticket" aria-label="New ticket title" maxlength="200" title="Enter creates. Shift+Enter creates and keeps typing."></form>`;
+const qaForm=()=>`<form class="qa" autocomplete="off">${CFG.schema?.prefixes?`<select class="qa-p" aria-label="ID prefix" title="ID prefix, remembered" data-ddmono>${Object.entries(CFG.schema.prefixes).map(([k,m])=>ddOpt([k,k,m],qaPrefix())).join('')}</select>`:`<input class="qa-p" data-ddp value="${esc(qaPrefix())}" aria-label="ID prefix" maxlength="12" title="ID prefix, remembered">`}<input class="qa-t" placeholder="Add a ticket" aria-label="New ticket title" maxlength="200" title="Enter creates. Shift+Enter creates and keeps typing."></form>`;
+// ---------- dropdowns: every <select> and the ID prefix field open the app's own list ----------
+// The OS list (Windows: square box, bright blue row) and the prefix <datalist> (a black tooltip) looked foreign. ddEnhance(select): the select STAYS (hidden) as the value:
+// submit, drafts, markReq, the 409 reload and bulk `change` read it as before; a button on top shows its option, and a script that sets .value / .selectedIndex repaints it.
+// The list is a popover (top layer: never clipped by the drawer's scroll or the bulk bar), placed under its control or over it when there is no room. Its wrapper .dd[open]
+// is in MENUS, so outside click, Esc order and "defer render while a menu is open" hold. Options can carry data-h (hint at the right), data-c (dot colour), data-l (short label).
+const DDV=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value'), DDI=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'selectedIndex');
+let ddN=0;
+const ddName=el=>el.getAttribute('aria-label')||(()=>{const l=el.id&&document.querySelector(`label[for="${CSS.escape(el.id)}"]`);return l?((l.querySelector('.lt')||l).firstChild?.textContent||'').trim():'';})();
+const ddDot=c=>c?`<i class="ddd" style="--dc:${esc(c)}" aria-hidden="true"></i>`:'';
+function ddMenu(w,ctl,l,ad,anchor=ctl){ // ad = the element that carries aria-activedescendant (the focused one) // the popover part, shared by select and prefix: open / close / place, and w.open for closeMenus
+  const place=()=>{ const a=anchor.getBoundingClientRect(),vh=innerHeight,vw=innerWidth;
+    if(a.bottom<0||a.top>vh) return hide(); // its control scrolled away
+    l.style.minWidth=a.width+'px'; l.style.maxHeight=''; const h=Math.min(l.scrollHeight+2,300),below=vh-a.bottom-12,above=a.top-12,up=h>below&&above>below;
+    l.style.maxHeight=Math.max(120,Math.min(300,up?above:below))+'px'; const lh=l.offsetHeight,lw=l.offsetWidth;
+    l.style.top=(up?a.top-6-lh:a.bottom+6)+'px'; l.style.left=Math.max(8,Math.min(a.left,vw-8-lw))+'px'; l.classList.toggle('up',up); };
+  const onScroll=e=>{ if(e.target!==l) place(); };
+  const show=()=>{ if(w.hasAttribute('open')) return; closeMenus(w); w.setAttribute('open',''); ctl.setAttribute('aria-expanded','true'); l.hidden=false;
+    try{l.showPopover();}catch{} place(); addEventListener('scroll',onScroll,true); addEventListener('resize',place); };
+  const hide=()=>{ if(!w.hasAttribute('open')) return; const back=l.contains(document.activeElement); w.removeAttribute('open'); ctl.setAttribute('aria-expanded','false'); ctl.removeAttribute('aria-activedescendant'); l.removeAttribute('aria-activedescendant');
+    try{l.hidePopover();}catch{} l.hidden=true; removeEventListener('scroll',onScroll,true); removeEventListener('resize',place); if(back) ctl.focus(); flushPaint(); };
+  Object.defineProperty(w,'open',{configurable:true,get:()=>w.hasAttribute('open'),set:v=>v?show():hide()}); // closeMenus sets .open=false, like a <details>
+  l.addEventListener('mousedown',e=>e.preventDefault()); // keep focus where it is
+  l.addEventListener('mousemove',e=>{ const li=e.target.closest('li[role=option]'); if(li&&!li.classList.contains('on')) ddMove(l,ad,ddOpts(l).indexOf(li),false); });
+  return {show,hide,place};
+}
+const ddOpts=l=>[...l.querySelectorAll('li[role=option]')];
+const ddAt=l=>ddOpts(l).findIndex(x=>x.classList.contains('on'));
+function ddMove(l,owner,i,scroll=true){ const it=ddOpts(l); if(!it.length) return; i=Math.max(0,Math.min(it.length-1,i)); it.forEach((x,j)=>x.classList.toggle('on',j===i)); owner.setAttribute('aria-activedescendant',it[i].id); if(scroll) it[i].scrollIntoView({block:'nearest'}); }
+function ddEnhance(sel){
+  if(sel.dataset.dd) return; sel.dataset.dd='1'; const id='dd'+(++ddN), name=ddName(sel), mono=sel.dataset.ddmono!=null;
+  const w=document.createElement('div'); w.className='dd';
+  w.innerHTML=`<button type="button" class="ddb${mono?' mono':''}" id="${sel.id?esc(sel.id)+'-dd':id+'-b'}" aria-haspopup="listbox" aria-expanded="false" aria-controls="${id}"><span class="ddv"></span><i class="chev" aria-hidden="true"></i></button><ul class="ddl" id="${id}" role="listbox" tabindex="-1" popover="manual" aria-label="${esc(name)}" hidden></ul>`;
+  sel.after(w); sel.classList.add('ddsel'); sel.tabIndex=-1; sel.setAttribute('aria-hidden','true');
+  const b=w.firstChild,l=w.lastChild,v=b.firstChild; if(sel.title) b.title=sel.title;
+  const lab=sel.id&&document.querySelector(`label[for="${CSS.escape(sel.id)}"]`); if(lab) lab.htmlFor=b.id; // clicking the label opens the list
+  const paint=()=>{ const o=sel.options[DDI.get.call(sel)]; v.innerHTML=o?ddDot(o.dataset.c)+`<span>${esc(o.dataset.l||o.text)}</span>`:''; v.classList.toggle('ph',!o||o.hidden); b.setAttribute('aria-label',`${name}: ${o?o.text:''}`); };
+  for(const [k,d] of [['value',DDV],['selectedIndex',DDI]]) Object.defineProperty(sel,k,{configurable:true,get(){return d.get.call(this);},set(x){d.set.call(this,x);paint();}});
+  sel.addEventListener('change',paint);
+  const m=ddMenu(w,b,l,l);
+  const open=()=>{ const os=[...sel.options],dots=os.some(o=>o.dataset.c); l.innerHTML=os.map((o,i)=>o.hidden?'':`<li role="option" id="${id}-${i}" data-i="${i}" aria-selected="${o.selected&&!o.hidden}"${o.title?` title="${esc(o.title)}"`:''}><span class="ddk" aria-hidden="true"></span>${ddDot(o.dataset.c||(dots?'transparent':''))}<span class="ddt${mono?' mono':''}">${esc(o.dataset.l||o.text)}</span>${o.dataset.h?`<span class="ddh">${esc(o.dataset.h)}</span>`:''}</li>`).join('');
+    m.show(); const it=ddOpts(l); ddMove(l,l,Math.max(0,it.findIndex(x=>x.getAttribute('aria-selected')==='true'))); l.focus({preventScroll:true}); };
+  const choose=li=>{ const i=+li.dataset.i; m.hide(); b.focus(); if(i!==DDI.get.call(sel)){ DDI.set.call(sel,i); paint(); sel.dispatchEvent(new Event('input',{bubbles:true})); sel.dispatchEvent(new Event('change',{bubbles:true})); } };
+  let ta='',tt=0; const typeAhead=k=>{ ta=(Date.now()-tt<700?ta:'')+k.toLowerCase(); tt=Date.now(); const it=ddOpts(l),from=ta.length>1?ddAt(l):ddAt(l)+1, n=it.length;
+    for(let j=0;j<n;j++){ const x=it[(from+j)%n]; if(x.querySelector('.ddt').textContent.toLowerCase().startsWith(ta)){ ddMove(l,l,(from+j)%n); return; } } };
+  const printable=e=>e.key.length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey;
+  b.addEventListener('click',()=>w.open?m.hide():open());
+  b.addEventListener('keydown',e=>{ if(['ArrowDown','ArrowUp','Enter',' '].includes(e.key)||(printable(e)&&e.key!==' ')){ e.preventDefault(); e.stopPropagation(); open(); if(printable(e)&&e.key!==' ') typeAhead(e.key); } });
+  l.addEventListener('keydown',e=>{ const k=e.key;
+    if(k==='Tab'){ m.hide(); return; } if(e.ctrlKey||e.metaKey||e.altKey) return; // Ctrl/Cmd+Enter still saves the form
+    e.stopPropagation(); // the board's single-key shortcuts must not fire from here (bulk bar)
+    if(k==='ArrowDown'||k==='ArrowUp'){ e.preventDefault(); ddMove(l,l,ddAt(l)+(k==='ArrowDown'?1:-1)); }
+    else if(k==='Home'||k==='End'||k==='PageUp'||k==='PageDown'){ e.preventDefault(); ddMove(l,l,k==='Home'?0:k==='End'?1e9:ddAt(l)+(k==='PageDown'?8:-8)); }
+    else if(k==='Enter'||k===' '&&Date.now()-tt>700){ e.preventDefault(); const li=ddOpts(l)[ddAt(l)]; li&&choose(li); }
+    else if(k==='Escape'){ e.preventDefault(); m.hide(); b.focus(); }
+    else if(k.length===1){ e.preventDefault(); typeAhead(k); } });
+  l.addEventListener('click',e=>{ e.preventDefault(); const li=e.target.closest('li[role=option]'); li&&choose(li); }); // preventDefault: a click inside a <label> would also "click" the button
+  l.addEventListener('focusout',e=>{ if(!w.contains(e.relatedTarget)) m.hide(); });
+  paint();
+}
+// The ID prefix is free text (a new prefix is allowed), so it stays an <input>: role=combobox with the same list as suggestions (every prefix on the board, its area and
+// ticket count, the typed part marked, "+ New prefix X" when it is new). Shared by the New ticket form and the board's quick add. Free typing works as before.
+const prefixSug=()=>{ const n={}; for(const t of T){ const p=t.id.replace(/-\d+[a-z]?$/,''); n[p]=(n[p]||0)+1; }
+  return [...new Set([...PILLARS,...Object.keys(n)])].map(k=>({k,n:n[k]||0,h:[PILLARS.includes(k)?pname(k):'',n[k]?`${n[k]} ticket${n[k]>1?'s':''}`:''].filter(Boolean).join(' · '),c:PILLARS.includes(k)?`var(--${pk(k)})`:''})).sort((a,b)=>b.n-a.n||a.k.localeCompare(b.k)); };
+function ddCombo(inp,chev){
+  if(inp.dataset.dd) return; inp.dataset.dd='1'; const id='dd'+(++ddN), w=document.createElement('div'); w.className='dd ddcb'+(chev?' chv':'');
+  inp.before(w); w.append(inp); inp.removeAttribute('list');
+  w.insertAdjacentHTML('beforeend',`${chev?'<button type="button" class="ddtg" tabindex="-1" aria-hidden="true"><i class="chev"></i></button>':''}<ul class="ddl" id="${id}" role="listbox" popover="manual" aria-label="ID prefixes" hidden></ul>`);
+  const l=w.lastChild; Object.assign(inp,{autocomplete:'off'}); for(const [k,x] of [['role','combobox'],['aria-autocomplete','list'],['aria-expanded','false'],['aria-controls',id],['aria-label',ddName(inp)||'ID prefix']]) inp.setAttribute(k,x);
+  const m=ddMenu(w,inp,l,inp,w); let typed=false;
+  const fill=()=>{ const cur=inp.value.trim().toUpperCase(),q=typed?cur:'',all=prefixSug(),f=q?all.filter(x=>x.k.startsWith(q)):all, nu=q&&/^[A-Z0-9]+$/.test(q)&&!all.some(x=>x.k===q);
+    l.innerHTML=f.map((x,i)=>`<li role="option" id="${id}-${i}" data-v="${esc(x.k)}" aria-selected="${x.k===cur}"><span class="ddk" aria-hidden="true"></span>${ddDot(x.c||'transparent')}<span class="ddt mono">${q?`<mark>${esc(x.k.slice(0,q.length))}</mark>${esc(x.k.slice(q.length))}`:esc(x.k)}</span>${x.h?`<span class="ddh">${esc(x.h)}</span>`:''}</li>`).join('')
+      +(nu?`${f.length?'<li class="ddsep" role="separator"></li>':''}<li role="option" class="ddnew" id="${id}-new" data-v="${esc(q)}" aria-selected="false"><span class="ddk" aria-hidden="true">+</span><span class="ddt">New prefix <b class="mono">${esc(q)}</b></span></li>`:'');
+    return l.querySelector('li[role=option]'); };
+  const open=()=>{ if(!fill()) return m.hide(); m.show(); m.place(); if(typed) ddMove(l,inp,0); else{ l.querySelectorAll('.on').forEach(x=>x.classList.remove('on')); inp.removeAttribute('aria-activedescendant'); l.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'}); } };
+  const choose=li=>{ m.hide(); typed=false; if(inp.value!==li.dataset.v){ inp.value=li.dataset.v; inp.dispatchEvent(new Event('input',{bubbles:true})); inp.dispatchEvent(new Event('change',{bubbles:true})); } inp.focus(); };
+  inp.addEventListener('click',()=>{ if(!w.open){ typed=false; open(); } });
+  inp.addEventListener('input',e=>{ if(e.isTrusted){ typed=true; open(); } });
+  inp.addEventListener('blur',()=>m.hide());
+  inp.addEventListener('keydown',e=>{ const k=e.key,on=w.open;
+    if(k==='ArrowDown'||k==='ArrowUp'){ e.preventDefault(); if(!on){ typed=false; open(); } ddMove(l,inp,ddAt(l)<0?(k==='ArrowDown'?0:1e9):ddAt(l)+(k==='ArrowDown'?1:-1)); }
+    else if(k==='Enter'&&on&&!e.ctrlKey&&!e.metaKey){ const li=ddOpts(l)[ddAt(l)]; if(li&&li.dataset.v!==inp.value){ e.preventDefault(); e.stopPropagation(); choose(li); } else m.hide(); } // nothing new picked: Enter does what it did (quick add creates)
+    else if(k==='Escape'&&on){ e.preventDefault(); e.stopPropagation(); m.hide(); }
+    else if(k==='Tab') m.hide(); });
+  l.addEventListener('click',e=>{ e.preventDefault(); const li=e.target.closest('li[role=option]'); li&&choose(li); });
+  w.querySelector('.ddtg')?.addEventListener('mousedown',e=>{ e.preventDefault(); if(w.open) m.hide(); else{ inp.focus(); typed=false; open(); } });
+}
+const ddScan=root=>{ root.querySelectorAll('select:not([data-dd])').forEach(ddEnhance); root.querySelectorAll('input[data-ddp]:not([data-dd])').forEach(i=>ddCombo(i,i.dataset.ddp==='chev')); };
+const ddOpt=([v,l,h,c,s],cur)=>`<option value="${esc(v)}"${h?` data-h="${esc(h)}"`:''}${c?` data-c="${esc(c)}"`:''}${s?` data-l="${esc(s)}"`:''}${cur!=null&&String(cur)===String(v)?' selected':''}>${esc(l)}</option>`; // [value, label, hint, dot colour, short label]
+const ddStatus=([k,n])=>[k,n,'',`var(--${({todo:'muted',doing:'amber',pending:'slate',review:'plum',done:'jade'})[k]||'muted'})`];
+const ddOwner=o=>[o.name,o.name,o.kind==='agent'?'AI agent':'person'];
+const ddPillar=p=>[p,pname(p),p,`var(--${pk(p)})`];
 let qaBusy=false;
 async function quickAdd(f,again){
   const ti=f.querySelector('.qa-t'),prefix=f.querySelector('.qa-p').value.trim().toUpperCase(),title=ti.value.trim(); if(!title||qaBusy) return;
@@ -1973,7 +2144,7 @@ async function quickAdd(f,again){
   qaBusy=false; const n=document.querySelector('.qa-t'); if(again) n?.focus(); else n?.blur();
 }
 function emptyState(){
-  if(!LOADED) return LERR?`<div class="empty"><h2>Can't load this board</h2><p>${esc(LERR)}</p><p>It tries again every 4 seconds.</p></div>`:`<div class="bload">${ldHtml('Loading tickets',4)}</div>`;
+  if(!LOADED) return LERR?`<div class="empty"><h2>Can't load this board</h2><p>${esc(LERR)}</p><p>It tries again every 4 seconds.</p>${BOARDS.length>1?'<button type="button" class="btn" data-pickboard>Choose a board</button>':''}</div>`:`<div class="bload">${ldHtml('Loading tickets',4)}</div>`;
   if(authMsg&&!T.length) return `<div class="empty"><h2>Not signed in</h2><p>${esc(authMsg)}</p></div>`;
   if(!T.length) return '<div class="empty"><h2>No tickets yet</h2><p>Each ticket is a JSON file in this board\'s folder.</p><button type="button" class="btn" data-new>Create your first ticket</button><p>or press <kbd>n</kbd></p></div>';
   const fl=[...activeFilters().map(x=>x[1]),state.view==='graph'&&state.dep!=='ALL'&&(state.dep==='FREE'?'Free':'Blocked'),state.q&&`“${state.q}”`].filter(Boolean);
@@ -2043,7 +2214,7 @@ function renderBoard(){
   $('tabs').innerHTML=all.length?COLS.map(([k,name])=>`<button type="button" role="tab" class="tab ${k}${k===TAB?' on':''}" data-tab="${k}" aria-selected="${k===TAB}"${TABN[k]?` aria-label="${name}"`:''}>${TABN[k]||name}<span class="n">${vis.filter(t=>t.effective_status===k).length}</span></button>`).join(''):'';
   if(!all.length){ $('board').innerHTML=emptyState(); return; }
   $('board').classList.toggle('list',state.layout==='list'); $('tabs').classList.toggle('lst',state.layout==='list');
-  if(state.layout==='list'){ LPROPS=pline; $('board').innerHTML=listHtml(vis); markCur(); return; } // one list, no columns: no tabs on a phone, no FLIP
+  if(state.layout==='list'){ LPROPS=pline; $('board').innerHTML=listHtml(vis); tickAges($('board')); markCur(); return; } // one list, no columns: no tabs on a phone, no FLIP
   $('board').style.setProperty('--cols',COLS.length);
   const recentN=vis.filter(t=>t.effective_status==='done'&&Date.parse(t.done_at||t.updated)>=Date.now()-DAYS*864e5).length; // old done tickets are hidden, so they do not keep Done wide
   const thin=k=>k!=='todo'&&!state.q&&(k==='done'&&!state.allDone?!recentN:!vis.some(t=>t.effective_status===k))&&!(k==='pending'&&props.length); // an empty column is a strip (UI-47); still a drop target
@@ -2059,45 +2230,95 @@ function renderBoard(){
     const total=cnt??ts.length;
     return `<section class="col ${k}${k===TAB?' active':''}${thin(k)?' thin':''}" data-col="${k}" aria-label="${name}"${thin(k)?` title="${k==='done'?`${name}: none in the last ${DAYS===1?'day':DAYS+' days'}`:`${name}: none`}"`:''}><div class="colhead">${head}${k==='doing'&&WIP&&total>WIP?`<span class="wip" title="More than ${WIP} tickets in progress at once">WIP ${total}/${WIP}</span>`:''}<span class="n">${total}</span></div>${k==='todo'?qaForm():''}${k==='pending'?pline:''}<div class="cards">${lanes(ts,k)||(k==='done'?`<p class="emptycol">Nothing done in the last ${DAYS===1?'day':DAYS+' days'}</p>`:'<p class="emptycol">None</p>')}</div>${more}</section>`;
   }).join('');
+  ddScan($('board'));
   if(keep){const n=document.querySelector('.qa-t');if(n){n.value=keep.v;document.querySelector('.qa-p').value=keep.p;if(keep.f){n.focus();n.setSelectionRange(keep.s,keep.s);}}}
   if(flip?.size) playFlip(flip);
+  tickAges($('board')); // ages live only in the DOM: a select, a fold or a tab switch rebuilds the cards between 15 s ticks
   markCur();
 }
 
 // ---------- drawer ----------
 let lastFocus=null;
 function openDrawer(html,keepScroll){document.body.classList.remove('peek');const d=$('drawer'),np=!$('npanel').hidden,ch=!$('chat').hidden&&$('chat').contains(document.activeElement);if(np)closeNeeds(true);if(!$('chat').hidden)closeChat(true);if(d.hidden)lastFocus=np?$('needsBadge'):ch?askBtn():document.activeElement;const y=d.scrollTop;keepFocus(()=>{d.innerHTML=html;});d.hidden=false;$('scrim').hidden=false;slideAll(d);d.scrollTop=keepScroll?y:0;if(!keepScroll)d.querySelector('[data-close]')?.focus();}
-function closeDrawer(){if(MV.pan&&openId==null)mapClear(true);SPLIT=null;$('drawer').hidden=true;$('scrim').hidden=true;document.body.classList.remove('peek');openId=null;markCur();editing=false;if(location.hash)history.replaceState(null,'',location.pathname+location.search);lastFocus?.focus?.();}
+function closeDrawer(){if(MV.pan&&openId==null)mapClear(true);SPLIT=null;$('drawer').hidden=true;$('scrim').hidden=true;document.body.classList.remove('peek');openId=null;markCur();editing=false;if(location.hash)history.replaceState(null,'',location.pathname+location.search);lastFocus?.focus?.();if($('drawer').contains(document.activeElement))document.activeElement.blur();} // a hidden lastFocus can't take focus: it stayed on the hidden drawer's field until the browser's next frame, and a key pressed then (i, /) counted as typing
+const linkInner=t=>`<span class="tid">${esc(t.id)}</span><span class="status ${t.effective_status}">${NAME[t.effective_status]}</span><span class="lt">${inline(t.title)}</span>`; // one ticket line: the drawer's lists and the form's Blocked by rows (pickRow)
 function linkList(ids){
   if(!ids.length) return '<p class="none">None</p>';
   return '<ul class="links">'+ids.map(id=>{const t=BY.get(id);if(!t)return `<li><span class="none">${esc(id)} (no such ticket)</span></li>`;
-    return `<li><button type="button" data-open="${esc(id)}"><span class="tid">${esc(id)}</span><span class="status ${t.effective_status}">${NAME[t.effective_status]}</span><span class="lt">${inline(t.title)}</span></button></li>`;}).join('')+'</ul>';
+    return `<li><button type="button" data-open="${esc(id)}">${linkInner(t)}</button></li>`;}).join('')+'</ul>';
 }
 const partsHtml=t=>t.children?.length?`<h3>Parts${t.progress?.total?` <span class="prog" title="${t.progress.done} of ${t.progress.total} parts done"><i><b style="width:${100*t.progress.done/t.progress.total}%"></b></i>${t.progress.done}/${t.progress.total}</span>`:''}</h3>${linkList(t.children)}`:'';
 const ID_RE=/(^|[^:\w])([A-Z][A-Z0-9]*|\d[A-Z])-(\d+[a-z]?)/g;
-// Escape first, always. Code spans and links are lifted out into placeholders (so nothing inside them is re-processed), then the rest is escaped and decorated.
-function md(src){
+// THE markdown renderer (UI-112): docs viewer, ticket Details, result summary, notes and chat all go through md() (inline) and bodyHtml() (blocks).
+// Escape first, always: no HTML passes through. Code spans and links are lifted out into placeholders (so nothing inside them is re-processed),
+// then the rest is escaped and decorated. pre(text, put) = a caller's own inline links (chat's board refs, the doc viewer's repo links), never run inside code.
+function md(src,pre){
   const hold=[],put=h=>'\0'+(hold.push(h)-1)+'\0';
   let t=String(src??'').replace(/\0/g,'');
   t=t.replace(/`([^`]+)`/g,(m,c)=>put(`<code>${esc(c)}</code>`));
+  if(pre) t=pre(t,put);
   t=t.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,(m,a,u)=>put(`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(a)}</a>`));
-  t=esc(t).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');
+  t=esc(t.replace(/\\\|/g,'|')).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/(^|[^\w])__([^\s_](?:[^_\n]*[^\s_])?)__(?!\w)/g,'$1<strong>$2</strong>')
+    .replace(/(^|[^\w*])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?![\w*])/g,'$1<em>$2</em>').replace(/(^|[^\w])_([^\s_](?:[^_\n]*[^\s_])?)_(?!\w)/g,'$1<em>$2</em>') // snake_case, __init__ and 2*3*4 stay as typed
+    .replace(/~~([^~\n]+)~~/g,'<del>$1</del>');
   t=t.replace(ID_RE,(m,a,p,n)=>{const id=p+'-'+n;return BY.has(id)?`${a}<button type="button" class="idlink" data-open="${esc(id)}">${esc(id)}</button>`:m;});
   return t.replace(/\0(\d+)\0/g,(m,i)=>hold[i]);
 }
-function bodyHtml(b){
-  const out=[]; let para=[],list=null;
-  const fp=()=>{if(para.length){const p=para.join('\n').trim();out.push(`<p${p.startsWith('⚠')?' class="warn"':''}>${md(p).replace(/\n/g,'<br>')}</p>`);para=[];}};
-  const fl=()=>{if(list){out.push(`<${list.t}>${list.items.map(i=>`<li>${md(i)}</li>`).join('')}</${list.t}>`);list=null;}};
-  for(const line of String(b||'').replace(/\r/g,'').split('\n')){
-    let m;
-    if(!line.trim()){fp();fl();continue;}
-    if(m=line.match(/^\s*[-*]\s+(.*)$/)){fp();if(!list||list.t!=='ul'){fl();list={t:'ul',items:[]};}list.items.push(m[1]);continue;}
-    if(m=line.match(/^\s*\d+\.\s+(.*)$/)){fp();if(!list||list.t!=='ol'){fl();list={t:'ol',items:[]};}list.items.push(m[1]);continue;}
-    if(m=line.match(/^(#{1,3})\s+(.*)$/)){fp();fl();const h=3+m[1].length;out.push(`<h${h} class="mdh">${md(m[2])}</h${h}>`);continue;}
-    fl();para.push(line);
+const MD_DEPTH=6; // quotes / lists nested deeper read as text (a line of 5,000 '>' must not blow the stack)
+const mdInd=l=>{let n=0;for(const c of l){if(c===' ')n++;else if(c==='\t')n+=4-n%4;else break;}return n;};
+const mdDedent=(l,n)=>{let i=0,c=0;while(i<l.length&&c<n&&(l[i]===' '||l[i]==='\t')){c+=l[i]==='\t'?4-c%4:1;i++;}return l.slice(i);};
+function mdCells(l){ // a table row's cells: split on | outside `code` and not escaped (\|); null = no such pipe, so not a row
+  const s=l.trim(),cells=[];let cur='',code=false,pipe=false,first=false,last=false;
+  for(let i=0;i<s.length;i++){const c=s[i];last=false;
+    if(c==='\\'&&s[i+1]==='|'){cur+='\\|';i++;continue;}
+    if(c==='`')code=!code;
+    if(c==='|'&&!code){pipe=true;if(i===0)first=true;last=true;cells.push(cur);cur='';continue;}
+    cur+=c;}
+  if(!pipe) return null;
+  cells.push(cur); if(first)cells.shift(); if(last)cells.pop();
+  return cells.map(c=>c.trim());
+}
+const MD_LI=/^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+function mdBlocks(lines,o,d){
+  const out=[],L=o.h||4; let para=[]; // L: the tag a "#" heading gets (the drawer's own sections are h3)
+  const fp=()=>{if(para.length){const p=para.join('\n').trim();out.push(`<p${p.startsWith('⚠')?' class="warn"':''}>${md(p,o.pre).replace(/\n/g,'<br>')}</p>`);para=[];}};
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i]; let m;
+    if(!line.trim()){fp();continue;}
+    if((m=line.match(/^( {0,3})(`{3,}|~{3,})(.*)$/))&&!(m[2][0]==='`'&&m[3].includes('`'))){ // fenced code: escaped as is; no closing fence = runs to the end
+      fp();const end=new RegExp('^ {0,3}'+m[2][0]+'{'+m[2].length+',}\\s*$'),code=[],lang=m[3].trim().split(/\s/)[0];
+      for(i++;i<lines.length&&!end.test(lines[i]);i++)code.push(mdDedent(lines[i],m[1].length));
+      out.push(`<pre class="mdc"${lang?` data-lang="${esc(lang)}"`:''}><code>${esc(code.join('\n'))}</code></pre>`);continue;}
+    if(m=line.match(/^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/)){fp();const h=Math.min(6,L-1+m[1].length);out.push(`<h${h} class="mdh h${m[1].length}">${md(m[2],o.pre)}</h${h}>`);continue;}
+    if(/^ {0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)){fp();out.push('<hr class="mdr">');continue;}
+    if(/^ {0,3}>/.test(line)&&d<MD_DEPTH){fp();const q=[];for(;i<lines.length&&/^ {0,3}>/.test(lines[i]);i++)q.push(lines[i].replace(/^ {0,3}> ?/,''));i--;
+      out.push(`<blockquote class="mdq">${mdBlocks(q,o,d+1)}</blockquote>`);continue;}
+    const hc=mdCells(line),sc=hc&&hc.length&&i+1<lines.length&&mdCells(lines[i+1]);
+    if(sc&&sc.length===hc.length&&sc.every(c=>/^:?-+:?$/.test(c))){ // a table needs its |---| row with the same column count; anything else stays text
+      fp();const al=sc.map(c=>c.endsWith(':')?(c.startsWith(':')?' style="text-align:center"':' style="text-align:right"'):''),rows=[];
+      for(i+=2;i<lines.length&&lines[i].trim();i++){const r=mdCells(lines[i]);if(!r)break;rows.push(r);}i--;
+      const cell=(tg,c,k)=>`<${tg}${al[k]}>${md((c||'').replace(/\\\|/g,'|'),o.pre)}</${tg}>`,name=hc[0].replace(/[`*_\\]/g,'').trim();
+      out.push(`<div class="mdt" tabindex="0" role="region" aria-label="${esc(name?'Table: '+name:'Table')}"><table><thead><tr>${hc.map((c,k)=>cell('th',c,k)).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${hc.map((x,k)=>cell('td',r[k],k)).join('')}</tr>`).join('')}</tbody></table></div>`);continue;}
+    if(MD_LI.test(line)&&d<MD_DEPTH){ // a list: items at its first item's indent; deeper lines (a nested list, more text, code) belong to the item above
+      fp();const base=mdInd(line),items=[];
+      for(;i<lines.length;i++){const l=lines[i],lm=l.match(MD_LI),ind=mdInd(l);
+        if(!l.trim()){let k=i+1;while(k<lines.length&&!lines[k].trim())k++;if(k<lines.length&&(mdInd(lines[k])>=base+2||(MD_LI.test(lines[k])&&mdInd(lines[k])>=base))){items.at(-1).sub.push('');continue;}break;}
+        if(lm&&ind<base+2&&ind>=base){const t=/\d/.test(lm[2])?'ol':'ul';items.push({t,n:parseInt(lm[2]),text:lm[3],sub:[]});continue;}
+        if(ind>=base+2){items.at(-1).sub.push(l);continue;}
+        break;}
+      i--;
+      for(let k=0;k<items.length;){const t=items[k].t,g=[];while(k<items.length&&items[k].t===t)g.push(items[k++]);
+        out.push(`<${t} class="mdl"${t==='ol'&&g[0].n!==1?` start="${g[0].n}"`:''}>${g.map(it=>{const s=it.sub,n=Math.min(...s.filter(x=>x.trim()).map(mdInd)),
+          box=it.text.match(/^\[([ xX])\]\s+(.*)$/);
+          return `<li${box?' class="mdk"':''}>${box?`<span class="mdbox" role="img" aria-label="${box[1]===' '?'Not done':'Done'}">${box[1]===' '?'☐':'☑'}</span> `:''}${md(box?box[2]:it.text,o.pre)}${s.some(x=>x.trim())?mdBlocks(s.map(x=>mdDedent(x,n)),o,d+1):''}</li>`;}).join('')}</${t}>`);}
+      continue;}
+    para.push(line);
   }
-  fp();fl();return out.join('')||'<p class="none">No details yet.</p>';
+  fp();return out.join('');
+}
+// o: {pre: inline links (see md), h: the tag a "#" heading gets (4), none: what an empty text shows}
+function bodyHtml(b,o={}){
+  return mdBlocks(String(b||'').replace(/\r/g,'').split('\n'),o,0)||(o.none??'<p class="none">No details yet.</p>');
 }
 function mentions(t){ const seen=new Set([t.id,...t.blocked_by,...t.blocks]); const out=[];
   [t.body||'',...(t.notes||[]).map(n=>n.text)].join('\n').replace(ID_RE,(m,a,p,n)=>{const id=p+'-'+n;if(BY.has(id)&&!seen.has(id)){seen.add(id);out.push(id);}}); return out; }
@@ -2142,10 +2363,9 @@ function showTicket(id,refresh){
   dm=[ // structured Details (UI-51): one label / value row per field that is set
     msOf(t)&&['Milestone',`<button type="button" class="idlink" data-msgo="${esc(t.milestone)}" title="Show this milestone's tickets on the board">${esc(mtitle(t.milestone))}</button>`],
     par&&['Part of',`<button type="button" class="idlink" data-open="${esc(par.id)}">${esc(par.id)}</button> ${inline(par.title)}`],
-    t.pillar&&[CFG.pillar_label,esc(pname(t.pillar))+(t.pillar_step?`, step ${t.pillar_step}`:'')],
+    t.pillar&&[CFG.pillar_label,esc(pname(t.pillar))],
     tcomps(t).length&&['Components',tcomps(t).map(k=>`<button type="button" class="cchip${(t.components||[]).includes(k)?'':' der'}" data-mapcomp="${esc(k)}" title="${(t.components||[]).includes(k)?'Open on the map':'Derived from this ticket\'s touches. Open on the map'}">${esc(ctitle(k))}</button>`).join('')],
     t.agent&&['Agent',`<span class="ag">→ ${esc(t.agent)}${(CFG.agents||[]).some(a=>a.name===t.agent)?'':' (no such profile)'}</span>`],
-    t.section&&['Section',esc(t.section)],
     (t.skills||[]).length&&['Skills',t.skills.map(x=>`<span class="tag">${esc(x)}</span>`).join('')],
     (t.mcp||[]).length&&['MCP',t.mcp.map(x=>`<span class="tag">${esc(x)}</span>`).join('')],
     (t.tags||[]).length&&['Tags',t.tags.map(x=>`<span class="tag">#${esc(x)}</span>`).join('')],
@@ -2200,39 +2420,47 @@ function editForm(t){
   const isNew=!t, p0=boardPrefix(); t=t||{status:'todo',owner:[...HUMAN][0]||CFG.owners[0].name,priority:'P2',blocked_by:[],body:'',title:'',section:'',waiting_on:'',pillar:PILLARS.includes(p0)?p0:null}; // CORE-82: a prefix that is a pillar key picks that pillar
   editing=true;
   const SC=isNew?CFG.schema:null, RQ=new Set(SC?.required||[]), R=f=>RQ.has(f)?' rq-l':'', S=f=>RQ.has(f)?'<b class="rq" title="Required by this board\'s schema"> *</b>':'';
-  const opt=(vals,cur)=>vals.map(([v,l])=>`<option value="${esc(v)}" ${String(cur??'')===v?'selected':''}>${esc(l)}</option>`).join('');
-  const keys0=['prefix','title','status','owner','priority','pillar','ms','step','section','done','guide','touches','docs','tags','blocked','comp','skills','mcp','waiting','body'];
-  const F={prefix:`${isNew?(SC?.prefixes?`<label for="f-prefix">ID prefix <span class="hint">this board's prefixes</span><select id="f-prefix">${Object.entries(SC.prefixes).map(([k,m])=>`<option value="${esc(k)}"${k===qaPrefix()?' selected':''}>${esc(k)} — ${esc(m)}</option>`).join('')}</select></label>`:`<label for="f-prefix" class="rq-l"><span class="lt">ID prefix<b class="rq" title="Required: the new ticket's id starts with it"> *</b></span><span class="hint">next free number is picked</span><input id="f-prefix" list="dl-prefix" value="${esc(boardPrefix())}" placeholder="e.g. BUG, UI, API" pattern="[A-Z0-9]+" required>${prefixDl('dl-prefix')}</label>`):''}`,
+  const opt=(vals,cur)=>vals.map(x=>ddOpt(x,cur??'')).join(''); // [value, label, hint, dot colour]
+  const keys0=['title','meta','pillar','ms','done','guide','touches','docs','tags','blocked','comp','skills','mcp','waiting','body'];
+  const F={prefix:`${isNew?(SC?.prefixes?`<label for="f-prefix" title="This board's prefixes and what each means"><span class="lt">ID prefix</span><select id="f-prefix" data-ddmono>${Object.entries(SC.prefixes).map(([k,m])=>ddOpt([k,`${k} — ${m}`,m,'',k],qaPrefix())).join('')}</select></label>`:`<label for="f-prefix" class="rq-l" title="The new ticket's id starts with it; the next free number is picked"><span class="lt">ID prefix<b class="rq" title="Required: the new ticket's id starts with it"> *</b></span><input id="f-prefix" data-ddp="chev" value="${esc(boardPrefix())}" placeholder="e.g. BUG" pattern="[A-Z0-9]+" required></label>`):''}`,
     title:`<label class="full" for="f-title">Title<input id="f-title" required maxlength="200" value="${esc(t.title)}"></label>${isNew?'<div class="full fsim" id="fSim" role="status" hidden></div>':''}`,
-    status:`<label for="f-status">Status<select id="f-status">${opt(COLS,t.status)}</select></label>`,
-    owner:`<label class="${R('owner').trim()}" for="f-owner"><span class="lt">Owner${S('owner')}</span><select id="f-owner">${opt(CFG.owners.map(o=>[o.name,o.name]),t.owner)}</select></label>`,
-    priority:`<label class="full${R('priority')}" for="f-priority"><span class="lt">Priority${S('priority')}</span><select id="f-priority">${opt(PLAB,t.priority)}</select></label>`,
-    pillar:`<label class="${R('pillar').trim()}" for="f-pillar" title="The kind of work: one per ticket (prefix, colour, which agent)"><span class="lt">${esc(CFG.pillar_label)}${S('pillar')}</span><select id="f-pillar"${isNew&&t.pillar?' data-auto="1"':''}>${opt([['','None'],...PILLARS.map(p=>[p,pname(p)]),...(t.pillar&&!PILLARS.includes(t.pillar)?[[t.pillar,t.pillar]]:[])],t.pillar)}</select></label>`,
-    ms:`${MSL().length||t.milestone?`<label class="full" for="f-ms" title="The roadmap version it ships in">Milestone <span class="hint">the roadmap version it ships in</span><select id="f-ms">${opt([['','Unscheduled'],...MSL().map(m=>[m.key,m.title+(m.closed?' (closed)':'')]),...(t.milestone&&!MSL().some(m=>m.key===t.milestone)?[[t.milestone,t.milestone]]:[])],t.milestone)}</select></label>`:''}`,
-    step:`<label for="f-step">Pillar step<input id="f-step" type="number" min="1" value="${esc(t.pillar_step??'')}"></label>`,
-    section:`<label class="full" for="f-section">Section <span class="hint">pick one used on this board or type a new one</span><input id="f-section" maxlength="80" list="dl-section" value="${esc(t.section)}"><datalist id="dl-section">${[...new Set(T.map(x=>x.section).filter(Boolean))].sort().map(x=>`<option value="${esc(x)}">`).join('')}</datalist></label>`,
+    status:`<label for="f-status">Status<select id="f-status">${opt(COLS.map(ddStatus),t.status)}</select></label>`,
+    owner:`<label class="${R('owner').trim()}" for="f-owner"><span class="lt">Owner${S('owner')}</span><select id="f-owner">${opt(CFG.owners.map(ddOwner),t.owner)}</select></label>`,
+    priority:`<div class="lbl fpri${R('priority')}"><span class="lt" id="f-pri-l">Priority${S('priority')} <span class="hint" id="f-pdef">${esc(PDEF[t.priority||''])}</span></span><div class="segc" role="group" aria-label="Priority" id="f-pseg">${chipsHtml([...PRIOS.map(p=>[p,p]),...(!isNew&&!t.priority?[['','None']]:[])],t.priority||'','fprio')}</div><input type="hidden" id="f-priority" value="${esc(t.priority||'')}"></div>`,
+    pillar:`<label class="${R('pillar').trim()}" for="f-pillar" title="The kind of work: one per ticket (prefix, colour, which agent)"><span class="lt">${esc(CFG.pillar_label)}${S('pillar')}</span><select id="f-pillar"${isNew&&t.pillar?' data-auto="1"':''}>${opt([['','None'],...PILLARS.map(ddPillar),...(t.pillar&&!PILLARS.includes(t.pillar)?[[t.pillar,t.pillar]]:[])],t.pillar)}</select></label>`,
+    ms:`${MSL().length||t.milestone?`<label class="full" for="f-ms" title="The roadmap version it ships in">Milestone<select id="f-ms">${opt([['','Unscheduled'],...MSL().map(m=>[m.key,m.title+(m.closed?' (closed)':''),m.key+(m.target?' · '+m.target:'')]),...(t.milestone&&!MSL().some(m=>m.key===t.milestone)?[[t.milestone,t.milestone]]:[])],t.milestone)}</select></label>`:''}`,
     done:`<label class="full${R('done_when')}" for="f-done"><span class="lt">Done when${S('done_when')} <span class="hint">one acceptance criterion per line: the bar an agent must meet and answer in its summary</span></span><textarea id="f-done" rows="3">${esc((t.done_when||[]).join('\n'))}</textarea></label>`,
     guide:`<label class="full${R('guidelines')}" for="f-guide"><span class="lt">Guidelines${S('guidelines')} <span class="hint">one limit per line on how to work it: a branch, a word to avoid, a check to run. The why goes in Details; rules for every ticket go in the profile's instructions</span></span><textarea id="f-guide" rows="2" placeholder="Work in branch feat/x&#10;Run helm lint charts/x before each push">${esc((t.guidelines||[]).join('\n'))}</textarea></label>`,
-    touches:`<div class="full lbl${R('touches')}"><span class="lt">Touches${S('touches')} <span class="hint">files, folders or globs the work edits; pick one or type a path (even a new one) and press Enter; claims never overlap</span></span>${pickHtml('f-touches',t.touches||[],{free:'touches',ph:'Search files or type a path…',label:'Touches: search files or type a path'})}</div><div class="full fh" id="fSugT" hidden></div>`,
-    docs:`<div class="full lbl${R('docs')}"><span class="lt">Docs${S('docs')} <span class="hint">docs, folders or globs an agent should read; pick one or type a path and press Enter (e.g. <code>docs/notes/combat/</code>)</span></span>${pickHtml('f-docs',t.docs||[],{free:'docs',ph:'Search docs or type a path…',label:'Docs: search docs or type a path'})}</div><div class="full fh fdw" id="fDocW" role="status" hidden></div>`,
+    touches:`<div class="full lbl${R('touches')}"><span class="lt">Touches${S('touches')} <span class="hint">files, folders or globs the work edits; pick one or type a path (even a new one) and press Enter; claims never overlap</span></span>${pickHtml('f-touches',t.touches||[],{free:'touches',ph:'Search or a path…',label:'Touches: search files or type a path'})}</div><div class="full fh" id="fSugT" hidden></div>`,
+    docs:`<div class="full lbl${R('docs')}"><span class="lt">Docs${S('docs')} <span class="hint">docs, folders or globs an agent should read; pick one or type a path and press Enter (e.g. <code>docs/notes/combat/</code>)</span></span>${pickHtml('f-docs',t.docs||[],{free:'docs',ph:'Search or a path…',label:'Docs: search docs or type a path'})}</div><div class="full fh fdw" id="fDocW" role="status" hidden></div>`,
     tags:`<div class="full lbl"><span class="lt">Tags <span class="hint">pick or type a new one; <code>agent:name</code> sends it to that agent</span></span>${pickHtml('f-tags',t.tags||[],{free:'tags',ws:1,ph:'Search or add a tag…',label:'Tags: search or add a tag'})}</div>`,
-    blocked:`<div class="full lbl"><span class="lt">Blocked by <span class="hint">search by id or title</span></span>${pickHtml('f-blocked',t.blocked_by,{skip:t.id})}</div>`,
+    blocked:`<div class="full lbl"><span class="lt">Blocked by <span class="hint">search by id or title</span></span>${pickHtml('f-blocked',t.blocked_by,{skip:t.id,rows:1})}</div>`,
     comp:`${COMPS().length?`<div class="full lbl"><span class="lt">Components <span class="hint">the parts of the system it changes; can be several</span></span>${pickHtml('f-comp',t.components||[],{comp:1})}</div>`:''}`,
     skills:`${Object.keys(CFG.skills||{}).length?`<div class="full lbl"><span class="lt">Skills <span class="hint">registered in unblockd.json; the worker loads them on top of the board's</span></span>${pickHtml('f-skills',t.skills||[],{reg:'skills'})}</div>`:''}`,
     mcp:`${Object.keys(CFG.mcp||{}).length?`<div class="full lbl"><span class="lt">MCP servers <span class="hint">registered in unblockd.json; the worker's harness must provide them</span></span>${pickHtml('f-mcp',t.mcp||[],{reg:'mcp'})}</div>`:''}`,
     waiting:`<label class="full" for="f-waiting">Waiting on<input id="f-waiting" maxlength="1000" value="${esc(t.waiting_on)}"></label>`,
-    body:`<label class="full${R('body')}" for="f-body"><span class="lt">Details${S('body')} <span class="hint">blank line = new paragraph, \`code\`, **bold**</span></span><textarea id="f-body">${esc(t.body||(SC?.body_template||''))}</textarea></label>`};
+    body:`<label class="full${R('body')}" for="f-body"><span class="lt">Details${S('body')} <span class="hint">markdown: **bold**, \`code\`, lists, tables</span></span><textarea id="f-body">${esc(t.body||(SC?.body_template||''))}</textarea></label>`};
+  F.meta=`<div class="full frow">${isNew?F.prefix:F.status}${F.owner}${F.priority}</div>`; // one line: prefix (New ticket; it has no status: it starts in To do) or status (edit), then owner and priority together
   // UI-10: a new ticket shows the few fields a person fills every time; the rest folds under More. A schema board's required fields never hide there
-  const NEED={pillar:'pillar',done:'done_when',guide:'guidelines',touches:'touches',docs:'docs'}, front=isNew?['title','prefix','owner','priority','blocked',...Object.keys(NEED).filter(k=>RQ.has(NEED[k])),'body']:keys0, more=isNew?keys0.filter(k=>!front.includes(k)&&F[k]):[];
-  const NAMES={status:'status',pillar:CFG.pillar_label.toLowerCase(),ms:'milestone',step:'pillar step',section:'section',done:'done when',guide:'guidelines',touches:'touches',docs:'docs',tags:'tags',comp:'components',skills:'skills',mcp:'MCP servers',waiting:'waiting on'};
+  F.am=`<div class="full frow2">${F.pillar}${F.ms}</div>`; // Area | Milestone side by side (edit form)
+  const NEED={pillar:'pillar',done:'done_when',guide:'guidelines',touches:'touches',docs:'docs'};
+  // Edit: the fields people change most up front; the rest folds under More, unless it holds a value or the board's schema requires it (nothing filled is ever hidden)
+  const RQE=new Set(CFG.schema?.required||[]), has=k=>({guide:!!(t.guidelines||[]).length,touches:!!(t.touches||[]).length,docs:!!(t.docs||[]).length,tags:!!(t.tags||[]).length,comp:!!(t.components||[]).length,skills:!!(t.skills||[]).length,mcp:!!(t.mcp||[]).length,waiting:!!t.waiting_on})[k]||RQE.has(NEED[k]);
+  const rest=['guide','touches','docs','tags','comp','skills','mcp','waiting'];
+  const front=isNew?['title','meta','blocked',...Object.keys(NEED).filter(k=>RQ.has(NEED[k])),'body']:['title','meta','am','blocked','body','done',...rest.filter(has)], more=(isNew?keys0:rest).filter(k=>!front.includes(k)&&F[k]);
+  const NAMES={pillar:CFG.pillar_label.toLowerCase(),ms:'milestone',done:'done when',guide:'guidelines',touches:'touches',docs:'docs',tags:'tags',comp:'components',skills:'skills',mcp:'MCP servers',waiting:'waiting on'};
   openDrawer(`<div class="dhead"><h2 id="dTitle" style="margin:0">${isNew?'New ticket':'Edit '+esc(t.id)}</h2><span class="sp"><button type="button" class="btn ghost" data-close>Cancel</button></span></div>
   <form class="edit" id="editForm" data-id="${isNew?'':esc(t.id)}" data-rev="${isNew?'':t.rev}">
     ${front.map(k=>F[k]).join('')}
     ${more.length?`<details class="full fmore" id="fMore"><summary>More fields <span class="hint">${esc(more.map(k=>NAMES[k]).join(', '))}</span></summary><div class="fmg">${more.map(k=>F[k]).join('')}</div></details>`:''}
     <div class="full formrow"><button class="btn" type="submit" title="Ctrl/Cmd+Enter from any field">${isNew?'Create ticket':'Save changes'}</button>${isNew?'':'<button class="btn danger" type="button" data-delete>Delete</button>'}<span class="msg" id="fMsg" role="status"></span></div>
   </form>`);
+  ddScan($('editForm')); // every select and the prefix open the app's list
+  $('f-pseg').querySelectorAll('[data-fprio]').forEach(b=>b.title=PDEF[b.dataset.fprio]);
   $('f-title').focus(); markReq(); loadFiles();
 }
+document.addEventListener('click',e=>{ const b=e.target.closest?.('#f-pseg [data-fprio]'); if(!b) return; // the form's priority: one segmented control, the chosen meaning beside the label
+  b.parentNode.querySelectorAll('[data-fprio]').forEach(x=>x.setAttribute('aria-pressed',x===b)); $('f-priority').value=b.dataset.fprio; $('f-pdef').textContent=PDEF[b.dataset.fprio]; slidePill(b.parentNode); markReq(); });
 function markReq(){ // schema-required fields that are still empty get an amber border; submitting is still allowed
   document.querySelectorAll('#editForm .rq-l').forEach(l=>l.classList.toggle('rqe',l.querySelector('.pick')?!l.querySelector('.pc'):!l.querySelector('input,select,textarea').value.trim()));
   hintsSoon(); // a chip came or went (every picker change calls markReq)
@@ -2261,8 +2489,8 @@ for(const ev of['input','change']) document.addEventListener(ev,e=>{ if(e.target
 document.addEventListener('change',e=>{ if(e.target.id==='f-pillar') delete e.target.dataset.auto; });
 async function submitForm(f){
   const m=$('fMsg'); m.className='msg'; m.textContent='Saving…';
-  const data={title:$('f-title').value,status:$('f-status').value,priority:$('f-priority').value||null,owner:$('f-owner').value,
-    pillar:$('f-pillar').value||null,pillar_step:$('f-step').value?parseInt($('f-step').value,10):null,section:$('f-section').value,
+  const data={title:$('f-title').value,status:$('f-status')?.value||'todo',priority:$('f-priority').value||null,owner:$('f-owner').value,
+    pillar:$('f-pillar').value||null,
     blocked_by:pickIds('f-blocked'),...($('f-ms')?{milestone:$('f-ms').value||null}:{}),...($('f-comp')?{components:pickIds('f-comp')}:{}),...($('f-skills')?{skills:pickIds('f-skills')}:{}),...($('f-mcp')?{mcp:pickIds('f-mcp')}:{}),waiting_on:$('f-waiting').value,body:$('f-body').value,
     tags:pickIds('f-tags'),touches:pickIds('f-touches'),docs:pickIds('f-docs'),done_when:$('f-done').value.split('\n').map(s=>s.trim()).filter(Boolean),guidelines:$('f-guide').value.split('\n').map(s=>s.trim()).filter(Boolean)};
   try{
@@ -2300,9 +2528,12 @@ document.addEventListener('click',async e=>{
   if(b=g('[data-aptab]')){AP.tab=b.dataset.aptab;store.set('agentTab',AP.tab);if(AP.tab==='tools'&&!AP.tl)loadTools();renderAgents();return;}
   if(b=g('[data-tb]')){const d=tdraft(),t=b.dataset.t;d.base=d.base.includes(t)?d.base.filter(x=>x!==t):[...d.base,t];for(const c of Object.values(d.profiles)){c.tools=c.tools.filter(x=>!d.base.includes(x));c.tools_off=c.tools_off.filter(x=>d.base.includes(x));}renderAgents();return;}
   if(b=g('[data-tp]')){const c=tdraft().profiles[b.dataset.tp],t=b.dataset.t,inBase=AP.draft.base.includes(t);if(inBase)c.tools_off=c.tools_off.includes(t)?c.tools_off.filter(x=>x!==t):[...c.tools_off,t];else c.tools=c.tools.includes(t)?c.tools.filter(x=>x!==t):[...c.tools,t];renderAgents();return;}
+  if(b=g('[data-agc]')){const [p,c]=b.dataset.agc.split(':');tdraft().profiles[p].color=c||null;renderAgents();return;} // UI-123
   if(g('[data-tmore]')){AP.more=!AP.more;renderAgents();return;}
   if(g('[data-treset]')){AP.draft=null;renderAgents();return;}
-  if(g('[data-tsave]')){(async()=>{try{AP.tl=await jf(API+'/tools','PUT',{base:AP.draft.base,profiles:AP.draft.profiles,...by()});AP.draft=null;toast('Worker tools saved to unblockd.json');}catch(er){toast(er.message,{err:1});}renderAgents();})();return;}
+  if(g('[data-tsave]')){(async()=>{try{AP.tl=await jf(API+'/tools','PUT',{base:AP.draft.base,profiles:AP.draft.profiles,...by()});AP.draft=null;toast('Profiles saved to unblockd.json');
+    const col=new Map(AP.tl.profiles.map(p=>[p.name,p.color])); CFG.agents=(CFG.agents||[]).map(a=>({...a,color:col.has(a.name)?col.get(a.name):a.color})); render(); if(openId&&!editing&&!$('drawer').hidden) showTicket(openId,true); /* UI-123: cards and the drawer take the new colours now */
+  }catch(er){toast(er.message,{err:1});}renderAgents();})();return;}
   if(b=g('[data-aprange]')){AP.days=+b.dataset.aprange;store.set('agentDays',AP.days);loadAgents();return;}
   if(b=g('[data-pref]')){const j=b.dataset.pref.indexOf(':');setPref(b.dataset.pref.slice(0,j),b.dataset.pref.slice(j+1));return;}
   if(b=g('[data-mine]')){state.mine=b.dataset.mine==='1';store.set('mine',state.mine);renderBar();render();return;}
@@ -2317,6 +2548,7 @@ document.addEventListener('click',async e=>{
   if(b=g('[data-setstatus]')){moveTo(openId,b.dataset.setstatus);return;}
   if(b=g('button[data-tab]')){setTab(b.dataset.tab);return;}
   if(g('[data-clear]')){clearFilters();return;}
+  if(g('[data-pickboard]')){$('bpanel').open=true;return;} // after closeMenus, so the menu stays open
   if(g('[data-new]')){openId=null;editForm(null);return;}
   if(b=g('[data-dgsince]')){if(b.dataset.dgsince!==dgSince)loadDigest(b.dataset.dgsince);return;} // API-7: the digest's window, asked of the server again
   if(b=g('[data-dgmore]')){dgMore.add(b.dataset.dgmore);renderDigest();return;}
@@ -2386,7 +2618,7 @@ document.addEventListener('click',async e=>{
   if(state.view==='map'&&g('#mapWrap')&&!g('a,button,.eg,.mapmsg,#mProb,#mTools,#mNote')&&(MV.foc||MV.multi||MV.f)){mapClear();return;}
   if((e.shiftKey||e.ctrlKey||e.metaKey)&&(b=g('.card[data-open],.lrow[data-open]'))){e.preventDefault();const id=b.dataset.open;SEL.has(id)?SEL.delete(id):SEL.add(id);renderBulk();renderBoard();return;}
   if(g('[data-bulkclear]')){SEL.clear();renderBulk();renderBoard();return;}
-  if(b=g('[data-open]')){showTicket(b.dataset.open);return;}
+  if(b=g('[data-open]')){if(b.closest('#apanel'))$('apanel').open=false;showTicket(b.dataset.open);return;} // UI-53: a ticket opened from the Agents panel closes it
   if(b=g('[data-view]')){viewTo(b.dataset.view);return;}
   if(g('[data-unfocus]')){setFocus(null);return;}
   if(g('[data-isoback]')){leaveIsolate();return;}
@@ -2428,7 +2660,7 @@ document.addEventListener('toggle',e=>{ // toggle doesn't bubble: capture. Remem
   const d=e.target;
   if(d.id==='kn'&&BY.get(openId)?.status!=='review') store.set('knOpen',d.open);
   if(d.id==='apanel'&&d.open){ loadAgents(); if(AP.tab==='tools') loadTools(); }
-  if(d.id==='bpanel'&&d.open) $('bbody').querySelector('[aria-current=true]')?.focus();
+  if(d.id==='bpanel'&&d.open) ($('bbody').querySelector('[aria-current=true]')||$('bbody').querySelector('.bi'))?.focus(); // an unknown ?board= marks none: the first row
   if(d.matches('.fpanel,.spanel')){const b=d.querySelector('.fbody');b.style.translate='';if(d.open){const r=b.getBoundingClientRect();b.style.translate=(r.left<16?16-r.left:Math.min(0,innerWidth-16-r.right))+'px';}} // phone: no inner scroll, every row shows and the page scrolls past it (UI-25: a scrolled panel cut its top row in half)
   flushPaint();
 },true);
@@ -2620,7 +2852,7 @@ function flowLayout(){
     for(const e of G.edges){const r=rank.get(e.a.id)+1;if(rank.get(e.b.id)<r&&r<=N.length){rank.set(e.b.id,r);ch=true;}}
     if(!ch)break;}
   const laneOf=n=>{const i=LANES.findIndex(l=>l[0]===n.t.pillar);return i<0?LANES.length-1:i;};
-  const byOrder=(a,b)=>prioIdx(a.t.priority)-prioIdx(b.t.priority)||(a.t.pillar_step||99)-(b.t.pillar_step||99)||a.id.localeCompare(b.id);
+  const byOrder=(a,b)=>prioIdx(a.t.priority)-prioIdx(b.t.priority)||a.id.localeCompare(b.id);
   const linked=N.filter(n=>hasEdge.has(n.id)),loose=N.filter(n=>!hasEdge.has(n.id)).sort(byOrder);
   const maxR=linked.reduce((m,n)=>Math.max(m,rank.get(n.id)),-1);
   const cells=LANES.map(()=>[]); // cells[lane][rank] = nodes, top to bottom
@@ -3684,12 +3916,28 @@ async function loadBoards(){
   try{BOARDS=await jf('/api/boards');}catch{}
   return paintBoards();
 }
+// UI-125: a board that can't open says what to do first, in plain words, then the server's whole message (it used to be cut to 3 lines)
+const bNext=e=>/claims\.json/.test(e)?'Try again in a moment. If it keeps failing, delete <code>claims.json</code> in the board’s <code>.unblockd</code> folder: live workers claim again.'
+  :/unreachable|refused|timed? ?out|could not connect|next try within/i.test(e)?'The database did not answer. Check that it is running, then Retry (a down database is tried again after 30 s).'
+  :/unblockd\.json/.test(e)?'The board’s settings file has a mistake. Fix <code>unblockd.json</code> as the message below says, then Retry.'
+  :'Fix what the message below says, then Retry.';
+let BRETRY=false;
+async function retryBoard(id){
+  if(BRETRY) return; BRETRY=true; const btn=$('bbody').querySelector(`[data-bretry="${CSS.escape(id)}"]`); if(btn){btn.disabled=true;btn.textContent='Checking…';}
+  try{ BOARDS=await jf('/api/boards'); paintBoards(); const b=BOARDS.find(x=>x.id===id);
+    toast(!b?`${id} is no longer listed`:b.error?`Still can’t open ${b.title}. What to do is in the board menu.`:`${b.title} opens now`,b?.error?{err:1}:{});
+    ($('bbody').querySelector(`[data-bretry="${CSS.escape(id)}"]`)||$('bbody').querySelector(`.bi[data-bd="${CSS.escape(id)}"]`)||$('bbody').querySelector('.bi'))?.focus();
+  }catch(er){ toast(`Could not check the boards: ${er.message}`,{err:1}); if(btn){btn.disabled=false;btn.textContent='Retry';} }
+  finally{ BRETRY=false; }
+}
 function paintBoards(){ // the board menu from BOARDS (fetched once per page: a switch only moves aria-current)
   $('bsum').inert=BOARDS.length<2; // one board: plain title, not a button
-  $('bbody').innerHTML=BOARDS.map(b=>`<button type="button" class="bi" data-bd="${esc(b.id)}" aria-current="${b.id===curBoard()}"><span>${esc(b.title)}${b.error?' <span class="bx">Can’t open</span>':''}</span><span class="hint"${b.error?` title="${esc(b.error)}"`:''}>${b.error?esc(b.error):`${b.open} open, ${b.ready} ready`}</span></button>`).join('')+'<button type="button" class="bi" data-bd="__new">New board…</button>';
+  $('bbody').innerHTML=BOARDS.map(b=>`<button type="button" class="bi" data-bd="${esc(b.id)}" aria-current="${b.id===curBoard()}"${b.error?` aria-describedby="bie-${esc(b.id)}"`:''}><span>${esc(b.title)}${b.error?' <span class="bx">Can’t open</span>':''}</span>${b.error?'':`<span class="hint">${b.open} open, ${b.ready} ready</span>`}</button>`
+    +(b.error?`<div class="bie" id="bie-${esc(b.id)}"><p class="bnext">${bNext(b.error)}</p><p class="bmsg">${esc(b.error)}</p><button type="button" class="btn ghost sm" data-bretry="${esc(b.id)}">Retry</button></div>`:'')).join('')+'<button type="button" class="bi" data-bd="__new">New board…</button>';
   return BOARDS;
 }
 $('bbody').addEventListener('click',e=>{
+  const r=e.target.closest('[data-bretry]'); if(r){retryBoard(r.dataset.bretry);return;} // the menu stays open
   const v=e.target.closest('[data-bd]')?.dataset.bd; if(!v)return;
   $('bpanel').open=false;
   if(v==='__new'){newBoardForm();return;}
@@ -3698,7 +3946,7 @@ $('bbody').addEventListener('click',e=>{
 });
 $('bbody').addEventListener('keydown',e=>{
   if(e.key!=='ArrowDown'&&e.key!=='ArrowUp')return; e.preventDefault();
-  const a=[...$('bbody').children],i=a.indexOf(document.activeElement)+(e.key==='ArrowDown'?1:-1); a[(i+a.length)%a.length].focus();
+  const a=[...$('bbody').querySelectorAll('button:not(:disabled)')],i=a.indexOf(document.activeElement)+(e.key==='ArrowDown'?1:-1); a[(i+a.length)%a.length].focus();
 });
 function newBoardForm(){
   openId=null;editing=true;
@@ -3765,35 +4013,19 @@ const CH={log:[],busy:false,on:null,others:new Map(),ac:null};
 const chatKey=()=>'unblockd.chat.'+(BOARD||'default');
 const chatLoad=()=>{CH.log=store.get(chatKey(),[]);};
 const chatSave=()=>store.set(chatKey(),CH.log.slice(-40));
-function chatHtml(text){
-  // cross-board refs become links before markdown runs; same-board #IDs are linked by md() itself
-  const hold=[];const put=h=>'\u0001'+(hold.push(h)-1)+'\u0001';
-  let t=String(text||'').replace(/\u0001/g,'');
-  t=t.replace(/(^|[^\w/#])#([a-z0-9][a-z0-9_-]*)\/([A-Z0-9]+-\d+[a-z]?)\b/g,(m,a,b,id)=>b===curBoard()?`${a}${id}`:a+put(`<a class="ref" href="?board=${encodeURIComponent(b)}#${encodeURIComponent(id)}">${esc(b)}/${esc(id)}</a>`));
-  t=t.replace(/(^|[^\w@])@([a-z0-9][a-z0-9_-]*)\b/g,(m,a,b)=>BOARDS.some(o=>o.id===b)?a+put(`<a class="ref bref" href="?board=${encodeURIComponent(b)}">@${esc(b)}</a>`):m);
-  t=t.replace(/(^|[^\w/])#([A-Z0-9]+-\d+[a-z]?)\b/g,'$1$2'); // "#BUG-10" -> "BUG-10", which md() links
-  return chatMd(t).replace(/\u0001(\d+)\u0001/g,(m,i)=>hold[i]);
-}
-function chatMd(t){ // bodyHtml + simple pipe tables, since answers often compare tickets
-  const lines=t.split('\n'),out=[];let buf=[];
-  const flush=()=>{if(buf.length){out.push(bodyHtml(buf.join('\n')));buf=[];}};
-  for(let i=0;i<lines.length;i++){
-    if(/^\s*\|.*\|\s*$/.test(lines[i])&&/^\s*\|[\s:|-]+\|\s*$/.test(lines[i+1]||'')){
-      flush();const row=l=>l.trim().replace(/^\||\|$/g,'').split('|').map(c=>md(c.trim()));
-      const head=row(lines[i]);i+=2;const body=[];while(i<lines.length&&/^\s*\|.*\|\s*$/.test(lines[i]))body.push(row(lines[i++]));i--;
-      out.push(`<table><tr>${head.map(c=>`<th>${c}</th>`).join('')}</tr>${body.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table>`);
-    } else buf.push(lines[i]);
-  }
-  flush();return out.join('').replace('<p class="none">No details yet.</p>','');
+function chatHtml(text){ // the one renderer, plus cross-board refs as links; same-board #IDs are linked by md() itself
+  return bodyHtml(text,{none:'',pre:(t,put)=>t.replace(/(^|[^\w/#])#([a-z0-9][a-z0-9_-]*)\/([A-Z0-9]+-\d+[a-z]?)\b/g,(m,a,b,id)=>b===curBoard()?`${a}${id}`:a+put(`<a class="ref" href="?board=${encodeURIComponent(b)}#${encodeURIComponent(id)}">${esc(b)}/${esc(id)}</a>`))
+    .replace(/(^|[^\w@])@([a-z0-9][a-z0-9_-]*)\b/g,(m,a,b)=>BOARDS.some(o=>o.id===b)?a+put(`<a class="ref bref" href="?board=${encodeURIComponent(b)}">@${esc(b)}</a>`):m)
+    .replace(/(^|[^\w/])#([A-Z0-9]+-\d+[a-z]?)\b/g,'$1$2')}); // "#BUG-10" -> "BUG-10", which md() links
 }
 function renderChat(){
   const log=$('clog');
   if(!CH.log.length){
     log.innerHTML=`<div class="cempty">${CH.on&&!CH.on.enabled?`<p class="cm err">Chat needs an Anthropic API key on the server: put <code>ANTHROPIC_API_KEY=…</code> in <code>.env</code> next to <code>compose.yaml</code> and restart.</p>`:''}
       <p>Ask about tickets, chains and agents. For example:</p>
-      <p><code data-ask="What should Claude work on next, and why?">What should Claude work on next, and why?</code></p>
-      <p><code data-ask="What is the longest chain still open, and who owns each step?">What is the longest chain still open?</code></p>
-      <p><code data-ask="Which tickets are stale or point at a missing blocker?">Which tickets need attention?</code></p></div>`;
+      <button type="button" class="cask" data-ask="What should Claude work on next, and why?">What should Claude work on next, and why?</button>
+      <button type="button" class="cask" data-ask="What is the longest chain still open, and who owns each step?">What is the longest chain still open?</button>
+      <button type="button" class="cask" data-ask="Which tickets are stale or point at a missing blocker?">Which tickets need attention?</button></div>`;
     return;}
   log.innerHTML=CH.log.map((m,i)=>m.role==='user'?`<div class="cm user">${chatHtml(m.content)}</div>`
     :`<div class="cm bot${m.error?' err':''}">${m.error?esc(m.content):chatHtml(m.content)}${m.tools?.length?`<span class="used">Looked at: ${esc(summTools(m.tools))}</span>`:''}${(m.proposals||[]).map((t,k)=>propHtml(i,k,t,m.pst?.[k])).join('')}</div>`).join('')
@@ -3905,10 +4137,8 @@ function relPath(from,to){ // "docs/HANDOFF.md" + "MECHANICS.md" -> "docs/MECHAN
   return out.join('/');
 }
 function docHtml(text,path){ // markdown; links to other repo files open in this viewer
-  const hold=[];const put=h=>'\u0001'+(hold.push(h)-1)+'\u0001';
-  const t=String(text).replace(/\u0001/g,'').replace(/\[([^\]]+)\]\((?!https?:|mailto:|#)([^)\s]+)\)/g,(m,label,to)=>
-    path?put(`<button type="button" class="kdoc" data-doc="${esc(relPath(path,to))}">${esc(label)}</button>`):m);
-  return bodyHtml(t).replace(/\u0001(\d+)\u0001/g,(m,i)=>hold[i]);
+  return bodyHtml(text,{pre:path&&((t,put)=>t.replace(/\[([^\]]+)\]\((?!https?:|mailto:|#)([^)\s]+)\)/g,(m,label,to)=>
+    put(`<button type="button" class="kdoc" data-doc="${esc(relPath(path,to))}">${esc(label)}</button>`)))});
 }
 async function viewDoc(path,file){
   const id=openId; let d;

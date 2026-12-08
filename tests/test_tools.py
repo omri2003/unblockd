@@ -67,6 +67,44 @@ class ToolsTest(unittest.TestCase):
 			srv.shutdown()
 			srv.server_close()
 
+	def test_badge_colour_in_the_config(self):
+		"""UI-123: agents[].color is one of the 6 hue names or null; anything else is refused, naming the 6."""
+		cfg = lambda c: json.dumps({"title": "T", "agents": [{"name": "godot", "color": c}]})
+		for good in ("teal", None):
+			(self.d / "unblockd.json").write_text(cfg(good), encoding="utf-8")
+			self.assertEqual(Store(self.d).tools_view()["profiles"][0]["color"], good)
+		for bad in ("green", "#00ff00", 3, ""):
+			(self.d / "unblockd.json").write_text(cfg(bad), encoding="utf-8")
+			with self.assertRaisesRegex(TicketError, "agent godot: color must be one of blue, violet, teal, orange, rose, olive"):
+				Store(self.d)
+
+	def test_badge_colour_saved_with_the_tools(self):
+		base = list(st.WORKER_TOOLS)
+		v = self.s.set_tools(base, {"godot": {"tools": [], "tools_off": [], "color": "rose"}, "design": {"tools": [], "tools_off": []}})
+		self.assertEqual(v["colors"], list(st.AGENT_COLORS))
+		self.assertEqual({p["name"]: p["color"] for p in v["profiles"]}, {"godot": "rose", "design": None})
+		raw = lambda: json.loads((self.d / "unblockd.json").read_text(encoding="utf-8"))
+		self.assertEqual(raw()["agents"][0]["color"], "rose")
+		self.s.set_tools(base, {"godot": {"tools": ["attach_file"]}})  # no color key: the stored colour stays
+		self.assertEqual((raw()["agents"][0]["color"], raw()["agents"][0]["tools"]), ("rose", ["attach_file"]))
+		self.s.set_tools(base, {"godot": {"color": None}})  # null = back to the colour from the name
+		self.assertNotIn("color", raw()["agents"][0])
+		self.assertEqual(Store(self.d).config["agents"][0].get("color"), None)
+		with self.assertRaisesRegex(TicketError, "godot: color must be one of blue, violet"):
+			self.s.set_tools(base, {"godot": {"color": "green"}})
+		with self.assertRaisesRegex(TicketError, "owner's to change"):  # a worker-shaped by (godot-1 = profile godot) cannot pick colours either
+			self.s.set_tools(base, {"godot": {"color": "blue"}}, by="godot-1")
+		self.assertNotIn("color", raw()["agents"][0])
+
+	def test_ui_colour_names_match_the_store(self):
+		"""The UI maps a colour name to --ag<i> by its place in AGC: that list must be AGENT_COLORS in the same order."""
+		import re
+		html = (Path(st.__file__).parent.parent / "static" / "index.html").read_text(encoding="utf-8")
+		m = re.search(r"const AGC=\[([^\]]*)\]", html)
+		self.assertIsNotNone(m)
+		self.assertEqual(tuple(re.findall(r"'([a-z]+)'", m.group(1))), st.AGENT_COLORS)
+		self.assertEqual(len(st.AGENT_COLORS), len(set(re.findall(r"--ag(\d)b:", html))))
+
 	@unittest.skipIf(mcp is None, "mcp not installed")
 	def test_catalogue_matches_the_mcp_server(self):
 		import asyncio
