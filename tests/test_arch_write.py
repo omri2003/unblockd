@@ -164,10 +164,11 @@ class ArchWriteTest(unittest.TestCase):
 		self.assertEqual(self.note("plain"), "# Plain\n")
 
 	def test_summary_inserted_after_the_title(self):
-		(self.arch / "bare.md").write_text("# Bare\n\n## Connections\n- [API](api.md)\n", encoding="utf-8")
+		# newline="": LF on Windows too (the writer keeps a note's own line endings, so a CRLF fixture stays CRLF)
+		(self.arch / "bare.md").write_text("# Bare\n\n## Connections\n- [API](api.md)\n", encoding="utf-8", newline="")
 		kn.update_component(self.s, "bare", by="me", summary="Hello  there\nworld")
 		self.assertEqual(self.note("bare"), "# Bare\n\nHello there world\n\n## Connections\n- [API](api.md)\n")
-		(self.arch / "tight.md").write_text("# Tight\n## Connections\n", encoding="utf-8")
+		(self.arch / "tight.md").write_text("# Tight\n## Connections\n", encoding="utf-8", newline="")
 		kn.update_component(self.s, "tight", by="me", summary="S")
 		self.assertEqual(self.note("tight"), "# Tight\n\nS\n\n## Connections\n")
 		# a Connections line is never mistaken for the summary

@@ -10,13 +10,19 @@ from pathlib import Path
 
 from unblockd.store import Conflict, Store
 
-CTX = mp.get_context("fork")  # children inherit the barrier; no pickling of it
+# spawn, not fork: Windows has no fork, and the lock's Windows-only PermissionError paths are what most needs a real
+# second process (CORE-107). The barrier and queue reach the children as Process arguments.
+CTX = mp.get_context("spawn")
+# how a crash is faked: SIGKILL where it exists; on Windows SIGTERM = TerminateProcess, just as abrupt (no finally, no cleanup)
+KILL = getattr(signal, "SIGKILL", signal.SIGTERM)
+KILLED = -KILL if os.name != "nt" else KILL  # Process.exitcode: -signal on POSIX, the exit code TerminateProcess set on Windows
+WAIT = 60  # spawned children import unblockd first: slower to start than forked ones
 CFG = {"owners": [{"name": "Claude", "kind": "agent"}], "lease_minutes": 1}
 
 
 def _claimer(d, n, barrier, out):
 	s = Store(Path(d))
-	barrier.wait(10)  # all workers start together
+	barrier.wait(WAIT)  # all workers start together
 	try:
 		r = s.claim_next(f"w-{n}")
 		out.put((n, r.get("id"), r.get("reason"), None))  # success = the ticket itself, empty = {ticket: None, reason}
@@ -27,7 +33,7 @@ def _claimer(d, n, barrier, out):
 def _updater(d, n, barrier, out):
 	s = Store(Path(d))
 	rev = s.get("T-1")["rev"]  # both read the same rev before either writes
-	barrier.wait(10)
+	barrier.wait(WAIT)
 	try:
 		s.update("T-1", {"body": f"from {n}"}, expected_rev=rev)
 		out.put((n, "won"))
@@ -38,12 +44,12 @@ def _updater(d, n, barrier, out):
 
 
 def _die_holding_lock(d):
-	Store(Path(d))._locked(lambda: os.kill(os.getpid(), signal.SIGKILL))
+	Store(Path(d))._locked(lambda: os.kill(os.getpid(), KILL))
 
 
 def _claim_then_die(d):
 	Store(Path(d)).claim("w-dead", tid="T-1")
-	os.kill(os.getpid(), signal.SIGKILL)
+	os.kill(os.getpid(), KILL)
 
 
 def _run(target, n, d):
@@ -51,15 +57,15 @@ def _run(target, n, d):
 	barrier, out = CTX.Barrier(n), CTX.Queue()
 	ps = [CTX.Process(target=target, args=(d, i, barrier, out)) for i in range(n)]
 	[p.start() for p in ps]
-	res = [out.get(timeout=30) for _ in ps]
-	[p.join(10) for p in ps]
+	res = [out.get(timeout=WAIT) for _ in ps]
+	[p.join(WAIT) for p in ps]
 	return res
 
 
 def _kill(target, d):
 	p = CTX.Process(target=target, args=(d,))
 	p.start()
-	p.join(10)
+	p.join(WAIT)
 	return p.exitcode
 
 
@@ -89,7 +95,7 @@ class MultiProcessTest(unittest.TestCase):
 
 	def test_killed_lock_holder_is_stolen_after_the_stale_age(self):
 		self.s.create({"title": "a"}, tid="T-1")
-		self.assertEqual(_kill(_die_holding_lock, str(self.dir)), -signal.SIGKILL)
+		self.assertEqual(_kill(_die_holding_lock, str(self.dir)), KILLED)
 		lock = self.dir / ".unblockd" / "lock"
 		self.assertTrue(lock.exists())  # the crash left it behind
 		os.utime(lock, (time.time() - 120,) * 2)  # the 30 s stale age has passed (the constant is not configurable)
@@ -98,7 +104,7 @@ class MultiProcessTest(unittest.TestCase):
 
 	def test_claim_of_a_killed_worker_expires_after_the_lease(self):
 		self.s.create({"title": "a"}, tid="T-1")
-		self.assertEqual(_kill(_claim_then_die, str(self.dir)), -signal.SIGKILL)
+		self.assertEqual(_kill(_claim_then_die, str(self.dir)), KILLED)
 		self.assertEqual(Store(self.dir).get("T-1")["status"], "doing")  # lease (1 min, from config) still running
 		cp = self.dir / ".unblockd" / "claims.json"
 		c = json.loads(cp.read_text())
