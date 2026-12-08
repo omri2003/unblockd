@@ -409,17 +409,17 @@ class SqlBackend:
 	# ---------- attachments (bytes in the database, or in a bucket: s3.py) ----------
 	def attachment_names(self) -> dict[str, list[str]]:
 		out: dict[str, list[str]] = {}
-		for i, name in self.c.q("SELECT id, name FROM ub_files WHERE board = ? AND name NOT LIKE 'media/%' ORDER BY id, name", (self.board,)):
+		for i, name in self.c.q("SELECT id, name FROM ub_files WHERE board = ? AND name NOT LIKE ? ORDER BY id, name", (self.board, MEDIA + "%")):
 			out.setdefault(i, []).append(name)
 		return out
 
 	def list_attachments(self, tid: str) -> list[dict]:
-		return [{"name": n, "bytes": s} for n, s in self.c.q("SELECT name, size FROM ub_files WHERE board = ? AND id = ? AND name NOT LIKE 'media/%' ORDER BY name", (self.board, tid))]
+		return [{"name": n, "bytes": s} for n, s in self.c.q("SELECT name, size FROM ub_files WHERE board = ? AND id = ? AND name NOT LIKE ? ORDER BY name", (self.board, tid, MEDIA + "%"))]
 
 	# images (CORE-101, media.py): rows of ub_files named "media/<name>" (an attachment name never holds a "/"), so the bucket
 	# setting, delete and drop apply to them as they are; attachment_names / list_attachments leave them out
 	def media_list(self, tid: str, repo: bool = False) -> list[dict]:
-		return [{"name": n[len(MEDIA):], "bytes": s} for n, s in self.c.q("SELECT name, size FROM ub_files WHERE board = ? AND id = ? AND name LIKE 'media/%' ORDER BY name", (self.board, tid))]
+		return [{"name": n[len(MEDIA):], "bytes": s} for n, s in self.c.q("SELECT name, size FROM ub_files WHERE board = ? AND id = ? AND name LIKE ? ORDER BY name", (self.board, tid, MEDIA + "%"))]
 
 	def media_put(self, tid: str, name: str, data: bytes, repo: bool = False) -> None:
 		self.put_attachment(tid, MEDIA + name, data)
