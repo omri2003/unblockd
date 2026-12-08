@@ -233,7 +233,8 @@ class Boards:
 		return got
 
 	def create(self, board_id: str, title: str = "", root: str | None = None) -> dict:
-		"""New board under a root (default the first): <root>/<id>/tickets/unblockd.json. In a container, a root that is not on a mounted
+		"""New board under a root (default the first): <root>/<id>/tickets/unblockd.json with `review: true` (CORE-103: an agent's
+		complete lands in review, a person approves; DEFAULT_CONFIG stays false, so boards without the key keep working as before). In a container, a root that is not on a mounted
 		volume is refused: the board would live in the container's own filesystem and vanish when it is recreated. The reply adds
 		`path` and, in a container, `host_path` (the folder on the mounted source, best effort)."""
 		if not self.roots:
@@ -262,7 +263,7 @@ class Boards:
 		if (d / st.CONFIG_FILE).exists():
 			raise st.TicketError(f"{d / st.CONFIG_FILE} already exists")
 		d.mkdir(parents=True, exist_ok=True)
-		cfg = {"id": board_id, "title": (title or board_id).strip()[:80]}
+		cfg = {"id": board_id, "title": (title or board_id).strip()[:80], "review": True}  # CORE-103: new boards start with the review gate on (old ones keep theirs)
 		(d / st.CONFIG_FILE).write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8", newline="\n")
 		out = {**next(b for b in self.summary() if b["id"] == board_id), "path": d.as_posix(),
 		       "agents_md": agents_md(board_id, d.as_posix()),
