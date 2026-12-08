@@ -1509,6 +1509,34 @@ try {
 				ok(!(await st(wid)).result.approved_by && (await st(wid)).status === 'review', `[${tag}] CORE-102: Withdraw approval puts it back in review, unapproved`);
 				cli('delete', did); cli('delete', wid);
 			}
+			{ // UI-98: the drawer's result shows evidence pairs with a Before / After toggle on each, the ticket's other images as thumbnails, and a missing image as text
+				const png = (r, g, b) => { const z = (n) => Buffer.from([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]); const crc = (buf) => { let c, t = []; for (let n = 0; n < 256; n++) { c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } c = 0xffffffff; for (const x of buf) c = t[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+					const chunk = (ty, d) => { const td = Buffer.concat([Buffer.from(ty), d]); return Buffer.concat([z(d.length), td, z(crc(td))]); };
+					const raw = Buffer.from([0, r, g, b]), idat = execFileSync('python3', ['-c', 'import sys,zlib;sys.stdout.buffer.write(zlib.compress(sys.stdin.buffer.read()))'], { input: raw });
+					return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0])), chunk('IDAT', idat), chunk('IEND', Buffer.alloc(0))]); };
+				const ed = join(root, 'ev98'); await mkdir(join(ed, 'before'), { recursive: true }); await mkdir(join(ed, 'after'), { recursive: true });
+				await writeFile(join(ed, 'before/board-light-1400.png'), png(200, 30, 30)); await writeFile(join(ed, 'after/board-light-1400.png'), png(30, 160, 60)); await writeFile(join(ed, 'drawer-light-1400.png'), png(30, 30, 200));
+				const eid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'with evidence', '--json', '{"owner":"Claude"}')).id; cli('claim', '--agent', 'backend-1', '--id', eid);
+				cli('attach-image', eid, join(ed, 'drawer-light-1400.png'), '--by', 'backend-1');
+				cli('complete', eid, '--agent', 'backend-1', '--summary', 'made it green', '--pair', join(ed, 'before/board-light-1400.png'), join(ed, 'after/board-light-1400.png'), 'The board, light');
+				await rm(join(root, 'example/tickets/.unblockd/media', eid, JSON.parse(cli('get', eid)).result.evidence[0].before)); // gone from this server, never loaded by this browser (no cached copy)
+				await refresh(); await page.keyboard.press('Escape');
+				await page.waitForFunction((i) => document.querySelector(`[data-open="${i}"]`), eid); await page.evaluate((i) => document.querySelector(`#board [data-open="${i}"]`).click(), eid);
+				await visible('#drawer .evp [data-evside="after"][aria-pressed="true"]', 'UI-98: the pair opens on After');
+				const shown = () => page.evaluate(() => [...document.querySelectorAll('#drawer .evp img[data-ev]')].filter((i) => !i.hidden).map((i) => i.dataset.ev + ':' + (i.complete && i.naturalWidth > 0)).join(','));
+				await page.waitForFunction(() => [...document.querySelectorAll('#drawer .evp img')].every((i) => i.complete), null, { timeout: 5000 }).catch(() => {});
+				ok((await shown()) === 'after:true', `[${tag}] UI-98: After shows the after image, loaded: ${await shown()}`);
+				ok((await page.innerText('#drawer .evp figcaption')) === 'The board, light', `[${tag}] UI-98: the pair's caption`);
+				await page.click('#drawer .evp [data-evside="before"]'); // its image is gone: the pair says so in its place, never a broken picture
+				await page.waitForFunction(() => /^Image not on this server: board-light-1400\./.test(document.querySelector('#drawer .evp .evmiss:not([hidden])')?.textContent || '') && !document.querySelector('#drawer .evp img[data-ev]:not([hidden])'), null, { timeout: 5000 }).catch(() => ok(false, `[${tag}] UI-98: Before shows the before side, and its missing image as text`));
+				for (let k = errs.length - 1; k >= 0; k--) if (/status of 404/.test(errs[k])) errs.splice(k, 1); // the missing image's 404, on purpose
+				await visible('#dImgs .evth img[alt="drawer-light-1400"]', 'UI-98: the loose image as a thumbnail');
+				ok((await page.locator('#dImgs .evth li').count()) === 1, `[${tag}] UI-98: images a pair shows are not repeated as thumbnails`);
+				await refresh(); // the poll keeps the side picked
+				ok((await page.getAttribute('#drawer .evp [data-evside="before"]', 'aria-pressed')) === 'true', `[${tag}] UI-98: the poll keeps Before`);
+				await noOverflow('drawer with evidence pairs');
+				await page.keyboard.press('Escape'); cli('delete', eid);
+			}
 			await page.keyboard.press('Escape'); await page.keyboard.press('i'); await visible('#npanel .none:not([hidden])', 'panel back, empty (this board is done)');
 		}
 		await page.waitForFunction(() => document.getElementById('needsBadge').hidden); // this board is clear

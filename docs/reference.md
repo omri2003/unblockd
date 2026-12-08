@@ -263,6 +263,7 @@ complete(id, agent, summary)   or   release(id, agent, reason)
   base64, `before` / `after` = the file name); CLI `complete --pair BEFORE AFTER CAPTION` (repeatable; a local file is uploaded first,
   its file name is its label; BEFORE `-` = none); REST body key `evidence`. An image used in `result.evidence` can't be deleted.
   Convention (owner, 2026-11-23): name each image by what it shows, `<view>-<theme>-<width>`, one pair per view (1400 light, 1400 dark, 390).
+  In the board (UI-98): the ticket drawer's result box shows each pair with its caption and a **Before / After** switch on the pair (opens on After; the image links to itself full size), then the ticket's other images as thumbnails (click = full size). An image the server does not have says `Image not on this server: <name>` instead of a broken picture.
 - **Notes that land as a worker finishes** (AI-50): `complete`, `release` and `ask_human` replies carry the same `inbox` (same caps,
   flag `unread_before_complete` / `_release` / `_ask`) for notes left after the worker's last heartbeat, and `complete` stores their
   numbers as `result.unread` for the reviewer.

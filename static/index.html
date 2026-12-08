@@ -159,6 +159,12 @@ a.btn{display:inline-block;text-decoration:none}
 .nr.open .nd-f textarea{flex-basis:100%;order:-1;background:var(--surface)}
 .prl{display:inline-flex;flex-wrap:wrap;align-items:center;gap:0 6px;margin:4px 0 6px;padding:2px 10px;border:1px solid var(--line);border-radius:99px;font-size:.8rem;font-weight:700;background:var(--surface);text-decoration:none} .prl:hover{border-color:var(--ink)} .prl svg{flex:none} .prl .s{font-weight:600;color:var(--muted)} .prl .s.m{color:var(--plum)} .prl .s.bad{color:var(--cinnabar)} .prl.bad{border-color:var(--cinnabar)} /* UI-111: a result's PR, under its summary */
 .rbox{border:1px solid var(--line);border-left:3px solid var(--plum);border-radius:6px;padding:6px 10px;margin:8px 0} .rbox p{margin:0 0 4px;overflow-wrap:anywhere} .rbox ul{margin:0 0 4px;padding-left:1.2em} .rbox li{overflow-wrap:anywhere} .rbox a{color:var(--jade)} .rbox h5{margin:4px 0 2px;font-size:.75rem;font-weight:600;color:var(--muted)}
+.evl{display:grid;gap:14px;margin:6px 0 8px} .evp{margin:0;display:grid;gap:6px;min-width:0} .evp .evseg{justify-self:start} .evp .evseg .chip{padding:3px 12px}
+.evp [data-evside][aria-pressed="true"]{--ind:var(--surface);color:var(--ink);font-weight:600} .evp .ind{box-shadow:var(--sh1)} .evnew{font-size:.78rem;color:var(--muted);font-weight:600}
+.evimg{display:block;border-radius:var(--r);overflow:hidden;background:var(--sunk);box-shadow:var(--sh1);line-height:0} .evimg img{display:block;width:100%;height:auto;max-height:420px;object-fit:contain;object-position:top center} .evimg img[hidden]{display:none}
+.evp figcaption{font-size:.86rem;overflow-wrap:anywhere} .evmiss{display:block;padding:10px 12px;font-size:.82rem;line-height:1.35;color:var(--muted);overflow-wrap:anywhere}
+.evth{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 8px;padding:0;list-style:none} .evth li{width:112px;min-width:0} .evth a{display:block;border-radius:var(--r);overflow:hidden;background:var(--sunk);box-shadow:var(--sh1);line-height:0}
+.evth img{display:block;width:112px;height:72px;object-fit:cover;object-position:top left} .evth span{display:block;margin-top:3px;font-size:.72rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rbox .usg{display:flex;flex-wrap:wrap;gap:0 .35em;font-variant-numeric:tabular-nums;font-size:.88rem} .rbox .usg i{font-style:normal;color:var(--muted)} .rbox .usg-s{font-size:.78rem;color:var(--muted)}
 .rsum{margin:2px 0 6px} .rsum ul,.rsum ol{margin:0 0 4px} .rsum.fold{max-height:9.6em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 55%,transparent);mask-image:linear-gradient(#000 55%,transparent)} .rbox .rmore{margin:0 0 6px} .rbox .rnv{margin:4px 0 6px;padding:4px 8px;border-left:3px solid var(--amber);background:var(--amber-soft);border-radius:4px} .rnv b{color:var(--amber)} /* UI-79 */
 /* digest rows (UI-55, design C "Outcome rows"): every row is a flattened ticket. ONE grid for the whole list (subgrid), so
@@ -1955,7 +1961,35 @@ const fileLink=refs=>{ // the best ref a file can be shown at: a PR (its diff), 
   if(m=find(/^(https:\/\/[^/\s]+\/[^\s?#]+?)\/-\/(?:commit|tree)\/([^\s?#]+?)\/?(?:[?#]|$)/)) return {how:`the file at ${m[2].length>=40?m[2].slice(0,7):m[2]}`,href:f=>`${m[1]}/-/blob/${m[2]}/${encPath(f)}`}; // GitLab-style /-/commit/<sha> or /-/tree/<branch>
   return null;};
 const fileLi=(f,L)=>!L||!f||/[*?[\]]|^\/|(^|\/)\.\.(\/|$)|^[a-z]+:/i.test(f)?`<li><code>${esc(f)}</code></li>`:`<li><a class="rfile" href="${esc(L.href(f))}" target="_blank" rel="noopener" title="${esc(`Open ${L.how}`)}"><code>${esc(f)}</code></a></li>`; // globs, absolute or odd paths stay plain
-const resultHtml=(r,done,pr)=>!r?'':(P=>`<div class="rbox">${sumHtml(r)}${prPill(P,pr)}${(w=>w.main||w.muted?`<p class="hint">${esc(w.main)}${w.muted?`${w.main?' ':''}<span>(${w.muted})</span>`:''}</p>`:'')(whoLine(r,done))}${r.files?.length?(L=>`<h5>Files changed</h5><ul>${r.files.map(f=>fileLi(f,L)).join('')}</ul>`)(fileLink(r.refs)):''}${(R=>R.length?`<h5>References</h5><ul>${R.map(x=>/^https?:\/\//.test(x)?`<li><a href="${esc(x)}" target="_blank" rel="noopener">${esc(x)}</a></li>`:`<li><code>${esc(x)}</code></li>`).join('')}</ul>`:'')((r.refs||[]).filter(x=>x!==P?.ref))}${r.handoff?`<h5>Handoff</h5><p>${md(r.handoff)}</p>`:''}${usageHtml(r.usage)}<span class="hint">${esc(r.by||'')} ${esc(r.at?hm(new Date(r.at)):'')}</span></div>`)(prRef(r.refs));
+// Evidence pairs (UI-98): result.evidence = [{before?, after, caption}], images on the ticket (CORE-101, AI-72),
+// served from tickets/<id>/media/<name>. One pair = a Before / After segmented control ON the pair and both images stacked (the hidden one preloaded, so the switch
+// is instant); the image links to itself full size. The side picked is kept per pair for the session (EVS), so the 4 s poll never flips it back.
+const EVS=new Map(); // `${board}/${ticket}/${i}` -> 'before' | 'after' (default after: what the work looks like now)
+const mediaUrl=(bd,tid,name)=>`/api/b/${encodeURIComponent(bd)}/tickets/${encodeURIComponent(tid)}/media/${encodeURIComponent(name)}`;
+const evImg=(bd,tid,name,side,cap,on)=>`<img data-ev="${side}" data-name="${esc(name)}" src="${esc(mediaUrl(bd,tid,name))}" alt="${esc((side==='before'?'Before: ':'After: ')+cap)}" loading="lazy"${on?'':' hidden'}>`;
+function evPair(bd,tid,p,i){
+  const key=`${bd}/${tid}/${i}`,side=p.before?EVS.get(key)||'after':'after';
+  const seg=p.before?`<div class="segc evseg" role="group" aria-label="Show before or after, pair ${i+1}" data-pk="${esc(key)}">${chipsHtml([['before','Before'],['after','After']],side,'evside')}</div>`:'<span class="evnew">New: nothing before it</span>';
+  return `<figure class="evp" data-evkey="${esc(key)}">${seg}<a class="evimg" href="${esc(mediaUrl(bd,tid,p[side]))}" target="_blank" rel="noopener" title="Open full size">${p.before?evImg(bd,tid,p.before,'before',p.caption,side==='before'):''}${evImg(bd,tid,p.after,'after',p.caption,side==='after')}</a><figcaption>${inline(p.caption)}</figcaption></figure>`;
+}
+const evHtml=(bd,tid,ev)=>(ev||[]).length?`<h5>Before / after</h5><div class="evl">${ev.map((p,i)=>evPair(bd,tid,p,i)).join('')}</div>`:'';
+function evSide(b){ // a pair's Before / After button: swap which image shows (no re-render), remember it, slide the pill
+  const f=b.closest('.evp'),side=b.dataset.evside; EVS.set(f.dataset.evkey,side);
+  f.querySelectorAll('[data-evside]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+  f.querySelectorAll('[data-ev]').forEach(el=>{el.hidden=el.dataset.ev!==side; if(!el.hidden&&el.src) f.querySelector('.evimg').href=el.src;}); // a missing image is a .evmiss span with the same data-ev
+  slidePill(b.parentNode);
+}
+// The ticket's images as thumbnails (UI-98): GET tickets/<id>/media once per drawer open (IMGS); the ones a pair already shows are left out
+const IMGS=new Map(); // `${board}/${ticket}` -> [{name, label, path}]
+const thumbsHtml=(bd,t)=>{const used=new Set((t.result?.evidence||[]).flatMap(p=>[p.before,p.after])),xs=(IMGS.get(bd+'/'+t.id)||[]).filter(m=>!used.has(m.name));
+  return xs.length?`<h3>Images <span class="n">${xs.length}</span></h3><ul class="evth">${xs.map(m=>`<li><a href="${esc(mediaUrl(bd,t.id,m.name))}" target="_blank" rel="noopener" title="${esc(m.label)}: open full size"><img data-ev="thumb" data-name="${esc(m.name)}" src="${esc(mediaUrl(bd,t.id,m.name))}" alt="${esc(m.label)}" loading="lazy"></a><span>${esc(m.label)}</span></li>`).join('')}</ul>`:'';};
+async function loadImgs(bd,id){ // the drawer asks once per open; the block fills in place when the answer comes (nothing is shown before it: no empty state)
+  try{ const r=await jf(`/api/b/${encodeURIComponent(bd)}/tickets/${encodeURIComponent(id)}/media`); IMGS.set(bd+'/'+id,r.images||[]); }catch{ return; }
+  const el=$('dImgs'),t=BY.get(id); if(el&&openId===id&&t&&curBoard()===bd) el.innerHTML=thumbsHtml(bd,t);
+}
+document.addEventListener('error',e=>{const im=e.target; if(!(im instanceof HTMLImageElement)||!im.dataset.ev||im.dataset.miss) return; // a missing image says so, never a broken picture
+  im.dataset.miss='1'; const s=document.createElement('span'); s.className='evmiss'; s.textContent=`Image not on this server: ${im.dataset.name}`; s.hidden=im.hidden; s.dataset.ev=im.dataset.ev; im.replaceWith(s);},true);
+const resultHtml=(r,done,pr,ctx)=>!r?'':(P=>`<div class="rbox">${sumHtml(r)}${ctx?evHtml(ctx[0],ctx[1],r.evidence):''}${prPill(P,pr)}${(w=>w.main||w.muted?`<p class="hint">${esc(w.main)}${w.muted?`${w.main?' ':''}<span>(${w.muted})</span>`:''}</p>`:'')(whoLine(r,done))}${r.files?.length?(L=>`<h5>Files changed</h5><ul>${r.files.map(f=>fileLi(f,L)).join('')}</ul>`)(fileLink(r.refs)):''}${(R=>R.length?`<h5>References</h5><ul>${R.map(x=>/^https?:\/\//.test(x)?`<li><a href="${esc(x)}" target="_blank" rel="noopener">${esc(x)}</a></li>`:`<li><code>${esc(x)}</code></li>`).join('')}</ul>`:'')((r.refs||[]).filter(x=>x!==P?.ref))}${r.handoff?`<h5>Handoff</h5><p>${md(r.handoff)}</p>`:''}${usageHtml(r.usage)}<span class="hint">${esc(r.by||'')} ${esc(r.at?hm(new Date(r.at)):'')}</span></div>`)(prRef(r.refs));
 // Agent stats (#apanel): fetched when the panel opens or the range changes, never on the 4 s poll. One row per profile.
 let AP={days:store.get('agentDays',7),ev:null,err:'',tab:pickOf(store.get('agentTab','stats'),['stats','tools'],'stats'),tl:null,draft:null,terr:'',more:false,pf:null}, apTok=0;
 const profOf=a=>(CFG.agents||[]).map(p=>p.name).filter(p=>a===p||a.startsWith(p+'-')).sort((x,y)=>y.length-x.length)[0]||'Not in a profile';
@@ -2475,6 +2509,7 @@ function glHtml(g,h='h4'){ return (g||[]).length?`<${h}>Guidelines</${h}><ul cla
 function showTicket(id,refresh){
   const t=BY.get(id); if(!t) return; openId=id; editing=false; if(SPLIT&&SPLIT!==id) SPLIT=null;
   if(location.hash!=='#'+id) history.replaceState(null,'','#'+id);
+  if(!refresh) loadImgs(curBoard(),id); // UI-98: the ticket's images, once per open (the poll re-renders from IMGS)
   const s=t.effective_status,DB=`data-board="${esc(curBoard())}" data-id="${esc(t.id)}"`;
   const why=s==='pending'?(t.proposed_by?`Proposal by ${t.proposed_by}`:t.open_blockers.length?blkTxt(t):t.waiting_on?(t.asked_by?`${t.asked_by} asks`:`Parked: ${t.waiting_on}`):''):apv(t)?`Approved by ${t.result.approved_by}, waiting for ${mergeTxt(t.result.merge)} to merge`:onBr(t).length?`On branch ${onBr(t)[0].name}, not claimed here`:'';
   const ms=mentions(t), dw=((t.done_when||[]).length?`<h3>Done when</h3><ul class="dw">${t.done_when.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>`:'')+glHtml(t.guidelines,'h3');
@@ -2503,7 +2538,8 @@ function showTicket(id,refresh){
     ${t.waiting_on&&!t.asked_by?`<h3>Parked</h3><p class="nd-q">${esc(t.waiting_on)}</p><button type="button" class="btn sm" data-resume="${esc(t.id)}">Clear / resume</button>`:''}
     ${t.waiting_on&&t.asked_by?qsHtml(t):''}
     ${t.status==='done'&&lateFor(curBoard(),t.id).length?`${lateHtml(lateFor(curBoard(),t.id),'','h3')}<div class="nd-f">${lateBtns(lateFor(curBoard(),t.id),DB)}</div>`:''}
-    ${t.status==='review'?`${lateHtml(lateFor(curBoard(),t.id),t.result?.by||'the agent','h3')}<h3>Result, for review</h3>${resultHtml(t.result,0,NEEDS.find(g=>g.id===curBoard())?.items.find(i=>i.id===t.id)?.pr)||'<p class="none">No result recorded.</p>'}${dw}${apv(t)?`<p class="hint apvw">Approved by ${esc(t.result.approved_by)}. It moves to Done when ${esc(mergeTxt(t.result.merge))} is merged; until then the tickets it blocks wait. <button type="button" class="btn ghost sm" data-unapprove ${DB}>Withdraw approval</button></p>`:reviewForm('r:'+curBoard()+'/'+t.id,DB,'textarea')}`:t.status==='done'&&t.result?`<h3>Result</h3>${resultHtml(t.result,1)}${dw}`:t.status==='done'&&t.unreported?`<h3>Result</h3><div class="rbox unrep"><p class="rnv"><b>Finished without a summary.</b> It was moved to Done by hand, so nothing says what changed or how it was checked. Add that for whoever reads this next.</p><form class="nd-f" data-nform="report" ${DB}>${draftField('rp:'+curBoard()+'/'+t.id,'','What changed, and how it was checked…','textarea')}<button class="btn sm" type="submit">Add summary</button></form></div>${dw}`:pcueHtml(t)+dw}
+    ${t.status==='review'?`${lateHtml(lateFor(curBoard(),t.id),t.result?.by||'the agent','h3')}<h3>Result, for review</h3>${resultHtml(t.result,0,NEEDS.find(g=>g.id===curBoard())?.items.find(i=>i.id===t.id)?.pr,[curBoard(),t.id])||'<p class="none">No result recorded.</p>'}${dw}${apv(t)?`<p class="hint apvw">Approved by ${esc(t.result.approved_by)}. It moves to Done when ${esc(mergeTxt(t.result.merge))} is merged; until then the tickets it blocks wait. <button type="button" class="btn ghost sm" data-unapprove ${DB}>Withdraw approval</button></p>`:reviewForm('r:'+curBoard()+'/'+t.id,DB,'textarea')}`:t.status==='done'&&t.result?`<h3>Result</h3>${resultHtml(t.result,1,null,[curBoard(),t.id])}${dw}`:t.status==='done'&&t.unreported?`<h3>Result</h3><div class="rbox unrep"><p class="rnv"><b>Finished without a summary.</b> It was moved to Done by hand, so nothing says what changed or how it was checked. Add that for whoever reads this next.</p><form class="nd-f" data-nform="report" ${DB}>${draftField('rp:'+curBoard()+'/'+t.id,'','What changed, and how it was checked…','textarea')}<button class="btn sm" type="submit">Add summary</button></form></div>${dw}`:pcueHtml(t)+dw}
+    <div id="dImgs">${thumbsHtml(curBoard(),t)}</div>
     ${noBody?'':`<h3>Details</h3><div class="body">${bodyHtml(t.body)}</div>`}${emptyRow(t,noBody)}
     ${t.waiting_on&&t.asked_by?'':qsHtml(t)}${notesHtml(t)}
     ${partsHtml(t)}
@@ -2707,6 +2743,7 @@ document.addEventListener('click',async e=>{
   if(b=g('[data-accept]')){acceptTicket(b.dataset.board,b.dataset.id);return;}
   if(b=g('[data-approve]')){approveTicket(b.dataset.board,b.dataset.id);return;}
   if(b=g('[data-unapprove]')){unapprove(b.dataset.board,b.dataset.id);return;}
+  if(b=g('[data-evside]')){evSide(b);return;}
   if(b=g('[data-clearneeds]')){const old=(NEEDS.find(x=>x.id===b.dataset.board)?.items.find(x=>x.id===b.dataset.id)||{}).needs||[];nPatch(b.dataset.board,b.dataset.id,{needs:[]},{needs:old},`${b.dataset.id}: missing tool cleared`);return;}
   if(b=g('[data-reopen]')){nPatch(b.dataset.board,b.dataset.id,{status:'todo'},{status:'done'},`${b.dataset.id} reopened: back in To do, the note goes to the next worker`);return;}
   if(b=g('[data-dismissnotes]')){dismissNotes(b.dataset.board,b.dataset.id,b.dataset.dismissnotes.split(',').map(Number));return;}
