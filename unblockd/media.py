@@ -1,7 +1,7 @@
 """Images on tickets (CORE-101): screenshots a worker uploads as review evidence (AI-72 pairs them as before / after).
 
 Not attachments: attachments are text a worker reads (knowledge.attach, committed in tickets/files/<ID>/); images are evidence
-a person looks at, ~6 per UI ticket, so they stay OUT of git by default (owner epic CORE-100):
+a person looks at, ~6 per UI ticket, so they stay OUT of git by default:
 - board setting `media`: "runtime" (default) = a folder board's <tickets>/.unblockd/media/<ID>/ (the runtime folder ignores
   itself in git); a database board's database, or its attachments bucket (CORE-35). "repo" (folder boards only) =
   tickets/media/<ID>/, committed with the tickets (small boards that want the evidence in history).
