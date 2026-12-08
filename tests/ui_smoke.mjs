@@ -38,6 +38,18 @@ const gate = async (page, url) => {
 	g.off = async () => { open(); await g.drained(String(url)); await page.unroute(url, h); };
 	return g;
 };
+// UI-127: every page block collects browser errors through this one helper, so they all treat the same noise the same way.
+// net::ERR_NO_BUFFER_SPACE (Windows WSAENOBUFS when many browsers share the machine) is the OS, not the app: a warning, never a failure.
+// skip = a regex for console errors a block provokes on purpose (a 400 refusal, a stubbed 500)
+const watchErrors = (page, errs, skip) => {
+	page.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
+	page.on('console', (m) => { // a net:: error names no request, so add its URL
+		if (m.type() !== 'error') return; const t = m.text() + (/^Failed to load/.test(m.text()) ? ' (' + m.location().url + ')' : '');
+		if (/net::ERR_NO_BUFFER_SPACE/.test(t)) { console.warn('UI smoke: ignored, the OS ran out of socket buffers (not the app): ' + t); return; }
+		if (skip?.test(t)) return;
+		errs.push('console.error: ' + t);
+	});
+};
 const t0 = Date.now();
 let server, browser, lastPage;
 const die = async (msg) => { console.error('UI SMOKE FAIL: ' + msg); if (process.env.DEBUG && lastPage) { console.error(JSON.stringify(lastPage.viewportSize())); await lastPage.screenshot({ path: process.env.DEBUG + '/fail.png' }).catch(() => {}); } if (process.env.DEBUG && lastPage) console.error(await lastPage.evaluate(() => 'TOASTS: ' + document.getElementById('toasts').innerText + '\nPANEL: ' + document.getElementById('npanel').innerText.slice(0, 600)).catch(() => '')); await cleanup(); process.exit(1); };
@@ -125,12 +137,7 @@ try {
 		page.setDefaultTimeout(5000); lastPage = page;
 		const errs = [];
 		const ok = (c, msg) => { if (!c) throw new Error(msg + (errs.length ? '\n  browser errors so far:\n  ' + errs.join('\n  ') : '')); };
-		page.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
-		page.on('console', (m) => { // a net:: error names no request, so add its URL
-			if (m.type() !== 'error') return; const t = m.text() + (/^Failed to load/.test(m.text()) ? ' (' + m.location().url + ')' : '');
-			if (/net::ERR_NO_BUFFER_SPACE/.test(t)) { console.warn('UI smoke: ignored, the OS ran out of socket buffers (not the app): ' + t); return; } // Windows WSAENOBUFS when many browsers share the machine
-			errs.push('console.error: ' + t);
-		});
+		watchErrors(page, errs);
 		const pill = async (sel) => { if (w <= 600 && await page.evaluate(() => document.getElementById('fpanel').open)) await page.click('#fpanel > summary'); await page.click(sel); }; // UI-12: on a phone the pills have their own row, which the open Filters panel covers by design (UI-25)
 		const visible = async (sel, what) => ok(await page.locator(sel).first().waitFor({ timeout: 3000 }).then(() => true, () => false), `[${tag}] ${what} (${sel}) not visible`);
 		const noOverflow = async (view) => { // panels animate in, so give it a moment to settle
@@ -538,6 +545,13 @@ try {
 		await page.waitForFunction(() => /[?&]q=smoke/.test(location.search) && document.getElementById('q').value === 'smoke');
 		await page.waitForSelector('#board .card', { state: 'attached' });
 		await page.goForward(); await page.waitForFunction(() => document.getElementById('appTitle').textContent === 'Second board');
+		{ // BUG-1: Back then Forward while Back's switch waits for meta: popstate once compared the address with the shown board (still this one), so Back's switch landed on the first board while the address named this one
+			const mGate = await gate(page, '**/meta'), metaAsked = page.waitForRequest((r) => /\/meta$/.test(r.url()));
+			await page.goBack(); await metaAsked; await page.goForward();
+			await mGate.off(); await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50)))); // the held switch had its chance to land
+			const at = await page.evaluate(() => ({ addr: new URLSearchParams(location.search).get('board'), shown: document.getElementById('appTitle').textContent, cur: document.querySelector('#bbody [aria-current=true]')?.dataset.bd }));
+			ok(at.addr === 'zsecond' && at.cur === 'zsecond' && at.shown === 'Second board', `[${tag}] BUG-1: Back then Forward before meta answered: the address and the shown board disagree: ${JSON.stringify(at)}`);
+		}
 		await page.click('#bsum'); await page.click('#bbody [data-bd="example"]'); // and back
 		await page.waitForFunction((t) => document.getElementById('appTitle').textContent === t, title0);
 		await page.waitForSelector('.card', { state: 'attached' });
@@ -1703,7 +1717,7 @@ try {
 		const W = async (page, f, what) => page.waitForFunction(f).catch(async () => { throw new Error('url: ' + what + ' (search=' + await page.evaluate(() => location.search) + ')'); });
 		const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
 		const page = await ctx.newPage(); page.setDefaultTimeout(5000);
-		const errs = []; page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
+		const errs = []; watchErrors(page, errs);
 		await page.goto(base + '?q=a&priority=P0,P9&view=graph&group=nope&pillar=zzz');
 		await W(page, () => !document.getElementById('graphWrap').hidden, 'wait');
 		ok0(await page.inputValue('#q') === 'a', 'url: q not restored');
@@ -1727,7 +1741,7 @@ try {
 		const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: theme, hasTouch: true, isMobile: true });
 		await ctx.addInitScript((t) => { try { localStorage.setItem('theme', JSON.stringify(t)); } catch {} }, theme);
 		const page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page;
-		const errs = []; page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
+		const errs = []; watchErrors(page, errs);
 		await page.goto(base + '?parent=DOC-1&layout=list');
 		await page.waitForSelector('#board .lrow');
 		const rows = await page.evaluate(() => [...document.querySelectorAll('#board .lrow')].map((r) => r.dataset.open));
@@ -1770,7 +1784,7 @@ try {
 		const dh = await heights(dp); ok0(dh.some(([s, , h]) => s === '.btn' && h < 44), 'desktop .btn grew to 44px');
 		await D.close();
 		const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), page = await ctx.newPage(); page.setDefaultTimeout(5000);
-		const errs = []; page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
+		const errs = []; watchErrors(page, errs);
 		await page.goto(base); await page.waitForSelector('#nextBtn:not([hidden])');
 		ok0(await page.evaluate(() => document.getElementById('nextUp').classList.contains('m-c')), 'Next up should start collapsed at 390 with empty storage');
 		await page.click('#nextBtn'); // the toggle sits in the bar (UI-47); a stored choice wins on reload
@@ -1876,8 +1890,7 @@ try {
 		await ctx.addInitScript((t) => { try { localStorage.setItem('theme', JSON.stringify(t)); } catch {} }, theme);
 		const page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page;
 		const errs = [];
-		page.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
-		page.on('console', (m) => m.type() === 'error' && errs.push('console.error: ' + m.text()));
+		watchErrors(page, errs);
 		const ok = (c, msg) => { if (!c) throw new Error(`[${tag}] ${msg}` + (errs.length ? '\n  browser errors so far:\n  ' + errs.join('\n  ') : '')); };
 		const noOver = async (what) => { const sw = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]); ok(sw[0] <= sw[1], `${what}: horizontal overflow ${sw[0]} > ${sw[1]}`); };
 		const cards = () => page.evaluate(() => [...document.querySelectorAll('#board .card')].map((e) => e.dataset.open).sort());
@@ -1960,8 +1973,7 @@ try {
 		await ctx.addInitScript(() => { try { localStorage.setItem('theme', JSON.stringify('dark')); } catch {} });
 		const page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page;
 		const errs = [];
-		page.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
-		page.on('console', (m) => m.type() === 'error' && !/status of 400/.test(m.text()) && errs.push('console.error: ' + m.text())); // the refusals this part provokes (duplicate key, delete while a ticket lists it) are 400s on purpose
+		watchErrors(page, errs, /status of 400/); // the refusals this part provokes (duplicate key, delete while a ticket lists it) are 400s on purpose
 		const ok = (c, msg) => { if (!c) throw new Error(`[${tag}] ${msg}` + (errs.length ? '\n  browser errors so far:\n  ' + errs.join('\n  ') : '')); };
 		const noOver = async (what) => { const sw = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]); ok(sw[0] <= sw[1], `${what}: horizontal overflow ${sw[0]} > ${sw[1]}`); };
 		const vis = (sel) => page.locator(sel).first().waitFor({ state: 'visible' });
@@ -2058,7 +2070,7 @@ try {
 	// a slow write you started shows the top bar; a failed /api/needs says so
 	for (const [w, h] of [[1400, 900], [390, 844]]) {
 		const tag = `loading/${w}px`, ctx = await browser.newContext({ viewport: { width: w, height: h } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page;
-		const errs = []; page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => m.type() === 'error' && !/status of 500/.test(m.text()) && errs.push(m.text()));
+		const errs = []; watchErrors(page, errs, /status of 500/);
 		const ok = (c, msg) => { if (!c) throw new Error(`[${tag}] ${msg}` + (errs.length ? '\n  browser errors:\n  ' + errs.join('\n  ') : '')); };
 		const hold = () => { let go; const p = new Promise((r) => { go = r; }); return { p, go }; };
 		const tk = hold(), nd = hold();
@@ -2113,7 +2125,7 @@ try {
 	for (const [w, h] of [[1400, 900], [390, 844]]) {
 		await rm(join(root, 'zgit/tickets/.unblockd/branches_ignored.json'), { force: true }); // the wide pass dismissed G-1's branch
 		const tag = `branches/${w}px`, ctx = await browser.newContext({ viewport: { width: w, height: h } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page;
-		const errs = []; page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
+		const errs = []; watchErrors(page, errs);
 		const ok = (c, msg) => { if (!c) throw new Error(`[${tag}] ${msg}` + (errs.length ? '\n  browser errors:\n  ' + errs.join('\n  ') : '')); };
 		const noOver = async (what) => { const sw = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]); ok(sw[0] <= sw[1], `${what}: horizontal overflow ${sw[0]} > ${sw[1]}`); };
 		await page.goto(base + '?board=zgit'); await page.waitForSelector('#board .card[data-open="G-1"]', { state: 'attached' });
