@@ -577,7 +577,8 @@ def complete(id: str, agent: str | None = None, summary: str = "", files: list[s
 	UI work: evidence = [{before?, after, caption}] before / after image pairs (AI-72), no HTML page: before / after = images on the
 	ticket (attach_image first; name or label) or uploaded right here: before_path / after_path = the screenshot files (stdio server:
 	nothing goes through your context, AI-75) or before_data / after_data = base64, before / after = the file name (default: the path's). Name an image by what it shows, <view>-<theme>-<width> (drawer-light-1400.png), never before / after or the ticket id; one pair
-	per view (1400 light, 1400 dark, 390). caption = one line: what the reviewer should see. A missing image refuses the complete.
+	per view (1400 light, 1400 dark, 390); the before and after of a view share that name, so give before / after the full `name`
+	each attach_image returned (or upload them here with before_path / after_path). caption = one line: what the reviewer should see. A missing image refuses the complete.
 	A write that timed out may still have landed: get_ticket before retrying, or retry with the same request_id (any fresh id you pick
 	per write, e.g. a uuid): a repeat changes nothing and answers already: true. Repeating your own complete / release also answers already: true.
 	Part done, rest waiting on another ticket: followup={title, done_when?, blocked_by: [ids], body?, priority?, touches?} completes this one AND
@@ -718,7 +719,9 @@ def attach_image(id: str, data: str | None = None, name: str | None = None, agen
 	drawer-light-1400.png, never before / after or the ticket id. Stored out of git by default (board setting media); PNG / JPEG
 	become WebP when the server has Pillow. Up to the board's image_max_mb (default 5) per image and ticket_media_mb (60) per
 	ticket. Returns {name, label, type, bytes, path, ...}; name (drawer-light-1400.<hash>.webp) or the label, while only one
-	image has it, is what other tools take. The same file under the same name again returns the image already there."""
+	image has it, is what other tools take. The before and after shots of one view SHARE a name (board-light-1400.png twice is right):
+	each attach stores its own image and returns its own full `name`; put those full names in complete(evidence=...), since the
+	label alone then means two images. Only the same BYTES under the same name again return the image already there."""
 	store = BOARDS.get(board)
 	raw, fname = _image_bytes(store, data, path)
 	return media.add(store, id, raw, by=agent or None, filename=name or fname)

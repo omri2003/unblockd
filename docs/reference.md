@@ -539,8 +539,9 @@ python -m unblockd.cli detach-image UI-12 drawer-light-1400.3f2a5c0e9b1d7a64.web
 - **Names**: the uploaded file's name is the image's label: name it by what the picture shows, `<view>-<theme>-<width>`
   (`drawer-light-1400.png`), never before / after or the ticket id (the reply warns; an evidence pair says which is which).
   It is stored as `<label>.<first 16 hex of the sha256>.<type>` (`drawer-light-1400.3f2a5c0e9b1d7a64.webp`), so the before and
-  after shots of one view can share a label, and the same file under the same label again returns the image already there
-  (`deduped: true`). Everything that takes an image accepts the full name, or the label while only one image has it.
+  after shots of one view share a label (AI-74: attach both under the same file name; each reply has its own full `name`, and the
+  second one warns that the label is now shared: put the full names in the evidence pair). Only the same bytes under the same label
+  again return the image already there (`deduped: true`). Everything that takes an image accepts the full name, or the label while only one image has it.
 - **Smaller files**: with Pillow installed (`pip install "unblockd[images]"` or `requirements-images.txt`; the Docker image has it)
   PNG and JPEG uploads are stored as WebP (quality 85) and anything wider than 2000 px is scaled down; re-encoding also drops
   EXIF data such as a phone photo's location. Without Pillow files are kept exactly as uploaded.

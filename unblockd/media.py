@@ -13,8 +13,9 @@ Rules:
 - Caps: board settings image_max_mb (one upload, default 5) and ticket_media_mb (all images of one ticket, default 60).
 - Name = <label>.<first 16 hex of the sha256 of the bytes UPLOADED>.<stored type> (`drawer-light-1400.3f2a5c0e9b1d7a64.webp`).
   The label is the upload's file name (owner, 2026-11-23: it says what the picture shows, <view>-<theme>-<width>, never
-  before / after or the ticket id: those get a warning); the hash makes it unique, so the same file under the same label again
-  returns the image already there (`deduped`). Whatever takes an image (read, delete, AI-72 evidence pairs) takes the full name,
+  before / after or the ticket id: those get a warning); the hash makes it unique, so the same BYTES under the same label again
+  return the image already there (`deduped`), while different bytes under that label are a second image (the before and after
+  of one view share a label: AI-74; the reply warns that the label is now shared, use the full names). Whatever takes an image (read, delete, AI-72 evidence pairs) takes the full name,
   or the label alone while only one image has it (`resolve`).
 - Smaller files (owner, 2026-11-23): when Pillow is installed (extra `[images]`, in the Docker image) PNG and JPEG become WebP
   (quality 85) and anything wider than MAX_WIDTH px is scaled down; the original is kept when WebP would be bigger and nothing
@@ -212,8 +213,8 @@ def resolve(store, tid: str, ref, have: list[dict] | None = None) -> str:
 
 def add(store, tid: str, data: bytes, by: str | None = None, filename: str | None = None) -> dict:
 	"""Store an image on a ticket. Returns {name, label, type, bytes, path, sha256, uploaded: {type, bytes}, converted, deduped?,
-	warnings?}. name = <label>.<sha256[:16] of the uploaded bytes>.<stored type>; the same file under the same label again = the
-	image already there."""
+	warnings?}. name = <label>.<sha256[:16] of the uploaded bytes>.<stored type>; the same bytes under the same label again = the
+	image already there; other bytes under a label another image has = a second image plus a warning to use full names (AI-74)."""
 	tid = store._valid(tid)
 	if not isinstance(data, (bytes, bytearray)) or not data:
 		raise TicketError("no image: send the file's bytes")
@@ -259,6 +260,9 @@ def add(store, tid: str, data: bytes, by: str | None = None, filename: str | Non
 		raw["images"] = [i for i in raw.get("images") or [] if i.get("name") != name] + [{"name": name, "bytes": len(stored), "sha256": sha, "where": w}]
 		store._write(raw)  # the record travels with the ticket (git, migrate): another checkout knows the image and where it is (CORE-104)
 		store._log("image", tid, by or None, f"add {name}")
+		if twins := [m["name"] for m in now if label(m["name"]) == lab and m["name"] != name]:  # AI-74: expected for a before / after pair
+			warn.append(f"{len(twins) + 1} images are labelled {lab} now ({', '.join(twins + [name])}): that is fine for the before and after of one "
+			            "view; name each by its full name (the `name` each attach returns) in evidence, since the label alone no longer says which")
 		if by:
 			store._keepalive(tid, by)  # an upload is work on the claim, like a note
 		return _info(tid, name, len(stored), sha, kind, len(data), converted=converted, warnings=warn)

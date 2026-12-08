@@ -63,6 +63,21 @@ class RecordTest(_Two):
 		media.remove(self.sa, "UI-1", "old-shot")
 		self.assertEqual(media.listing(self.sa, "UI-1")["images"], [])
 
+	def test_before_and_after_share_a_label_and_the_second_warns(self):  # AI-74
+		one = media.add(self.sa, "UI-1", GIF, filename="before/board-light-1400.gif")
+		self.assertNotIn("warnings", one)
+		other = base64.b64decode("R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==")
+		two = media.add(self.sa, "UI-1", other, filename="after/board-light-1400.gif")
+		self.assertNotEqual(one["name"], two["name"])
+		self.assertEqual(one["label"], two["label"])
+		self.assertRegex(two["warnings"][0], r"2 images are labelled board-light-1400 now .*full name")
+		self.assertTrue(media.add(self.sa, "UI-1", other, filename="board-light-1400.gif")["deduped"])  # the same bytes again: no new image
+		self.sa.claim("w-1", tid="UI-1")
+		with self.assertRaisesRegex(TicketError, "2 images labelled board-light-1400"):
+			self.sa.complete("UI-1", "w-1", "x", evidence=[{"before": "board-light-1400", "after": "board-light-1400", "caption": "c"}])
+		t = self.sa.complete("UI-1", "w-1", "x", evidence=[{"before": one["name"], "after": two["name"], "caption": "c"}])
+		self.assertEqual(t["result"]["evidence"][0]["after"], two["name"])
+
 	def test_images_can_be_read_not_written(self):
 		for call in (lambda: self.sa.update("UI-1", {"images": []}), lambda: self.sa.create({"title": "x", "images": []}, tid="UI-2")):
 			with self.assertRaisesRegex(TicketError, "images are recorded by attach_image / detach_image"):
