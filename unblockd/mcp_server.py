@@ -667,8 +667,9 @@ def read_doc(path: str | None = None, paths: list[str] | None = None, board: str
 
 @tool
 def attach_file(id: str, name: str, content: str, board: str | None = None) -> dict:
-	"""Attach a text file to a ticket (stored in tickets/files/<ID>/<name>, committed with it). Use
-	for notes, specs or findings that belong to this ticket; link repo docs with update_ticket docs."""
+	"""Attach a text file to a ticket (a folder board: tickets/files/<ID>/<name>, committed with it; a database board: its
+	database or bucket), up to the board's attachment_max_mb (default 10 MB). Use for notes, specs or findings that belong
+	to this ticket; link repo docs with update_ticket docs."""
 	return kn.attach(BOARDS.get(board), id, name, content)
 
 

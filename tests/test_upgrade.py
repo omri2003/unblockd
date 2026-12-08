@@ -23,6 +23,7 @@ from unblockd.store import Store
 PG = os.environ.get("UNBLOCKD_TEST_PG")
 MONGO = os.environ.get("UNBLOCKD_TEST_MONGO_RS") or os.environ.get("UNBLOCKD_TEST_MONGO")
 EXTRA = "CREATE TABLE ub_extra (x TEXT); INSERT INTO ub_extra (x) VALUES ('{NOW}')"
+S = sql.SCHEMA  # the schema a database this unblockd makes has (one more step below = what an upgrade adds)
 
 
 class SqlUpgradeTest(unittest.TestCase):
@@ -52,17 +53,17 @@ class SqlUpgradeTest(unittest.TestCase):
 			self.assertEqual(Store(self.url + "#pay").list()[0]["title"], "made by schema 1")
 		self.assertEqual(self.raw("SELECT v FROM ub_meta WHERE k = 'schema'"), [(str(sql.SCHEMA + 1),)])
 		self.assertEqual(len(self.raw("SELECT x FROM ub_extra")), 1)
-		self.assertIn(f"upgraded {self.url} from schema 1 to {sql.SCHEMA + 1}", err.getvalue())
+		self.assertIn(f"upgraded {self.url} from schema {S} to {S + 1}", err.getvalue())
 
 	def test_all_or_nothing(self):
 		bad = "CREATE TABLE ub_extra (x TEXT); CREATE TABLE ub_extra (x TEXT)"  # the second statement fails
 		with mock.patch.object(sql, "STEPS", sql.STEPS + [bad]), self.assertRaises(Exception):
 			Store(self.url + "#pay")
-		self.assertEqual(self.raw("SELECT v FROM ub_meta WHERE k = 'schema'"), [("1",)])
+		self.assertEqual(self.raw("SELECT v FROM ub_meta WHERE k = 'schema'"), [(str(S),)])
 		self.assertEqual(self.raw("SELECT name FROM sqlite_master WHERE name = 'ub_extra'"), [])
 		with mock.patch.object(sql, "STEPS", sql.STEPS + [EXTRA]), contextlib.redirect_stderr(io.StringIO()):  # the refused connection was not kept
 			Store(self.url + "#pay")
-		self.assertEqual(self.raw("SELECT v FROM ub_meta WHERE k = 'schema'"), [("2",)])
+		self.assertEqual(self.raw("SELECT v FROM ub_meta WHERE k = 'schema'"), [(str(S + 1),)])
 
 	def test_a_newer_database_is_refused(self):
 		self.raw("SELECT 1")
@@ -70,21 +71,21 @@ class SqlUpgradeTest(unittest.TestCase):
 		db.execute("UPDATE ub_meta SET v = '7' WHERE k = 'schema'")
 		db.commit()
 		db.close()
-		with self.assertRaisesRegex(TicketError, r"set up by a newer unblockd \(schema 7, this one knows 1\): upgrade unblockd"):
+		with self.assertRaisesRegex(TicketError, rf"set up by a newer unblockd \(schema 7, this one knows {S}\): upgrade unblockd"):
 			Store(self.url + "#pay")
 		self.assertIn("newer", sql.schema(self.url)["error"])  # status reports it instead
 
 	def test_automatic_off_then_db_upgrade(self):
 		with mock.patch.dict(os.environ, {upgrade.ENV: "0"}), mock.patch.object(sql, "STEPS", sql.STEPS + [EXTRA]):
-			with self.assertRaisesRegex(TicketError, "schema 1 and this unblockd needs 2; automatic upgrades are off .*db upgrade"):
+			with self.assertRaisesRegex(TicketError, f"schema {S} and this unblockd needs {S + 1}; automatic upgrades are off .*db upgrade"):
 				Store(self.url + "#pay")
 			fresh = "sqlite:///" + (self.tmp / "new.db").as_posix()
 			self.assertEqual(Store(fresh + "#n").list(), [])  # a new database is set up either way
-			self.assertEqual(sql.schema(self.url), {"database": self.url, "kind": "sqlite", "schema": 1, "latest": 2})
+			self.assertEqual(sql.schema(self.url), {"database": self.url, "kind": "sqlite", "schema": S, "latest": S + 1})
 			out = io.StringIO()
 			with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
 				self.assertEqual(cli.main(["db", "upgrade", "--url", self.url]), 0)
-			self.assertEqual(json.loads(out.getvalue())[0]["upgraded_from"], 1)
+			self.assertEqual(json.loads(out.getvalue())[0]["upgraded_from"], S)
 			self.assertEqual(len(Store(self.url + "#pay").list()), 1)
 		self.assertIn("newer unblockd", sql.schema(self.url)["error"])  # steps unpatched again: the database is now ahead of this code
 
@@ -96,7 +97,7 @@ class SqlUpgradeTest(unittest.TestCase):
 		with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out):
 			self.assertEqual(cli.main(["db", "status"]), 0)
 		rows = json.loads(out.getvalue())
-		self.assertEqual([r["schema"] for r in rows], [0, 1, 0])
+		self.assertEqual([r["schema"] for r in rows], [0, S, 0])
 		self.assertIn("not created yet", rows[0]["note"])
 		self.assertFalse(sysfile.exists())  # status changes nothing
 		self.assertFalse((self.tmp / "never.db").exists())
@@ -126,7 +127,7 @@ class SqlUpgradeTest(unittest.TestCase):
 		self.assertEqual(sql.schema(self.url)["schema"], sql.SCHEMA)
 		sql.disconnect()
 		with mock.patch.object(sql, "STEPS", sql.STEPS + [EXTRA]):
-			with self.assertRaisesRegex(TicketError, r"needs an upgrade \(schema 1 to 2\) and this database user can't change its "
+			with self.assertRaisesRegex(TicketError, rf"needs an upgrade \(schema {S} to {S + 1}\) and this database user can't change its "
 			                            r"schema .*: run `python -m unblockd.cli db upgrade` as the database owner"):
 				sql.connect(self.url)
 

@@ -11,7 +11,8 @@ commit order (notify can read events by number without missing one that committe
 
 Tables (prefix ub_, so they can share a database with others): ub_meta (schema version), ub_boards (config JSON, version =
 bumped by every ticket / claim / attachment write, evseq = last event number), ub_tickets (one JSON document per ticket),
-ub_claims, ub_events, ub_files (attachments, bytes in the database), ub_docs (small runtime documents, e.g. the PR cache).
+ub_claims, ub_events, ub_files (attachments: bytes in the database, or loc = "<connector>:<key>" when they are in an S3 bucket,
+s3.py, CORE-35), ub_docs (small runtime documents, e.g. the PR cache).
 Tickets are stored as JSON text, not jsonb: the document comes back byte for byte as written (key order kept), like a file.
 """
 from __future__ import annotations
@@ -25,6 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from . import s3
 from .errors import NotFound, TicketError
 
 BUSY_S = 10  # how long a write waits for the board lock before "try again", like the files connector
@@ -53,7 +55,10 @@ CREATE INDEX IF NOT EXISTS ub_events_ts ON ub_events (board, ts);
 CREATE INDEX IF NOT EXISTS ub_events_ticket ON ub_events (board, ticket, n);
 """
 # Upgrade steps (upgrade.py, CORE-38): STEPS[n] takes a database from schema n to n + 1. Never edit a released step: add one.
-STEPS = [TABLES]
+STEPS = [
+	TABLES,
+	"ALTER TABLE ub_files ADD COLUMN loc TEXT",  # CORE-35: where the bytes are when not in data ("<connector>:<key>", s3.py); NULL = data
+]
 SCHEMA = len(STEPS)
 BOARD_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 
@@ -318,11 +323,14 @@ class SqlBackend:
 			    "ON CONFLICT (board, id) DO UPDATE SET doc = excluded.doc, ver = excluded.ver", (self.board, t["id"], doc, v))
 
 	def delete(self, tid: str) -> None:
-		"""The ticket and its attachments."""
+		"""The ticket and its attachments (bucket objects too: one that can't be deleted is reported, never blocks the delete)."""
 		with self._tx() as c:
+			locs = [loc for (loc,) in c.q("SELECT loc FROM ub_files WHERE board = ? AND id = ? AND loc IS NOT NULL", (self.board, tid))]
 			c.q("DELETE FROM ub_tickets WHERE board = ? AND id = ?", (self.board, tid))
 			c.q("DELETE FROM ub_files WHERE board = ? AND id = ?", (self.board, tid))
 			self._bump(c)
+		for loc in locs:
+			s3.discard(loc)
 
 	def numbers(self, prefix: str) -> list[int]:
 		pat = re.compile(rf"^{re.escape(prefix)}-(\d+)")
@@ -392,7 +400,7 @@ class SqlBackend:
 		rows = self.c.q("SELECT n, doc FROM ub_events WHERE board = ? AND n > ? ORDER BY n", (self.board, cursor))
 		return [json.loads(d) for _, d in rows], (rows[-1][0] if rows else cursor)
 
-	# ---------- attachments (bytes in the database) ----------
+	# ---------- attachments (bytes in the database, or in a bucket: s3.py) ----------
 	def attachment_names(self) -> dict[str, list[str]]:
 		out: dict[str, list[str]] = {}
 		for i, name in self.c.q("SELECT id, name FROM ub_files WHERE board = ? ORDER BY id, name", (self.board,)):
@@ -403,21 +411,30 @@ class SqlBackend:
 		return [{"name": n, "bytes": s} for n, s in self.c.q("SELECT name, size FROM ub_files WHERE board = ? AND id = ? ORDER BY name", (self.board, tid))]
 
 	def put_attachment(self, tid: str, name: str, data: bytes) -> None:
+		stored, loc = s3.stash(self, tid, name, data)  # in a bucket first: a failed upload writes no row
 		with self._tx() as c:
-			c.q("INSERT INTO ub_files (board, id, name, data, size) VALUES (?, ?, ?, ?, ?) "
-			    "ON CONFLICT (board, id, name) DO UPDATE SET data = excluded.data, size = excluded.size", (self.board, tid, name, data, len(data)))
+			old = c.q("SELECT loc FROM ub_files WHERE board = ? AND id = ? AND name = ?", (self.board, tid, name))
+			c.q("INSERT INTO ub_files (board, id, name, data, size, loc) VALUES (?, ?, ?, ?, ?, ?) "
+			    "ON CONFLICT (board, id, name) DO UPDATE SET data = excluded.data, size = excluded.size, loc = excluded.loc",
+			    (self.board, tid, name, stored, len(data), loc))
 			self._bump(c)
+		if old and old[0][0] and old[0][0] != loc:  # the earlier version sat in another bucket (or the setting changed)
+			s3.discard(old[0][0])
 
 	def get_attachment(self, tid: str, name: str) -> bytes | None:
-		row = self.c.q("SELECT data FROM ub_files WHERE board = ? AND id = ? AND name = ?", (self.board, tid, name))
-		return bytes(row[0][0]) if row else None
+		row = self.c.q("SELECT data, loc FROM ub_files WHERE board = ? AND id = ? AND name = ?", (self.board, tid, name))
+		if not row:
+			return None
+		return s3.fetch(row[0][1], f"{tid}/{name}") if row[0][1] else bytes(row[0][0])
 
 	def delete_attachment(self, tid: str, name: str) -> bool:
 		with self._tx() as c:
-			if not c.q("SELECT 1 FROM ub_files WHERE board = ? AND id = ? AND name = ?", (self.board, tid, name)):
+			row = c.q("SELECT loc FROM ub_files WHERE board = ? AND id = ? AND name = ?", (self.board, tid, name))
+			if not row:
 				return False
 			c.q("DELETE FROM ub_files WHERE board = ? AND id = ? AND name = ?", (self.board, tid, name))
 			self._bump(c)
+			s3.discard(row[0][0], strict=True)  # inside the transaction: a bucket that refuses keeps the row
 			return True
 
 	# ---------- small runtime documents ----------
@@ -450,8 +467,11 @@ class SqlBackend:
 	def drop(self) -> None:
 		"""Delete the board and every row it has, in one transaction (owner decision CORE-27 #2: deleting a board deletes its rows)."""
 		with self._tx() as c:
+			locs = [loc for (loc,) in c.q("SELECT loc FROM ub_files WHERE board = ? AND loc IS NOT NULL", (self.board,))]
 			for t in ("ub_tickets", "ub_claims", "ub_events", "ub_files", "ub_docs", "ub_boards"):
 				c.q(f"DELETE FROM {t} WHERE board = ?", (self.board,))
+		for loc in locs:
+			s3.discard(loc)
 		for ck in [k for k in _CACHE if k[0] == self.key]:
 			_CACHE.pop(ck, None)
 

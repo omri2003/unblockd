@@ -33,6 +33,16 @@ jobs:
           for i in $(seq 1 60); do docker exec mongo-rs mongosh --quiet --eval 'db.runCommand({ping:1}).ok' && break; sleep 1; done
           docker exec mongo-rs mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
           for i in $(seq 1 60); do docker exec mongo-rs mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q true && break; sleep 1; done
+      - name: MinIO, an S3-compatible bucket for attachments (CORE-35, tests/test_s3.py RealBucketTest)
+        run: |
+          # minio/minio is no longer pullable anonymously from Docker Hub (2026-11-22): the quay.io copy. If it can't be had,
+          # the run says so (a warning) and the real-bucket test skips; the fake S3 server in test_s3 still runs.
+          if docker run -d --name minio -p 9000:9000 -e MINIO_ROOT_USER=ci-access -e MINIO_ROOT_PASSWORD=ci-secret-123 quay.io/minio/minio server /data; then
+            for i in $(seq 1 60); do curl -sf http://127.0.0.1:9000/minio/health/live && break; sleep 1; done
+            echo "UNBLOCKD_TEST_S3=s3+http://ci-access:ci-secret-123@127.0.0.1:9000/unblockd-ci" >> "$GITHUB_ENV"
+          else
+            echo "::warning::MinIO did not start: the real-bucket attachment test skips"
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"  # the image's Python; py311 below runs the floor

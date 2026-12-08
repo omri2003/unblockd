@@ -8,7 +8,8 @@ What it holds (tables prefixed us_, so it may share a database with boards, whos
 - us_meta: the schema version.
 - us_orgs: organisations. Only "default" for now; every other row names its org, so organisations, users and memberships
   (CORE-69) are new tables added by an upgrade step, not a rewrite of these.
-- us_connectors: named database addresses boards can live in ({org, name, kind sqlite|postgres|mongo, url without password,
+- us_connectors: named database addresses boards can live in, and S3-compatible buckets database boards keep attachments in
+  (kind s3, CORE-35: s3.py; the password = the secret access key) ({org, name, kind sqlite|postgres|mongo|s3, url without password,
   secret = the password encrypted with the secret key (secret.py, CORE-41), created}). us_meta key_check = a known text
   encrypted with that key: a changed or lost key is told apart from a broken password.
 - us_boards: the registered boards ({org, id, title, connector, location, settings JSON, created}). connector NULL: location
@@ -89,6 +90,8 @@ def _now() -> str:
 
 
 def kind_of(url: str) -> str:
+	if url.startswith(("s3://", "s3+http://")):
+		return "s3"  # a bucket for attachments (CORE-35), not a database
 	return "sqlite" if url.startswith("sqlite:") else "mongo" if url.startswith("mongodb") else "postgres"
 
 
@@ -274,8 +277,12 @@ class System:
 		url = (url or "").strip()
 		if url.startswith("postgresql://"):
 			url = "postgres://" + url[len("postgresql://"):]
-		if not cn.is_db(url) or "#" in url:
-			raise TicketError(f"a connector is a database address without #board: sqlite:///path.db, postgres://user@host/db or mongodb://host/db (got {cn.describe(url)!r})")
+		from . import s3  # noqa: PLC0415
+		if s3.is_s3(url):
+			s3.Bucket(url)  # says what is missing (host, bucket, access key id)
+		elif not cn.is_db(url) or "#" in url:
+			raise TicketError("a connector is a database address without #board: sqlite:///path.db, postgres://user@host/db or mongodb://host/db, "
+			                  f"or a bucket for attachments: s3://ACCESS_KEY_ID@host/bucket (got {cn.describe(url) if not s3.is_s3(url) else s3.redact(url)!r})")
 		inline = _password(url)
 		if inline is not None:
 			if password:
@@ -309,7 +316,9 @@ class System:
 			raise TicketError(f"bad board id {bid!r}: lowercase a-z, 0-9, - _ (max 40)")
 		location = (location or "").strip()
 		if connector:
-			self._connector(connector, org)
+			if kind_of(self._connector(connector, org)[0]) == "s3":
+				raise TicketError(f"connector {connector} is a bucket: boards live in a database connector; "
+				                  f"a database board sends its attachments to the bucket with the board setting attachments: {{\"s3\": \"{connector}\"}}")
 			location = location or bid
 			if not NAME_RE.match(location):
 				raise TicketError(f"bad board key {location!r} in connector {connector}: lowercase a-z, 0-9, - _ (max 40)")

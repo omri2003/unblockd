@@ -60,6 +60,10 @@ DEFAULT_CONFIG = {
 	"require_evidence": False,  # CORE-23: true (or {"exempt_tags": [...]}, default ["no-evidence"]) = complete() needs tests or images + not_verified
 	"review": False,  # True: complete() lands the ticket in status "review" (still open, blocks dependents) until a human sets done
 	"context_budget": 60_000,  # characters of docs inlined into a ticket's context; the rest is listed
+	"attachment_max_mb": 10,  # CORE-35: the largest file attach_file takes, in MB (1 MB = 2**20 bytes), up to ATTACHMENT_MAX_MB
+	# CORE-35: None = attachments live with the board (a folder board: tickets/files/<ID>/; a database board: in its database).
+	# {"s3": "<connector>"} (database boards only) = new files go to that S3-compatible bucket (a connector in the system database, s3.py)
+	"attachments": None,
 	# What a new ticket must look like. None = anything goes. Agents are refused (every problem listed), humans get `warnings`.
 	"schema": None,  # {"prefixes": {"FOG": "fog + explored map"}, "required": ["done_when"], "tags": ["bug"], "body_template": "## Why\n"}
 	# "open" (default): agents create ready tickets; "propose": a ticket created by an agent is a proposal (not claimable) until a human accepts it
@@ -102,6 +106,7 @@ UNREPORTED_SINCE = "2026-11-21"
 CONFIG_DIFF_MAX = 2000  # chars per side of a key in a config event's before / after
 ACTIVITY_MAX = 5_000_000  # bytes; past this the activity log rotates (files: activity.jsonl -> activity.1.jsonl, one old file kept)
 HISTORY_DAYS_MAX = 36_500  # config history_days: 1 .. this (100 years), or None
+ATTACHMENT_MAX_MB = 100  # config attachment_max_mb: more than 0, at most this
 _PRUNED: dict[str, str] = {}  # connector key -> UTC day this process last ran (or skipped) history cleanup: at most once a day (CORE-37)
 # API-7: the digest ("While you were away"): the events it reads, its sections in the order a person acts on them, and how far back
 # it reads (newest first, so a huge window answers with the newest DIGEST_EVENTS events and `truncated`)
@@ -366,6 +371,17 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 		raise TicketError(f"{CONFIG_FILE}: done_window_days must be a positive number of days")
 	if cfg["history_days"] is not None and not (type(cfg["history_days"]) is int and 0 < cfg["history_days"] <= HISTORY_DAYS_MAX):
 		raise TicketError(f"{CONFIG_FILE}: history_days must be a number of days from 1 to {HISTORY_DAYS_MAX} (activity older than that is deleted on database boards), or null to keep it forever")
+	mb = cfg["attachment_max_mb"]
+	if not (type(mb) in (int, float) and 0 < mb <= ATTACHMENT_MAX_MB):
+		raise TicketError(f"{CONFIG_FILE}: attachment_max_mb must be a number of MB above 0, at most {ATTACHMENT_MAX_MB} (the largest file attach_file takes; default 10)")
+	at = cfg["attachments"]
+	if at is not None:
+		if not (isinstance(at, dict) and set(at) == {"s3"} and isinstance(at["s3"], str) and NAME_RE.match(at["s3"])):
+			raise TicketError(f"{CONFIG_FILE}: attachments must be null (files live with the board) or {{\"s3\": \"<connector>\"}}: "
+			                  "an S3-compatible bucket added with system add-connector")
+		if tickets_dir is not None:
+			raise TicketError(f"{CONFIG_FILE}: attachments: a folder board keeps its files in tickets/files/<ID>/ (committed with the code); "
+			                  "a bucket is for boards in a database")
 	if not cfg["owners"] or not all(isinstance(o, dict) and o.get("name") for o in cfg["owners"]):
 		raise TicketError(f"{CONFIG_FILE}: owners must be a non-empty list of {{\"name\", \"kind\"}}")
 	for pl in cfg["pillars"]:
@@ -837,6 +853,10 @@ class Store:
 			raise TicketError(f"board settings are the owner's to change, and {by!r} is a worker: tell the human what to change (ask_human) or add_note")
 		if not isinstance(changes, dict) or not changes:
 			raise TicketError('changes must be an object of settings, e.g. {"wip_limit": 3} (null drops a key, back to its default); board_info shows the current ones')
+		at = changes.get("attachments")
+		if isinstance(at, dict) and isinstance(at.get("s3"), str) and self.dir is None:  # the bucket connector must exist (CORE-35)
+			from . import s3  # noqa: PLC0415
+			s3.bucket(at["s3"])
 		def put(base: dict, keys) -> dict:
 			out = dict(base)
 			for k in keys:

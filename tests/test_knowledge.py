@@ -189,7 +189,7 @@ class KnowledgeTest(unittest.TestCase):
 		ctx = kn.context(self.s, "CMB-1")
 		self.assertEqual(ctx["docs"][-1]["source"], "attached")
 		self.assertIn("window 0.2 s", ctx["docs"][-1]["content"])
-		for name, content, err in (("../x.md", "x", "bad file name"), ("a.exe", "x", "only text"), ("big.md", "x" * 400_000, "limit")):
+		for name, content, err in (("../x.md", "x", "bad file name"), ("a.exe", "x", "only text"), ("big.md", "x" * (10 * 2**20 + 1), "takes files up to 10 MB")):
 			with self.assertRaisesRegex(TicketError, err):
 				kn.attach(self.s, "CMB-1", name, content)
 		kn.detach(self.s, "CMB-1", "spec.md")

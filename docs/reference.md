@@ -450,6 +450,8 @@ Optional. Without it you get two owners (`Me`, `Claude`) and no pillars.
 | `docs_by_tag` | `{tag: [repo paths]}`: knowledge only tickets with that tag get, after the board docs and before the profile's; trusted like board docs; shown as "by tag" in the Docs view. |
 | `architecture` | Repo folder of component notes (default `docs/arch`, on when the folder exists; `null` = off), see Architecture. |
 | `context_budget` | Characters of docs inlined per ticket context (default 60000); the rest is listed. |
+| `attachment_max_mb` | The largest file `attach_file` takes, in MB (1 MB = 1,048,576 bytes; default 10, at most 100). A bigger one is refused with the limit in the message. |
+| `attachments` | Where a database board keeps attached files: `null` (default) = in its own database; `{"s3": "<connector>"}` = in an S3-compatible bucket, see Attachments in a bucket. Refused on a folder board (files live in `tickets/files/<ID>/`). |
 | `skills`, `mcp` | Registries of the skills and MCP servers your agent harness provides, see Skills and MCP servers. Default `{}`. |
 | `use_skills`, `use_mcp` | Registry names every ticket on the board gets (default `[]`). A profile (`agents[].skills` / `mcp`) and a ticket (`skills` / `mcp`) add more. |
 | `schema` | Optional rules for new tickets, see below. Default `null`: anything goes. |
@@ -845,7 +847,8 @@ the board lock is one transaction: it all commits, or none of it does. MongoDB d
 any `--replSet` server); a standalone `mongod` has no transactions, so there each write applies on its own, in order, still
 one writer per board at a time (a crash halfway keeps the writes made so far). A lock left by a crashed worker expires
 after 30 seconds (by the database server's clock). A database board has no repo yet, so repo docs
-report "no repo linked", the Map is off and `components` are refused (CORE-36); attachments are stored in the database.
+report "no repo linked", the Map is off and `components` are refused (CORE-36); attachments are stored in the database
+unless the board sends them to a bucket (below).
 Tables are prefixed `ub_` and can share a database with other apps.
 
 **History cleanup** (CORE-37): on a database board the activity log (claims, notes, releases, expiries, completions: what
@@ -874,6 +877,26 @@ docker compose --profile postgres --profile mongo up -d    # both
 # .env, one line; boards separated by ":" (host-side URLs for the CLI: comments at the end of compose.yaml)
 UNBLOCKD_BOARDS=postgres://unblockd:unblockd@postgres:5432/unblockd#pay:mongodb://mongo:27017/unblockd?replicaSet=rs0#ops
 ```
+
+**Attachments in a bucket** (experimental, CORE-35). A database board keeps attached files in its own database: nothing to
+set up. To keep them in an S3-compatible bucket instead (AWS S3, Cloudflare R2, MinIO, Supabase Storage), add the bucket
+as a connector of the system database, with the secret access key as its password (stored encrypted, never shown), then
+point the board at it with the `attachments` setting:
+
+```bash
+printf '%s\n' "$S3_SECRET" | python -m unblockd.cli system add-connector files "s3://AKIA...@s3.eu-west-1.amazonaws.com/my-bucket/unblockd?region=eu-west-1" --password-stdin
+python -m unblockd.cli system check-bucket files
+python -m unblockd.cli --dir "sqlite:///unblockd.db#payments" update-board '{"attachments": {"s3": "files"}}'
+```
+
+The address is `s3://ACCESS_KEY_ID@host[:port]/bucket[/prefix]` (`s3+http://` for a local MinIO without TLS;
+`?region=` defaults to `us-east-1`, R2 takes `auto`). Requests are signed with AWS Signature Version 4 by unblockd itself
+(no extra package) and use path-style addresses. An object is named `<prefix>/<board>/<ticket>/<file>`. The setting
+changes where NEW files go: each file remembers where it was written, so turning the bucket on or off never loses one.
+Deleting a file deletes its object (a bucket that refuses keeps the file); deleting a ticket or board deletes its objects,
+and one that can't be deleted then is named on stderr instead of blocking the delete. A move (`migrate`) copies the bytes
+into the target. A MongoDB board without a bucket keeps at most 15 MB per file (one document); `attachment_max_mb`
+(default 10) applies to every board. compose has no MinIO service: CI runs `quay.io/minio/minio` for the bucket test.
 
 **Load**: `python -m tests.load` (20,000 tickets, 200 agents; numbers in docs/internals.md "Why files, not a database").
 
@@ -915,6 +938,9 @@ printf '%s\n' "$PGPASS" | python -m unblockd.cli system add-connector main postg
 printf '%s\n' "$PGPASS" | python -m unblockd.cli system set-password main --password-stdin   # new password, or after a lost key
 python -m unblockd.cli system set-password main --clear
 ```
+
+A connector may also be a **bucket** (`s3://...`, see Attachments in a bucket under Storage connectors): a database board
+keeps its attachments there; a board can't live in one.
 
 **One key per system database** (CORE-98): once a connector password is stored, the web server and `mcp_server --http`
 refuse to start with a secret key that does not open the database's `key_check` ("refusing to start: the secret key ...

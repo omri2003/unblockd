@@ -28,7 +28,7 @@ TEXT_EXT = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".
             ".js", ".ts", ".html", ".css", ".sh", ".ps1", ".xml", ".tscn", ".tres", ".gdshader", ""}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp"}  # sent as a path (agents open them with their own tools), never inlined
 IMAGE = "image"  # expand()'s marker for an image entry: not an error, not text
-MAX_FILE = 300_000      # bytes: bigger files are listed, never inlined or uploaded
+MAX_FILE = 300_000      # bytes: bigger repo files are listed, never inlined (attachments: board setting attachment_max_mb, CORE-35)
 MAX_FOLDER = 40         # files taken from one folder/glob entry
 BUDGET = 60_000         # characters inlined per context bundle; the rest is listed for read_doc
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
@@ -371,6 +371,11 @@ def list_files(store, tid: str) -> list[dict]:
 	return store.backend.list_attachments(store._valid(tid))
 
 
+def attach_limit(store) -> int:
+	"""The largest attachment this board takes, in bytes (board setting attachment_max_mb, CORE-35)."""
+	return int(store.config["attachment_max_mb"] * 2**20)
+
+
 def attach(store, tid: str, name: str, content: str) -> dict:
 	if not NAME_RE.match(name or ""):
 		raise TicketError(f"bad file name {name!r}: letters, digits, . _ - (max 100)")
@@ -379,8 +384,10 @@ def attach(store, tid: str, name: str, content: str) -> dict:
 	if not isinstance(content, str):
 		raise TicketError("content must be text")
 	data = content.encode("utf-8")
-	if len(data) > MAX_FILE:
-		raise TicketError(f"{name} is {len(data)} bytes; the limit is {MAX_FILE}. Link it with docs instead.")
+	if len(data) > attach_limit(store):
+		mb = store.config["attachment_max_mb"]
+		raise TicketError(f"{name} is {len(data) / 2**20:.1f} MB; this board takes files up to {mb:g} MB (board setting attachment_max_mb). "
+		                  "Split it, or link it with docs instead.")
 	store.get(tid)  # must exist
 	store.backend.put_attachment(tid, name, data)
 	store._log("attach", tid, None, name)

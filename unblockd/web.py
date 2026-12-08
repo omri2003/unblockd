@@ -207,14 +207,14 @@ class Handler(BaseHTTPRequestHandler):
 		cookie = SimpleCookie(self.headers.get("Cookie") or "").get("unblockd_token")
 		return any(c and hmac.compare_digest(c.encode(), token.encode()) for c in (bearer, cookie and cookie.value))
 
-	def _body(self) -> dict:
+	def _body(self, limit: int = MAX_BODY) -> dict:
 		try:
 			n = int(self.headers.get("Content-Length") or 0)
 		except ValueError:
 			n = -1
 		if n < 0:
 			raise st.TicketError("bad Content-Length")
-		if n > MAX_BODY:
+		if n > limit:
 			raise st.TicketError("request too large")
 		try:
 			return json.loads(self.rfile.read(n) or b"{}")
@@ -377,7 +377,7 @@ class Handler(BaseHTTPRequestHandler):
 			if rest[:1] == ["tickets"] and len(rest) in (3, 4) and rest[2] == "files":
 				tid = rest[1]
 				if method == "POST" and len(rest) == 3:
-					b = self._body()
+					b = self._body(max(MAX_BODY, 6 * kn.attach_limit(store) + 65536))  # JSON may spell a character as \uXXXX; attach checks the bytes
 					return self._send(201, kn.attach(store, tid, str(b.get("name", "")), b.get("content")))
 				if method == "GET" and len(rest) == 4:
 					return self._send(200, {"name": rest[3], "content": kn.read_file(store, tid, rest[3])})

@@ -33,6 +33,7 @@
     python -m unblockd.cli system info|boards|connectors   # the system database: unblockd's own data (registered boards, connectors)
     python -m unblockd.cli system add-board ID --location FOLDER_OR_URL#BOARD | --connector NAME [--title T]   # listed next to scanned boards
     python -m unblockd.cli system add-connector NAME URL [--password-stdin] | set-password NAME --password-stdin|--clear | remove-board ID | remove-connector NAME   # passwords stored encrypted (UNBLOCKD_SECRET_KEY)
+    python -m unblockd.cli system add-connector NAME "s3://ACCESS_KEY_ID@host/bucket" --password-stdin | check-bucket NAME   # a bucket for a database board's attachments
     python -m unblockd.cli db status|upgrade [--url URL]...   # schema versions of the system database + every database boards live in; upgrade applies missing steps
     python -m unblockd.cli note ID "text" [--by NAME]   # appends a signed, timestamped note to the ticket's notes (by defaults to "human")
 
@@ -295,6 +296,11 @@ def _system(a) -> dict | list:
 		if a.clear == a.password_stdin:
 			raise st.TicketError("pass --password-stdin (and the password on stdin) or --clear")
 		return sysdb.set_password(a.name, None if a.clear else _stdin_password())
+	if a.scmd == "check-bucket":
+		from . import s3  # noqa: PLC0415
+		bk = s3.bucket(a.name)
+		bk.check()
+		return {"connector": a.name, "bucket": bk.bucket, "host": bk.host, "ok": True}
 	return sysdb.remove_connector(a.name)
 
 
@@ -479,15 +485,17 @@ def main(argv: list[str] | None = None) -> int:
 	ab.add_argument("--title", default="")
 	ss.add_parser("remove-board", help="unregister a board (its tickets stay where they are)").add_argument("id")
 	ss.add_parser("connectors", help="the registered database addresses")
-	ac = ss.add_parser("add-connector", help="register a database address boards can live in")
+	ac = ss.add_parser("add-connector", help="register a database address boards can live in, or a bucket database boards keep attachments in")
 	ac.add_argument("name")
-	ac.add_argument("url", help="sqlite:///path.db, postgres://user@host/db or mongodb://host/db (no #board); a password in it is taken out and stored encrypted")
+	ac.add_argument("url", help="sqlite:///path.db, postgres://user@host/db or mongodb://host/db (no #board), or s3://ACCESS_KEY_ID@host/bucket[/prefix]?region=R "
+	                "(s3+http:// = plain HTTP; the secret access key is the password); a password in it is taken out and stored encrypted")
 	ac.add_argument("--password-stdin", action="store_true", help="read the password from stdin (keeps it out of shell history); stored encrypted, never shown again")
 	sp_ = ss.add_parser("set-password", help="store (encrypted) or clear a connector's password: after a lost secret key, or a new database password")
 	sp_.add_argument("name")
 	sp_.add_argument("--password-stdin", action="store_true", help="read it from stdin")
 	sp_.add_argument("--clear", action="store_true", help="remove the stored password")
 	ss.add_parser("remove-connector", help="refused while a registered board uses it").add_argument("name")
+	ss.add_parser("check-bucket", help="an s3 connector: does the bucket answer with its keys (HEAD bucket)").add_argument("name")
 	dbp = sub.add_parser("db", help="database schema versions: the system database and every database boards live in (built-in upgrades)")
 	dbs = dbp.add_subparsers(dest="dcmd", required=True)
 	for name, what in (("status", "each database's schema version and the one this unblockd needs; changes nothing"),
