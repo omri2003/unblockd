@@ -46,7 +46,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"  # the image's Python; py311 below runs the floor
-      - run: pip install -r requirements.txt -r requirements-db.txt  # the same as the Docker image, so the MCP, Postgres and MongoDB tests run instead of skipping
+      - run: pip install -r requirements.txt -r requirements-db.txt -r requirements-images.txt  # the same as the Docker image, so the MCP, Postgres and MongoDB tests run instead of skipping
       - run: python -m unittest -v
 
   py311:  # pyproject says requires-python >=3.11: the whole suite on the floor (a 3.12-only f-string once broke import on the old floor, CORE-89). No database services: those tests skip.

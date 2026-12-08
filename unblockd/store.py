@@ -65,6 +65,11 @@ DEFAULT_CONFIG = {
 	# CORE-35: None = attachments live with the board (a folder board: tickets/files/<ID>/; a database board: in its database).
 	# {"s3": "<connector>"} (database boards only) = new files go to that S3-compatible bucket (a connector in the system database, s3.py)
 	"attachments": None,
+	# CORE-101: images on tickets (media.py). "runtime" (default) = out of git: a folder board's <tickets>/.unblockd/media/<ID>/, a database
+	# board's database (or its attachments bucket); "repo" (folder boards only) = tickets/media/<ID>/, committed like the tickets
+	"media": "runtime",
+	"image_max_mb": 5,  # the largest image upload, in MB, up to IMAGE_MAX_MB
+	"ticket_media_mb": 60,  # all images of one ticket, in MB, up to TICKET_MEDIA_MAX_MB
 	# CORE-96 (database boards only): an absolute folder on the server holding the project's code. Read only for the form's file and
 	# touches suggestions, the Docs view's suggestions and the Map's dead paths; docs and notes stay in the database, nothing is written there
 	"repo_folder": None,
@@ -111,6 +116,7 @@ CONFIG_DIFF_MAX = 2000  # chars per side of a key in a config event's before / a
 ACTIVITY_MAX = 5_000_000  # bytes; past this the activity log rotates (files: activity.jsonl -> activity.1.jsonl, one old file kept)
 HISTORY_DAYS_MAX = 36_500  # config history_days: 1 .. this (100 years), or None
 ATTACHMENT_MAX_MB = 100  # config attachment_max_mb: more than 0, at most this
+IMAGE_MAX_MB, TICKET_MEDIA_MAX_MB = 15, 1000  # config image_max_mb / ticket_media_mb: more than 0, at most these (15: a MongoDB document holds 16 MB)
 _PRUNED: dict[str, str] = {}  # connector key -> UTC day this process last ran (or skipped) history cleanup: at most once a day (CORE-37)
 # API-7: the digest ("While you were away"): the events it reads, its sections in the order a person acts on them, and how far back
 # it reads (newest first, so a huge window answers with the newest DIGEST_EVENTS events and `truncated`)
@@ -327,14 +333,15 @@ AGENT_KEYS = {"name", "tags", "pillars", "components", "model", "instructions", 
 AGENT_COLORS = ("blue", "violet", "teal", "orange", "rose", "olive")
 # what a `--tools worker` server keeps: every tool WORK_LOOP.md tells a worker to call (tests/test_tools.py checks it, AI-41)
 WORKER_TOOLS = ("claim_next", "claim_ticket", "heartbeat", "add_note", "complete", "release", "ask_human", "read_doc", "get_ticket",
-                "create_ticket", "create_tickets", "split_ticket", "update_ticket", "arch_set_edge", "arch_remove_edge", "agents_now")
+                "create_ticket", "create_tickets", "split_ticket", "update_ticket", "arch_set_edge", "arch_remove_edge", "agents_now",
+                "attach_image", "list_images")
 HUMAN_TOOLS = ("answer", "reject", "accept_ticket", "approve_ticket")  # WORK_LOOP names them only to say a worker can't use them
 TOOL_RE = re.compile(r"^[a-z][a-z_]{0,39}$")
 # every tool the MCP server has (test_mcp checks this matches it): what the Agents panel offers and set_tools accepts
 MCP_TOOLS = ("accept_ticket", "add_note", "agents_now", "answer", "approve_ticket", "arch_add_component", "arch_delete_component",
-             "arch_remove_edge", "arch_set_edge", "arch_update_component", "architecture_map", "ask_human", "attach_file", "board_info",
-             "claim_next", "claim_ticket", "complete", "create_board", "create_ticket", "create_tickets", "delete_ticket", "detach_file", "get_context",
-             "get_ticket", "heartbeat", "knowledge_graph", "list_boards", "list_tickets", "needs_you", "next_ready", "read_doc", "reject", "release",
+             "arch_remove_edge", "arch_set_edge", "arch_update_component", "architecture_map", "ask_human", "attach_file", "attach_image", "board_info",
+             "claim_next", "claim_ticket", "complete", "create_board", "create_ticket", "create_tickets", "delete_ticket", "detach_file", "detach_image", "get_context",
+             "get_image", "get_ticket", "heartbeat", "knowledge_graph", "list_boards", "list_images", "list_tickets", "needs_you", "next_ready", "read_doc", "reject", "release",
              "report_ticket", "roadmap", "split_ticket", "update_board", "update_ticket", "update_tickets", "work_plan")
 BATCH_MAX = 50  # tickets per create_many
 UPDATE_MAX = 200  # tickets per update_many (the UI's bulk bar sends its whole selection in one request)
@@ -393,6 +400,13 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 		if tickets_dir is not None:
 			raise TicketError(f"{CONFIG_FILE}: attachments: a folder board keeps its files in tickets/files/<ID>/ (committed with the code); "
 			                  "a bucket is for boards in a database")
+	if cfg["media"] not in ("runtime", "repo"):
+		raise TicketError(f"{CONFIG_FILE}: media must be \"runtime\" (images out of git, the default) or \"repo\" (tickets/media/<ID>/, committed)")
+	if cfg["media"] == "repo" and tickets_dir is None:
+		raise TicketError(f"{CONFIG_FILE}: media: \"repo\" is for folder boards (a database board keeps images in its database or bucket): use \"runtime\"")
+	for k, top, d in (("image_max_mb", IMAGE_MAX_MB, 5), ("ticket_media_mb", TICKET_MEDIA_MAX_MB, 60)):
+		if not (type(cfg[k]) in (int, float) and 0 < cfg[k] <= top):
+			raise TicketError(f"{CONFIG_FILE}: {k} must be a number of MB above 0, at most {top} (default {d})")
 	rf = cfg["repo_folder"]
 	if rf is not None:
 		if not (isinstance(rf, str) and rf.strip() and "\x00" not in rf and (rf.startswith("/") or os.path.isabs(rf))):

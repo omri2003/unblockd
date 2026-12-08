@@ -481,6 +481,9 @@ Optional. Without it you get two owners (`Me`, `Claude`) and no pillars.
 | `docs_by_tag` | `{tag: [repo paths]}`: knowledge only tickets with that tag get, after the board docs and before the profile's; trusted like board docs; shown as "by tag" in the Docs view. |
 | `architecture` | Repo folder of component notes (default `docs/arch`, on when the folder exists; `null` = off), see Architecture. |
 | `context_budget` | Characters of docs inlined per ticket context (default 60000); the rest is listed. |
+| `media` | Where ticket images live (screenshots a worker uploads as review evidence). `"runtime"` (default): out of git: a folder board's `tickets/.unblockd/media/<ID>/` (git-ignored), a database board's database or its attachments bucket. `"repo"` (folder boards only): `tickets/media/<ID>/`, committed with the tickets. See Images below. |
+| `image_max_mb` | The largest image upload, in MB (default 5, at most 15). |
+| `ticket_media_mb` | All images of one ticket, in MB (default 60, at most 1000). Delete old ones to make room. |
 | `attachment_max_mb` | The largest file `attach_file` takes, in MB (1 MB = 1,048,576 bytes; default 10, at most 100). A bigger one is refused with the limit in the message. |
 | `repo_folder` | Database boards only: an absolute folder on the server holding the project's code (`/projects/pay`; in Docker a mounted volume), checked when set. Only read: its files feed the form's file and touches suggestions, `suggested_touches`, the Docs view's suggestions and the Map's dead paths. Docs and architecture notes stay in the database; a ticket's `docs` still name stored docs. A folder that is gone later reads as no link. Refused on a folder board (it reads its own repo). Default `null` (CORE-96). |
 | `attachments` | Where a database board keeps attached files: `null` (default) = in its own database; `{"s3": "<connector>"}` = in an S3-compatible bucket, see Attachments in a bucket. Refused on a folder board (files live in `tickets/files/<ID>/`). |
@@ -505,6 +508,36 @@ before and after (`changes`). Send `expected` (CLI `--expected`, REST body key o
 gave: if someone changed the settings since, nothing is written and the error (409) carries the current `sha` and `settings`. A worker (a name
 that resolves to a profile, like `backend-1`) is refused: board settings are the owner's (tell the human with `ask_human`); so is saving the
 worker tool sets. Returns `{changed, settings, sha, warnings?}`.
+
+### Images on tickets
+
+Screenshots a worker uploads as review evidence (CORE-101), separate from attachments: an image is never inlined into a worker's
+context and never listed in the ticket's `files`.
+
+```
+python -m unblockd.cli attach-image UI-12 shots/drawer-light-1400.png --by frontend-1   # -> {"name": "drawer-light-1400.3f2a5c0e9b1d7a64.webp", "label": "drawer-light-1400", ...}
+python -m unblockd.cli images UI-12
+python -m unblockd.cli image UI-12 drawer-light-1400 --out drawer.webp
+python -m unblockd.cli detach-image UI-12 drawer-light-1400.3f2a5c0e9b1d7a64.webp
+```
+
+- **Types**: PNG, JPEG, WebP and GIF, recognised by the file's first bytes (not its name or the client's content type). SVG is
+  refused (it can carry script), and so is anything else; the message says what to save it as.
+- **Sizes**: `image_max_mb` per upload (default 5), `ticket_media_mb` for all images of a ticket (default 60).
+- **Names**: the uploaded file's name is the image's label: name it by what the picture shows, `<view>-<theme>-<width>`
+  (`drawer-light-1400.png`), never before / after or the ticket id (the reply warns; an evidence pair says which is which).
+  It is stored as `<label>.<first 16 hex of the sha256>.<type>` (`drawer-light-1400.3f2a5c0e9b1d7a64.webp`), so the before and
+  after shots of one view can share a label, and the same file under the same label again returns the image already there
+  (`deduped: true`). Everything that takes an image accepts the full name, or the label while only one image has it.
+- **Smaller files**: with Pillow installed (`pip install "unblockd[images]"` or `requirements-images.txt`; the Docker image has it)
+  PNG and JPEG uploads are stored as WebP (quality 85) and anything wider than 2000 px is scaled down; re-encoding also drops
+  EXIF data such as a phone photo's location. Without Pillow files are kept exactly as uploaded.
+- **Where**: see the `media` setting. Folder boards keep them in the git-ignored runtime folder by default (about 6 screenshots
+  per UI ticket would otherwise grow every clone); database boards keep them like attachments (database or bucket).
+  `migrate` does not copy images. Deleting a ticket deletes its images.
+- **Served** at `GET /api/b/<board>/tickets/<id>/media/<name>` with the type read from the bytes again, `X-Content-Type-Options: nosniff`,
+  `Content-Security-Policy: default-src 'none'; ...; sandbox`, `Content-Disposition: inline` and a private one-day cache when asked by its
+  full name (which never means other bytes; by label: revalidated). Same token as the rest of `/api`.
 
 ### Ticket schema and the proposal gate
 
@@ -709,7 +742,7 @@ profiles, unblockd's `version`; the server's initialize reply carries it too), `
 start here for a read-only queue; `agent=`, `tag=`), `list_tickets` (`fields=`, `limit=`, `touches=`, `component=`: see Tickets), `get_ticket`, `create_ticket` (needs `agent`), `create_tickets` (a plan in one call, see Tickets), `needs_you` (what waits on a person: the Needs you panel's items, same as `GET /api/needs`), `accept_ticket`, `approve_ticket` (the human side of review: done + who approved),
 `update_ticket`, `update_tickets` (several in one all-or-nothing call, see Tickets), `split_ticket`, `delete_ticket`; for workers `claim_next`, `claim_ticket`,
 `heartbeat`, `release`, `ask_human`, `complete`, `agents_now`; for knowledge `get_context`,
-`knowledge_graph`, `architecture_map`, `read_doc`, `attach_file`, `detach_file`; to edit the architecture `arch_add_component`, `arch_update_component`, `arch_delete_component`, `arch_set_edge`, `arch_remove_edge` (each takes `agent`; they rewrite only the managed parts of the notes, see Architecture; there is no CLI command for them). Every tool takes `board=`
+`knowledge_graph`, `architecture_map`, `read_doc`, `attach_file`, `detach_file`; for images `attach_image` (base64), `list_images`, `get_image`, `detach_image`; to edit the architecture `arch_add_component`, `arch_update_component`, `arch_delete_component`, `arch_set_edge`, `arch_remove_edge` (each takes `agent`; they rewrite only the managed parts of the notes, see Architecture; there is no CLI command for them). Every tool takes `board=`
 (default: the first board).
 
 **Errors and limits.** A write that breaks field rules is refused with ONE error listing every problem and its rule, e.g.
@@ -826,6 +859,10 @@ GET    docs/<path>                    a doc to edit: {path, content, sha} (sha25
 PUT    docs/<path>                    {"text", "by"?} + If-Match: <sha>  write it (see Editing docs); none = create -> {path, sha, size, created} (201 when created); 409 + {content, sha} when it changed since
 GET    docs?path=a&path=b[&budget=]   several in ONE reply, within the board's context_budget: {docs, budget, used, note?}; each entry is a doc, {path, error} or {path, skipped: "budget", chars}
 POST   tickets/<id>/files             {"name", "content"}     GET / DELETE tickets/<id>/files/<name>
+GET    tickets/<id>/media             the ticket's images {ticket, images: [{name, label, type, bytes, path}], bytes, limit_bytes}
+POST   tickets/<id>/media             an image: JSON {"data": base64, "name"?, "by"?}, or the raw bytes with Content-Type image/png|jpeg|webp|gif
+                                      or application/octet-stream (?name=&by=) -> 201 {name, label, type, bytes, path, sha256, uploaded: {type, bytes}, converted, deduped?, warnings?}
+GET    tickets/<id>/media/<name>      the image itself, by name or label (see Images)     DELETE tickets/<id>/media/<name>?by=
 GET    tickets/<id>
 POST   tickets                        {"prefix": "BUG", "title": "...", "agent"?: worker name, ...}  (a human's ticket may return "warnings")
 POST   tickets/batch                  {"tickets": [{"prefix"|"id", "title", ..., "blocked_by": ["#1"]}], "agent"?}  <= 50, all or nothing -> 201 {"tickets", "ids": {"#1": id}, "warnings"?: {"#N": [...]}}

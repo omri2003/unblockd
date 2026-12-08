@@ -63,6 +63,7 @@ STEPS = [
 	"CREATE TABLE IF NOT EXISTS ub_repo (board TEXT NOT NULL, path TEXT NOT NULL, data {BLOB} NOT NULL, ver BIGINT NOT NULL, PRIMARY KEY (board, path))",
 ]
 SCHEMA = len(STEPS)
+MEDIA = "media/"  # ub_files name prefix of a ticket's images (CORE-101)
 BOARD_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 
 
@@ -408,12 +409,26 @@ class SqlBackend:
 	# ---------- attachments (bytes in the database, or in a bucket: s3.py) ----------
 	def attachment_names(self) -> dict[str, list[str]]:
 		out: dict[str, list[str]] = {}
-		for i, name in self.c.q("SELECT id, name FROM ub_files WHERE board = ? ORDER BY id, name", (self.board,)):
+		for i, name in self.c.q("SELECT id, name FROM ub_files WHERE board = ? AND name NOT LIKE 'media/%' ORDER BY id, name", (self.board,)):
 			out.setdefault(i, []).append(name)
 		return out
 
 	def list_attachments(self, tid: str) -> list[dict]:
-		return [{"name": n, "bytes": s} for n, s in self.c.q("SELECT name, size FROM ub_files WHERE board = ? AND id = ? ORDER BY name", (self.board, tid))]
+		return [{"name": n, "bytes": s} for n, s in self.c.q("SELECT name, size FROM ub_files WHERE board = ? AND id = ? AND name NOT LIKE 'media/%' ORDER BY name", (self.board, tid))]
+
+	# images (CORE-101, media.py): rows of ub_files named "media/<name>" (an attachment name never holds a "/"), so the bucket
+	# setting, delete and drop apply to them as they are; attachment_names / list_attachments leave them out
+	def media_list(self, tid: str, repo: bool = False) -> list[dict]:
+		return [{"name": n[len(MEDIA):], "bytes": s} for n, s in self.c.q("SELECT name, size FROM ub_files WHERE board = ? AND id = ? AND name LIKE 'media/%' ORDER BY name", (self.board, tid))]
+
+	def media_put(self, tid: str, name: str, data: bytes, repo: bool = False) -> None:
+		self.put_attachment(tid, MEDIA + name, data)
+
+	def media_get(self, tid: str, name: str, repo: bool = False) -> bytes | None:
+		return self.get_attachment(tid, MEDIA + name)
+
+	def media_delete(self, tid: str, name: str, repo: bool = False) -> bool:
+		return self.delete_attachment(tid, MEDIA + name)
 
 	def put_attachment(self, tid: str, name: str, data: bytes) -> None:
 		stored, loc = s3.stash(self, tid, name, data)  # in a bucket first: a failed upload writes no row

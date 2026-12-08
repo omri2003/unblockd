@@ -4,6 +4,7 @@ Signing is checked against AWS's own published Signature Version 4 examples; the
 server (stdlib, below) that checks every request's signature and payload hash, on a SQLite board (and MongoDB when
 UNBLOCKD_TEST_MONGO is set). UNBLOCKD_TEST_S3 = a real S3-compatible endpoint (CI: MinIO) as
 s3+http://ACCESS:SECRET@host:port/bucket runs the same round trip against it."""
+import base64
 import contextlib
 import hashlib
 import io
@@ -170,6 +171,17 @@ class _Board:
 		kn.detach(self.s, "PAY-1", "log.txt")
 		self.assertEqual(self.objects(), {})
 		self.assertEqual(kn.list_files(self.s, "PAY-1"), [])
+
+	def test_images_go_to_the_bucket_too(self):  # CORE-101: a ticket's images follow the attachments setting
+		from unblockd import media
+		self.s.update_board({"attachments": {"s3": "files"}})
+		gif = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==")
+		out = media.add(self.s, "PAY-1", gif)
+		self.assertEqual(self.objects(), {f"ub/pay/PAY-1/media/{out['name']}": gif})
+		self.assertEqual(media.read(self.s, "PAY-1", out["name"]), (gif, "image/gif"))
+		self.assertEqual(self.s.get("PAY-1")["files"], [])
+		self.s.delete("PAY-1")
+		self.assertEqual(self.objects(), {})
 
 	def test_switching_back_keeps_old_files_readable(self):
 		self.s.update_board({"attachments": {"s3": "files"}})

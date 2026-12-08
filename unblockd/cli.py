@@ -20,6 +20,8 @@
     python -m unblockd.cli doc PATH                # one file from the project repo
     python -m unblockd.cli put-doc PATH --file F|- [--sha SHA]   # write a doc (a database board: stored in its database)
     python -m unblockd.cli attach ID FILE [--name N]   # attach a local text file to a ticket
+    python -m unblockd.cli attach-image ID FILE [--by NAME]   # an image (PNG / JPEG / WebP / GIF) on a ticket, out of git by default (CORE-101); FILE's name = its label: what it shows (drawer-light-1400.png)
+    python -m unblockd.cli images ID | image ID NAME --out FILE | detach-image ID NAME [--by NAME]   # list / save / delete a ticket's images
     python -m unblockd.cli get ID
     python -m unblockd.cli create --prefix BUG --title "..." [--component KEY]... [--guideline TEXT]... [--skill NAME]... [--mcp NAME]... [--json '{"priority": "P1", ...}'] [--agent A]   # --agent: strict schema, may park as a proposal
     python -m unblockd.cli create-many --file plan.json|- [--agent A]   # a JSON array, all or nothing; blocked_by / parent may say "#N" = the Nth item
@@ -48,6 +50,7 @@ not a terminal (an agent or a script reading it), an error is ONE JSON object on
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import sys
@@ -60,6 +63,7 @@ from . import __version__
 from . import boards as bd
 from . import connectors
 from . import knowledge as kn
+from . import media
 from . import store as st
 from . import system as sy
 
@@ -154,14 +158,14 @@ class Remote:
 		except (TimeoutError, OSError) as e:
 			raise self.down(e)
 
-	def _call(self, method: str, path: str, body=None, headers=None, timeout: float = 30, **q):
+	def _call(self, method: str, path: str, body=None, headers=None, timeout: float = 30, raw: bool = False, **q):
 		q = {k: v for k, v in q.items() if v is not None}
 		req = urllib.request.Request(self.base + path + ("?" + urllib.parse.urlencode(q) if q else ""), method=method,
 		                             data=None if body is None else json.dumps(body).encode(),
 		                             headers={"Content-Type": "application/json", **({"Authorization": f"Bearer {self.token}"} if self.token else {}), **(headers or {})})
 		try:
 			with urllib.request.urlopen(req, timeout=timeout) as r:
-				return json.loads(r.read())
+				return r.read() if raw else json.loads(r.read())
 		except urllib.error.HTTPError as e:
 			try:
 				body = json.loads(e.read())
@@ -234,6 +238,11 @@ class Remote:
 		return self._call("PUT", "/docs/" + urllib.parse.quote(path), {"text": text, "by": by}, headers={"If-Match": expected} if expected else None)
 	def read_docs(self, paths): return self._call("GET", "/docs?" + urllib.parse.urlencode([("path", p) for p in paths]))
 	def attach(self, tid, name, content): return self._call("POST", f"/tickets/{tid}/files", {"name": name, "content": content})
+	def attach_image(self, tid, data, by=None, filename=None):
+		return self._call("POST", f"/tickets/{tid}/media", {"data": base64.b64encode(data).decode(), "by": by, "name": filename}, timeout=120)
+	def images(self, tid): return self._call("GET", f"/tickets/{tid}/media")
+	def image(self, tid, name): return self._call("GET", f"/tickets/{tid}/media/{urllib.parse.quote(name)}", raw=True)
+	def detach_image(self, tid, name, by=None): return self._call("DELETE", f"/tickets/{tid}/media/{urllib.parse.quote(name)}", by=by)
 
 
 def blind(g: dict) -> dict:
@@ -447,6 +456,19 @@ def main(argv: list[str] | None = None) -> int:
 	at.add_argument("id")
 	at.add_argument("file")
 	at.add_argument("--name")
+	ai = sub.add_parser("attach-image", help="put an image (PNG / JPEG / WebP / GIF) on a ticket; PNG / JPEG become WebP when Pillow is installed")
+	ai.add_argument("id")
+	ai.add_argument("file")
+	ai.add_argument("--by", default=os.environ.get("UNBLOCKD_AGENT"))
+	sub.add_parser("images", help="a ticket's images").add_argument("id")
+	gi = sub.add_parser("image", help="save one of a ticket's images to a file")
+	gi.add_argument("id")
+	gi.add_argument("name")
+	gi.add_argument("--out", required=True, help="the file to write")
+	di2 = sub.add_parser("detach-image", help="delete one of a ticket's images")
+	di2.add_argument("id")
+	di2.add_argument("name")
+	di2.add_argument("--by", default=os.environ.get("UNBLOCKD_AGENT"))
 	sp = sub.add_parser("split")
 	sp.add_argument("id")
 	sp.add_argument("--title", action="append", default=[])
@@ -635,6 +657,17 @@ def main(argv: list[str] | None = None) -> int:
 		elif a.cmd == "attach":
 			f = Path(a.file)
 			out = (s.attach if url else lambda *x: kn.attach(s, *x))(a.id, a.name or f.name, f.read_text(encoding="utf-8"))
+		elif a.cmd == "attach-image":
+			f = Path(a.file)
+			out = s.attach_image(a.id, f.read_bytes(), a.by, f.name) if url else media.add(s, a.id, f.read_bytes(), by=a.by, filename=f.name)
+		elif a.cmd == "images":
+			out = s.images(a.id) if url else media.listing(s, a.id)
+		elif a.cmd == "image":
+			data = s.image(a.id, a.name) if url else media.read(s, a.id, a.name)[0]
+			Path(a.out).write_bytes(data)
+			out = {"name": a.name, "bytes": len(data), "saved": a.out}
+		elif a.cmd == "detach-image":
+			out = s.detach_image(a.id, a.name, a.by) if url else media.remove(s, a.id, a.name, by=a.by)
 		elif a.cmd == "split":
 			parts = json.loads(sys.stdin.read() if a.parts == "-" else Path(a.parts).read_text(encoding="utf-8")) if a.parts else None
 			out = s.split(a.id, a.title, sequential=a.sequential, by=a.by, parts=parts, claim=a.claim, principal=a.principal if a.claim else None, branch=a.branch if a.claim else None,
