@@ -369,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:
 	ut.add_argument("--since", help="UTC ISO start instead of the claim's")
 	ut.add_argument("--until", help="UTC ISO end (default: the newest reply)")
 	sub.add_parser("digest", help="While you were away: what happened since --since, one row per ticket, grouped").add_argument(
-		"--since", help="ISO time, 24h, 7d or monday (default 24h)")
+		"--since", help="ISO time, 24h, 7d, week (the board's week_start, default monday) or monday (default 24h)")
 	sub.add_parser("health", help="is the board reachable? local: the folder exists; remote (UNBLOCKD_URL): GET /healthz. Exit 1 when down")
 	mm = sub.add_parser("migrate-milestones", help="move tickets from a version epic (parent) to a milestone: REL-1=v0.1 REL-2=v0.2 ...")
 	mm.add_argument("pairs", nargs="+", metavar="PARENT=KEY")

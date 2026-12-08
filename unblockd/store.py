@@ -38,6 +38,7 @@ DEFAULT_CONFIG = {
 	"pillars": [],  # [{"key": "ART", "name": "Art", "color": "#8A4FB5", "color_dark": "#B58CE6"}]
 	"stale_days": STALE_DAYS,
 	"history_days": 365,  # database boards delete activity events older than this many days, once a day (CORE-37); None = keep forever. Folder boards ignore it (5 MB rotation)
+	"week_start": "monday",  # API-25: the first day of the board's week (sunday | monday | saturday): digest --since week and the UI's This week
 	"done_window_days": 7,  # the UI's Done column shows tickets done within this many days (the API still returns all)
 	"wip_limit": None,  # int: the UI warns when more tickets than this are in progress; None = no warning
 	"lease_minutes": 15,  # a claim with no heartbeat for this long expires and the ticket goes back to todo (agents[].lease_minutes overrides per profile)
@@ -426,6 +427,8 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 		raise TicketError(f"{CONFIG_FILE}: architecture must be a repo folder like \"docs/arch\" or null")
 	if cfg["wip_limit"] is not None and not (type(cfg["wip_limit"]) is int and cfg["wip_limit"] > 0):
 		raise TicketError(f"{CONFIG_FILE}: wip_limit must be a positive number or null")
+	if cfg["week_start"] not in WEEK_DAYS:
+		raise TicketError(f"{CONFIG_FILE}: week_start must be one of {', '.join(WEEK_DAYS)} (the first day of the board's week)")
 	if not (type(cfg["done_window_days"]) is int and cfg["done_window_days"] > 0):
 		raise TicketError(f"{CONFIG_FILE}: done_window_days must be a positive number of days")
 	if cfg["history_days"] is not None and not (type(cfg["history_days"]) is int and 0 < cfg["history_days"] <= HISTORY_DAYS_MAX):
@@ -3823,13 +3826,13 @@ class Store:
 
 	def digest(self, since: str | None = None) -> dict:
 		""""While you were away" (API-7): what happened on the board since `since`, ONE row per ticket, grouped the way a person acts
-		on it. since = ISO time (naive = UTC) | `<n>h` | `<n>d` | `monday` (this week's Monday 00:00 UTC); default 24h. The log is read
+		on it. since = ISO time (naive = UTC) | `<n>h` | `<n>d` | `week` (the board's week_start day, 00:00 UTC, API-25) | `monday`; default 24h. The log is read
 		newest first and stops at since (or after DIGEST_EVENTS events: `truncated`). A ticket's latest digest event picks its section,
 		but only while its status still agrees (a claim ended by an ask, a hand move or a git pull logs nothing read here); otherwise its
 		status does (`hand`: it got there by a move no event recorded), or New when it was created in the window, or it is left out.
 		-> {since (ISO UTC), truncated, sections: [{key, title, rows}] in DIGEST_SECTIONS order (all five, maybe empty), counts}.
 		Row = {id, title, priority, pillar, status, event, ts, agent, note, hand, unreported?, claim_note?}, newest first."""
-		floor = _since_floor(since)
+		floor = _since_floor(since, week_start=self.config.get("week_start", "monday"))
 		last: dict[str, dict] = {}  # ticket -> its newest digest event (first one met, newest first)
 		made: dict[str, dict] = {}  # ticket -> its created event in the window
 		truncated, n = False, 0
@@ -4079,20 +4082,25 @@ def _ts(iso: str) -> float:
 	return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()  # a time without offset is UTC, like every stored one
 
 
-def _since_floor(since: str | None, now: float | None = None) -> float:
-	"""A digest's since as a UTC timestamp: ISO time (naive = UTC), `<n>h`, `<n>d`, `monday` (this week's Monday 00:00 UTC); None = 24h."""
+WEEK_DAYS = {"monday": 0, "sunday": 6, "saturday": 5}  # config week_start -> Python weekday() of that day (API-25)
+
+
+def _since_floor(since: str | None, now: float | None = None, week_start: str = "monday") -> float:
+	"""A digest's since as a UTC timestamp: ISO time (naive = UTC), `<n>h`, `<n>d`, `week` (00:00 UTC of the board's week_start
+	day this week, API-25), `monday` / `sunday` / `saturday` (that day this week); None = 24h."""
 	now = time.time() if now is None else now
 	v = (since or "24h").strip().lower()
 	m = re.fullmatch(r"(\d{1,4})([hd])", v)
 	if m:
 		return now - int(m[1]) * (3600 if m[2] == "h" else 86400)
-	if v in ("monday", "mon", "week"):
+	day = {"week": week_start, "mon": "monday"}.get(v, v)
+	if day in WEEK_DAYS:
 		d = datetime.fromtimestamp(now, timezone.utc)
-		return datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp() - d.weekday() * 86400
+		return datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp() - ((d.weekday() - WEEK_DAYS[day]) % 7) * 86400
 	try:
 		return _ts(since.strip())
 	except ValueError:
-		raise TicketError(f"since must be an ISO time like 2026-10-08T18:40:00Z, 24h, 7d or monday, got {since!r}")
+		raise TicketError(f"since must be an ISO time like 2026-10-08T18:40:00Z, 24h, 7d, week (the board's week_start) or monday, got {since!r}")
 
 
 def _wait_s(v) -> float:

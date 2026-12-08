@@ -404,6 +404,10 @@ try {
 		ok(await page.evaluate(() => /unblockd/.test(document.title) && !!document.querySelector('link[rel=icon]')), `[${tag}] title / favicon missing`);
 		await noOverflow('board');
 		const dgExtra = Array.from({ length: 7 }, (_, i) => JSON.parse(cli('create', '--prefix', 'SM', '--title', `digest filler ${i + 1}`, '--json', '{"pillar":"API"}').toString()).id); // UI-82: a New section past 6 rows, so it has "+N more"; deleted after the digest checks
+		if (w > 600) { // API-25: the first visit in this browser shows the last 24 hours (it used to start empty); This week starts on the board's week_start
+			await page.waitForFunction(() => document.querySelector('#digest [data-dgsince="24h"]')?.getAttribute('aria-pressed') === 'true' && !document.getElementById('digest').hidden, null, { timeout: 5000 }).catch(() => ok(false, `[${tag}] API-25: a first visit should show the digest for the last 24 h`));
+			ok(/^Since Monday 00:00/.test(await page.getAttribute('#digest [data-dgsince="week"]', 'title')), `[${tag}] API-25: This week says where the week starts`);
+		}
 		await page.evaluate(() => { const k = Object.keys(localStorage).find((x) => x.startsWith('unblockd.lastSeen.')); localStorage.setItem(k, JSON.stringify('2020-01-01T00:00:00Z')); }); // digest: expand/collapse runs the grid-rows transition
 		await page.reload(); await page.waitForSelector('.card', { state: 'attached' });
 		await visible('#digest [data-dgtoggle]', 'digest bar');
@@ -458,13 +462,13 @@ try {
 		}
 		{ // API-7: the server groups the digest (GET digest?since=); the bar's window chips ask it again; an empty window picked by hand keeps the bar
 			const pressed = () => page.$$eval('#digest .dg-since [data-dgsince]', (bs) => bs.map((b) => b.dataset.dgsince + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')).join());
-			ok((await pressed()) === 'seen*,24h,mon', `[${tag}] digest window chips: want Last visit pressed, got ${await pressed()}`);
+			ok((await pressed()) === 'seen*,24h,week', `[${tag}] digest window chips: want Last visit pressed, got ${await pressed()}`);
 			const asked = []; const onD = (r) => /\/digest\?since=/.test(r.url()) && asked.push(r.url()); page.on('request', onD);
 			const rows0 = (await page.$$('#digest .dg-r')).length;
-			await page.click('#digest [data-dgsince="mon"]');
-			await page.waitForFunction(() => document.querySelector('#digest [data-dgsince="mon"]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 3000 }).catch(() => ok(false, `[${tag}] Since Mon did not press`));
-			ok(asked.length === 1 && !isNaN(Date.parse(new URL(asked[0]).searchParams.get('since'))), `[${tag}] Since Mon should ask digest?since=<ISO> once: ${asked}`);
-			ok((await page.$$('#digest .dg-r')).length > 0, `[${tag}] Since Mon shows no rows (it had ${rows0} since 2020)`);
+			await page.click('#digest [data-dgsince="week"]');
+			await page.waitForFunction(() => document.querySelector('#digest [data-dgsince="week"]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 3000 }).catch(() => ok(false, `[${tag}] This week did not press`));
+			ok(asked.length === 1 && !isNaN(Date.parse(new URL(asked[0]).searchParams.get('since'))), `[${tag}] This week should ask digest?since=<ISO> once: ${asked}`);
+			ok((await page.$$('#digest .dg-r')).length > 0, `[${tag}] This week shows no rows (it had ${rows0} since 2020)`);
 			await page.route('**/digest?*', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ since: new Date().toISOString(), truncated: false, sections: [], counts: {} }) }));
 			await page.click('#digest [data-dgsince="24h"]');
 			await page.waitForSelector('#digest .dg-none', { timeout: 3000 }).catch(() => ok(false, `[${tag}] an empty window picked by hand should keep the bar and say so`));
@@ -615,7 +619,8 @@ try {
 		}
 
 		if (w >= 1100) { // one header row: the first column starts near the top of the page
-			const top = await page.evaluate(() => document.querySelector('.col').getBoundingClientRect().top + scrollY);
+			const top = await page.evaluate(() => { const d = document.getElementById('digest'), cs = getComputedStyle(d); // API-25: a first visit to a board shows its digest bar; the header is what is measured
+				return document.querySelector('.col').getBoundingClientRect().top + scrollY - (d.hidden ? 0 : d.getBoundingClientRect().height + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom)); });
 			ok(top < 200, `[${tag}] header should be one row, the first column starts at ${top}px`);
 		}
 		await page.click('[data-view="graph"]');
@@ -1892,7 +1897,8 @@ try {
 		const small = (await heights(page)).filter(([, w, h]) => h < 44 || w < 44);
 		ok0(!small.length, 'targets under 44px on touch: ' + JSON.stringify(small.slice(0, 5)));
 		ok0(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'horizontal overflow on touch');
-		{ const top = (pg) => pg.evaluate(() => Math.round(document.querySelector('#board .card').getBoundingClientRect().top + scrollY)), M = await browser.newContext({ viewport: { width: 390, height: 844 } }), mp = await M.newPage(); // first card: <= 330px with a mouse and on touch (UI-12; UI-REFERENCE.md "Phone chrome")
+		{ const top = (pg) => pg.evaluate(() => { const d = document.getElementById('digest'), cs = getComputedStyle(d); // API-25: a first visit shows the last 24 h digest above the board (owner, 2026-11-23); the budget is the chrome without it
+				return Math.round(document.querySelector('#board .card').getBoundingClientRect().top + scrollY - (d.hidden ? 0 : d.getBoundingClientRect().height + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom))); }), M = await browser.newContext({ viewport: { width: 390, height: 844 } }), mp = await M.newPage(); // first card: <= 330px with a mouse and on touch (UI-12; UI-REFERENCE.md "Phone chrome")
 			await mp.goto(base); await mp.waitForSelector('#board .card'); const mt = await top(mp); await M.close();
 			ok0(mt <= 330, `first card at 390 with a mouse starts ${mt}px down (max 330)`);
 			const T2 = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), tp = await T2.newPage(); await tp.goto(base); await tp.waitForSelector('#board .card'); const ct = await top(tp); await T2.close(); // fresh storage: this page above stored Next up open
