@@ -87,6 +87,8 @@ def _clear(b) -> None:
 			p.unlink()
 		import shutil  # noqa: PLC0415
 		shutil.rmtree(b.dir / "files", ignore_errors=True)
+		for d in (b.dir / "media", b.rt / "media"):  # images, either setting (CORE-110)
+			shutil.rmtree(d, ignore_errors=True)
 		for name in ("activity.jsonl", "activity.1.jsonl", "claims.json"):
 			(b.rt / name).unlink(missing_ok=True)
 		return
@@ -95,8 +97,8 @@ def _clear(b) -> None:
 
 
 def migrate(src: str, dst: str, force: bool = False) -> dict:
-	"""Copy a board from one location to another: settings, tickets exactly as stored (ids, rev, notes, results), attachments
-	and the activity log. Claims are not copied (runtime state: workers claim again). Refuses a target that already has a
+	"""Copy a board from one location to another: settings, tickets exactly as stored (ids, rev, notes, results), attachments,
+	images (CORE-110: same stored names, so evidence pairs in results still resolve) and the activity log. Claims are not copied (runtime state: workers claim again). Refuses a target that already has a
 	board unless force (which first removes what the target has). Checks the copy before answering."""
 	from .store import ACTIVITY_MAX, config_from  # noqa: PLC0415 - store imports this module's users, not this module
 	a = open_backend(src, create=False)
@@ -121,6 +123,8 @@ def migrate(src: str, dst: str, force: bool = False) -> dict:
 	tickets = a.tickets()  # exactly as stored: this connector's parse is the identity (its cache is its own, see files._RAW)
 	ids = sorted(tickets)
 	files = {i: [(f["name"], a.get_attachment(i, f["name"])) for f in a.list_attachments(i)] for i in ids}
+	repo = (cfg or {}).get("media") == "repo"  # where a folder board keeps images; the settings move too, so the same at both ends
+	imgs = {i: [(m["name"], a.media_get(i, m["name"], repo=repo)) for m in a.media_list(i, repo=repo)] for i in ids}
 	events = list(a.events_newest_first())[::-1]
 
 	def copy():
@@ -130,10 +134,13 @@ def migrate(src: str, dst: str, force: bool = False) -> dict:
 			b.write(tickets[i])  # write() stores the ticket as given: rev is NOT bumped (Store does that), so it is kept
 			for name, data in files[i]:
 				b.put_attachment(i, name, data)
+			for name, data in imgs[i]:
+				b.media_put(i, name, data, repo=repo)
 		for e in events:
 			b.append_event(e, lambda fn: fn(), ACTIVITY_MAX)
 	if hasattr(b, "bulk_load"):  # databases: batched inserts (SQL: one transaction, all or nothing)
-		b.bulk_load(cfg, [tickets[i] for i in ids], [(i, n, d) for i in ids for n, d in files[i]], events)
+		b.bulk_load(cfg, [tickets[i] for i in ids], [(i, n, d) for i in ids for n, d in files[i]], events,
+		            media=[(i, n, d) for i in ids for n, d in imgs[i]])
 	else:  # files: one file per ticket, written as they come
 		copy()
 	# check: read everything back from the target
@@ -142,6 +149,7 @@ def migrate(src: str, dst: str, force: bool = False) -> dict:
 	if sorted(back) != ids:
 		bad.append("(ticket list differs)")
 	bad += [f"{i}/{n}" for i in ids for n, data in files[i] if b.get_attachment(i, n) != data]
+	bad += [f"{i}/media/{n}" for i in ids for n, data in imgs[i] if b.media_get(i, n, repo=repo) != data]
 	got = sum(1 for _ in b.events_newest_first())
 	warn = []
 	if got != len(events):
@@ -157,5 +165,6 @@ def migrate(src: str, dst: str, force: bool = False) -> dict:
 		warn.append(f"the board's docs ({', '.join(docs[:5])}) are repo paths, and {describe(dst)} keeps docs in its database: migrate does not copy "
 		            "them, so agents get 'missing' for them until each is written there (PUT docs/<path>, CLI put-doc)")
 	return {"from": describe(src), "to": describe(dst), "tickets": len(ids), "attachments": sum(len(v) for v in files.values()),
+	        "images": sum(len(v) for v in imgs.values()),
 	        "events": got, "claims_copied": 0, "warnings": warn}
 

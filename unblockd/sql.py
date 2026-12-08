@@ -494,9 +494,10 @@ class SqlBackend:
 			    (self.board, name, json.dumps(doc)))
 
 	# ---------- a whole board at once (migrate) ----------
-	def bulk_load(self, cfg: dict | None, tickets: list[dict], files: list[tuple], events: list[dict]) -> None:
-		"""Write a board into this EMPTY one in one transaction: settings, tickets as given (rev kept), attachments
+	def bulk_load(self, cfg: dict | None, tickets: list[dict], files: list[tuple], events: list[dict], media: list[tuple] = ()) -> None:
+		"""Write a board into this EMPTY one in one transaction: settings, tickets as given (rev kept), attachments and images
 		[(id, name, bytes)] and events oldest first. migrate uses it instead of thousands of single writes."""
+		files = [*files, *((i, MEDIA + n, d) for i, n, d in media)]  # images are ub_files rows named media/<name> (CORE-110)
 		with self._tx(lock=True) as c:
 			if cfg is not None:
 				c.q("UPDATE ub_boards SET config = ? WHERE board = ?", (json.dumps(cfg, ensure_ascii=False), self.board))

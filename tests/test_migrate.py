@@ -1,6 +1,6 @@
 """Moving a board between connectors (connectors.migrate, CLI `migrate`): files -> SQLite -> files gives the same ticket files
 byte for byte; files -> Postgres / Mongo (when their test URLs are set) pass the same check; a non-empty target is refused
-unless --force; claims are not copied; settings that can't work at the target stop the move before anything is written."""
+unless --force; claims are not copied; images (CORE-110) come back byte for byte and evidence pairs still resolve; settings that can't work at the target stop the move before anything is written."""
 import contextlib
 import io
 import json
@@ -10,7 +10,8 @@ import unittest
 import uuid
 from pathlib import Path
 
-from unblockd import cli, connectors, knowledge as kn, mongo, sql
+from tests.test_media import png
+from unblockd import cli, connectors, knowledge as kn, media, mongo, sql
 from unblockd.store import Store, TicketError
 
 CFG = {"title": "Payments", "owners": [{"name": "Omri", "kind": "human"}, {"name": "Claude", "kind": "agent"}]}
@@ -35,7 +36,10 @@ class MigrateTest(unittest.TestCase):
 		s.split(a["id"], ["one", "two"], sequential=True)
 		s.claim("w-1", tid="PAY-2")
 		kn.attach(s, "PAY-2", "log.txt", "line one\nline two")
-		s.complete("PAY-2", "w-1", "cause -> fix -> tests", files=["a.py"], refs=["https://example.com/pr/1"], handoff="read a.py")
+		self.before = media.add(s, "PAY-2", png(), by="w-1", filename="drawer-light-1400.png")["name"]  # images (CORE-110)
+		self.after = media.add(s, "PAY-2", png(2, 2), by="w-1", filename="drawer-dark-1400.png")["name"]
+		s.complete("PAY-2", "w-1", "cause -> fix -> tests", files=["a.py"], refs=["https://example.com/pr/1"], handoff="read a.py",
+		           evidence=[{"before": self.before, "after": self.after, "caption": "the drawer"}])
 		s.claim("w-2", tid="PAY-3")  # a live claim: runtime state, not copied
 		(self.src / "OLD-1.json").write_bytes((json.dumps(OLD, indent=2, ensure_ascii=False) + "\n").encode())  # LF, as unblockd writes files
 		self.events = len(s.activity(limit=10_000))
@@ -50,21 +54,31 @@ class MigrateTest(unittest.TestCase):
 	def files_of(self, d: Path) -> dict:
 		return {p.name: p.read_bytes() for p in sorted(d.glob("*-*.json"))}
 
+	def images_of(self, d: Path, where=".unblockd") -> dict:
+		m = d / where / "media" / "PAY-2"
+		return {p.name: p.read_bytes() for p in sorted(m.iterdir())}
+
 	def sqlite(self, board="pay") -> str:
 		return "sqlite:///" + (self.tmp / "db.sqlite").as_posix() + "#" + board
 
 	def round_trip(self, db: str) -> None:
 		r = connectors.migrate(str(self.src), db)
-		self.assertEqual((r["tickets"], r["attachments"], r["events"]), (4, 1, self.events))
+		self.assertEqual((r["tickets"], r["attachments"], r["images"], r["events"]), (4, 1, 2, self.events))
 		back = self.tmp / ("back-" + uuid.uuid4().hex[:6]) / "tickets"
 		back.mkdir(parents=True)
 		connectors.migrate(db, str(back))
 		self.assertEqual(self.files_of(back), self.files_of(self.src))  # byte for byte, the old-format file too
 		self.assertEqual((back / "unblockd.json").read_bytes(), CFG_BYTES)  # byte for byte, LF on Windows too (CORE-87)
 		self.assertEqual((back / "files" / "PAY-2" / "log.txt").read_bytes(), b"line one\nline two")
+		self.assertEqual(self.images_of(back), self.images_of(self.src))  # every image, byte for byte, same names
 		s = Store(backend=connectors.open_backend(db, create=False))
 		self.assertEqual(sorted(t["id"] for t in s.list()), ["OLD-1", "PAY-1", "PAY-2", "PAY-3"])
 		self.assertEqual(s.get("PAY-2")["result"]["handoff"], "read a.py")
+		for board in (s, Store(back)):  # the evidence pair still resolves to the same bytes, in the database and back in files
+			ev = board.get("PAY-2")["result"]["evidence"]
+			self.assertEqual(ev, [{"before": self.before, "after": self.after, "caption": "the drawer"}])
+			for name in (ev[0]["before"], ev[0]["after"]):
+				self.assertEqual(media.read(board, "PAY-2", name)[0], media.read(Store(self.src), "PAY-2", name)[0])
 		self.assertEqual(s.get("OLD-1")["notes"][0]["text"], "a note in the body")  # parsed on read, stored as it was
 		self.assertIsNone(s.get("PAY-3")["claim"])  # claims are not copied ...
 		self.assertEqual(s.get("PAY-3")["status"], "doing")  # ... so its worker's ticket is orphaned until a human moves it
@@ -86,6 +100,18 @@ class MigrateTest(unittest.TestCase):
 		url = with_db(MONGO, "ub_test_" + uuid.uuid4().hex[:8])
 		self.addCleanup(lambda: mongo._client(url)[0].drop_database(mongo._client(url)[1].name))
 		self.round_trip(url + "#pay")
+
+	def test_images_kept_in_the_repo_move_between_folders(self):  # media: "repo" = tickets/media/<ID>/ (folder boards only)
+		cfg = json.loads(CFG_BYTES)
+		(self.src / "unblockd.json").write_text(json.dumps({**cfg, "media": "repo"}), encoding="utf-8")
+		media.add(Store(self.src), "PAY-2", png(3, 3), by="w-1", filename="board-light-390.png")
+		self.assertTrue(self.images_of(self.src, "."))
+		back = self.tmp / "repo-back" / "tickets"
+		self.assertEqual(connectors.migrate(str(self.src), str(back))["images"], 1)
+		self.assertEqual(self.images_of(back, "."), self.images_of(self.src, "."))
+		self.assertFalse((back / ".unblockd" / "media").exists())
+		with self.assertRaisesRegex(TicketError, "media"):  # a database keeps images itself: refused before anything is written
+			connectors.migrate(str(self.src), self.sqlite())
 
 	def test_config_writes_are_lf_on_every_os(self):  # the Agents panel's Save (set_tools) rewrites unblockd.json (CORE-87)
 		Store(self.src).set_tools(["claim_next", "complete"], {})

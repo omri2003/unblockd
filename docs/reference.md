@@ -543,7 +543,7 @@ python -m unblockd.cli detach-image UI-12 drawer-light-1400.3f2a5c0e9b1d7a64.web
   EXIF data such as a phone photo's location. Without Pillow files are kept exactly as uploaded.
 - **Where**: see the `media` setting. Folder boards keep them in the git-ignored runtime folder by default (about 6 screenshots
   per UI ticket would otherwise grow every clone); database boards keep them like attachments (database or bucket).
-  `migrate` does not copy images. Deleting a ticket deletes its images.
+  `migrate` copies them under the same names, so evidence pairs still resolve after a move. Deleting a ticket deletes its images.
 - **Served** at `GET /api/b/<board>/tickets/<id>/media/<name>` with the type read from the bytes again, `X-Content-Type-Options: nosniff`,
   `Content-Security-Policy: default-src 'none'; ...; sandbox`, `Content-Disposition: inline` and a private one-day cache when asked by its
   full name (which never means other bytes; by label: revalidated). Same token as the rest of `/api`.
@@ -914,7 +914,7 @@ python -m unblockd.cli migrate --from tickets --to "sqlite:///unblockd.db#demo"
 python -m unblockd.cli migrate --from "sqlite:///unblockd.db#demo" --to other/tickets
 ```
 
-It copies the settings, every ticket exactly as stored (ids, `rev`, notes, results), attachments and the history,
+It copies the settings, every ticket exactly as stored (ids, `rev`, notes, results), attachments, images and the history,
 then reads it all back and compares. Live claims are not copied: workers claim again (a ticket that was `doing` shows
 as orphaned until someone moves it). Settings that point at repo files (`skills` paths, `mcp` docs) can't move into a
 database yet: the command says so before it writes anything.

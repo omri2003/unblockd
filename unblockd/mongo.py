@@ -437,9 +437,11 @@ class MongoBackend:
 			self.db.ub_docs.update_one({"board": self.board, "name": name}, {"$set": {"d": doc}}, upsert=True, session=self._s)
 
 	# ---------- a whole board at once (migrate) ----------
-	def bulk_load(self, cfg: dict | None, tickets: list[dict], files: list[tuple], events: list[dict]) -> None:
+	def bulk_load(self, cfg: dict | None, tickets: list[dict], files: list[tuple], events: list[dict], media: list[tuple] = ()) -> None:
 		"""Write a board into this EMPTY one under the board lock with batched inserts (no transaction: a long copy would pass
-		the server's transaction time limit; migrate checks the result). The lock is renewed between batches."""
+		the server's transaction time limit; migrate checks the result). The lock is renewed between batches. Images go in as
+		ub_files documents named media/<name>, like media_put (CORE-110)."""
+		files = [*files, *((i, MEDIA + n, d) for i, n, d in media)]
 		from pymongo import ReturnDocument  # noqa: PLC0415
 		token = self._acquire()
 
