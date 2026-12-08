@@ -977,7 +977,7 @@ changes where NEW files go: each file remembers where it was written, so turning
 Deleting a file deletes its object (a bucket that refuses keeps the file); deleting a ticket or board deletes its objects,
 and one that can't be deleted then is named on stderr instead of blocking the delete. A move (`migrate`) copies the bytes
 into the target. A MongoDB board without a bucket keeps at most 15 MB per file (one document); `attachment_max_mb`
-(default 10) applies to every board. compose has no MinIO service: CI runs `quay.io/minio/minio` for the bucket test.
+(default 10) applies to every board. compose has no bucket service: CI runs SeaweedFS (`chrislusf/seaweedfs server -s3`, one configured key) for the bucket test.
 
 **Load**: `python -m tests.load` (20,000 tickets, 200 agents; numbers in docs/internals.md "Why files, not a database").
 

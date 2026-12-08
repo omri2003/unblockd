@@ -91,8 +91,8 @@ services:
       interval: 5s
       retries: 30
     restart: unless-stopped
-  # No MinIO service: attachments in an S3-compatible bucket (CORE-35) need only an s3:// connector (docs/reference.md
-  # "Attachments"); CI starts quay.io/minio/minio for its test (minio/minio is no longer pullable anonymously from Docker Hub).
+  # No bucket service: attachments in an S3-compatible bucket (CORE-35) need only an s3:// connector (docs/reference.md
+  # "Attachments"); CI starts SeaweedFS (chrislusf/seaweedfs, server -s3) for its test (MinIO's images are no longer pullable anonymously).
 
 volumes:
   unblockd-data:

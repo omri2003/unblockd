@@ -2,7 +2,7 @@
 
 Signing is checked against AWS's own published Signature Version 4 examples; the bucket path runs against a small fake S3
 server (stdlib, below) that checks every request's signature and payload hash, on a SQLite board (and MongoDB when
-UNBLOCKD_TEST_MONGO is set). UNBLOCKD_TEST_S3 = a real S3-compatible endpoint (CI: MinIO) as
+UNBLOCKD_TEST_MONGO is set). UNBLOCKD_TEST_S3 = a real S3-compatible endpoint (CI: SeaweedFS) as
 s3+http://ACCESS:SECRET@host:port/bucket runs the same round trip against it."""
 import base64
 import contextlib
@@ -255,7 +255,7 @@ class MongoBucketTest(_Board, unittest.TestCase):
 		return bytes(self.s.backend.db.ub_files.find_one({"board": self.s.backend.board, "id": tid, "name": name})["data"])
 
 
-@unittest.skipUnless(CRYPTO and REAL, "set UNBLOCKD_TEST_S3 to s3+http://ACCESS:SECRET@host:port/bucket (CI: MinIO)")
+@unittest.skipUnless(CRYPTO and REAL, "set UNBLOCKD_TEST_S3 to s3+http://ACCESS:SECRET@host:port/bucket (CI: SeaweedFS)")
 class RealBucketTest(unittest.TestCase):
 	def test_round_trip(self):
 		with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, mock.patch.dict(
@@ -267,6 +267,9 @@ class RealBucketTest(unittest.TestCase):
 			b = s3.Bucket(REAL)
 			b._request("PUT")  # create the bucket (already there: refused, which is fine)
 			b.check()
+			wrong = re.sub(r"^([^:]+://[^:@/]+:)[^@]*@", r"\1not-the-secret@", REAL)  # the server checks keys (CI configures one identity)
+			with self.assertRaisesRegex(TicketError, r"checking the bucket failed: .*set-password"):
+				s3.Bucket(wrong).check()
 			sysdb.add_connector("files", REAL)
 			s = Store("sqlite:///" + (Path(d) / "b.db").as_posix() + "#pay")
 			s.create({"title": "pay"}, prefix="PAY")
