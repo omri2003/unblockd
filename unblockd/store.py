@@ -64,6 +64,9 @@ DEFAULT_CONFIG = {
 	# CORE-35: None = attachments live with the board (a folder board: tickets/files/<ID>/; a database board: in its database).
 	# {"s3": "<connector>"} (database boards only) = new files go to that S3-compatible bucket (a connector in the system database, s3.py)
 	"attachments": None,
+	# CORE-96 (database boards only): an absolute folder on the server holding the project's code. Read only for the form's file and
+	# touches suggestions, the Docs view's suggestions and the Map's dead paths; docs and notes stay in the database, nothing is written there
+	"repo_folder": None,
 	# What a new ticket must look like. None = anything goes. Agents are refused (every problem listed), humans get `warnings`.
 	"schema": None,  # {"prefixes": {"FOG": "fog + explored map"}, "required": ["done_when"], "tags": ["bug"], "body_template": "## Why\n"}
 	# "open" (default): agents create ready tickets; "propose": a ticket created by an agent is a proposal (not claimable) until a human accepts it
@@ -382,6 +385,14 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 		if tickets_dir is not None:
 			raise TicketError(f"{CONFIG_FILE}: attachments: a folder board keeps its files in tickets/files/<ID>/ (committed with the code); "
 			                  "a bucket is for boards in a database")
+	rf = cfg["repo_folder"]
+	if rf is not None:
+		if not (isinstance(rf, str) and rf.strip() and "\x00" not in rf and (rf.startswith("/") or os.path.isabs(rf))):
+			raise TicketError(f"{CONFIG_FILE}: repo_folder must be null or an absolute folder on the server, like \"/projects/pay\" "
+			                  "(the project's code: used for file and touches suggestions only)")
+		if tickets_dir is not None:
+			raise TicketError(f"{CONFIG_FILE}: repo_folder: a folder board already reads its own repo (the folder holding tickets/); "
+			                  "repo_folder is for boards in a database")
 	if not cfg["owners"] or not all(isinstance(o, dict) and o.get("name") for o in cfg["owners"]):
 		raise TicketError(f"{CONFIG_FILE}: owners must be a non-empty list of {{\"name\", \"kind\"}}")
 	for pl in cfg["pillars"]:
@@ -857,6 +868,10 @@ class Store:
 		if isinstance(at, dict) and isinstance(at.get("s3"), str) and self.dir is None:  # the bucket connector must exist (CORE-35)
 			from . import s3  # noqa: PLC0415
 			s3.bucket(at["s3"])
+		rf = changes.get("repo_folder")
+		if isinstance(rf, str) and self.dir is None and (rf.startswith("/") or os.path.isabs(rf)) and not os.path.isdir(rf):  # CORE-96: checked when set, not on every read
+			raise TicketError(f"repo_folder {rf!r} is not a folder on the server (in Docker: a mounted volume, e.g. /projects/<name>): "
+			                  "nothing was changed")
 		def put(base: dict, keys) -> dict:
 			out = dict(base)
 			for k in keys:

@@ -204,3 +204,77 @@ class FolderBoardTest(unittest.TestCase):
 
 if __name__ == "__main__":
 	unittest.main()
+
+
+class LinkedFolderTest(unittest.TestCase):
+	"""CORE-96: a database board may link a repo folder on the server (repo_folder), read only for file and touches suggestions,
+	the Docs view's suggestions and the Map's dead paths; docs and notes stay in the database and nothing is written there."""
+
+	def setUp(self):
+		tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+		self.addCleanup(tmp.cleanup)
+		self.addCleanup(sql.disconnect)
+		self.tmp = Path(tmp.name)
+		self.code = self.tmp / "code"
+		(self.code / "unblockd").mkdir(parents=True)
+		(self.code / "unblockd" / "web.py").write_text("print('web')\n", encoding="utf-8")
+		(self.code / "unblockd" / "store.py").write_text("print('store')\n", encoding="utf-8")
+		(self.code / "README.md").write_text("# Readme\n\nunblockd/web.py serves it.\n", encoding="utf-8")
+		(self.code / ".git").mkdir()
+		(self.code / ".git" / "HEAD").write_text("ref\n", encoding="utf-8")
+		self.s = Store("sqlite:///" + (self.tmp / "b.db").as_posix() + "#pay")
+		self.addCleanup(lambda: mirror.forget(self.s.backend))
+		kn._REPO.clear()
+		self.addCleanup(kn._REPO.clear)
+
+	def snapshot(self) -> dict:
+		return {p.relative_to(self.code).as_posix(): p.read_bytes() for p in self.code.rglob("*") if p.is_file()}
+
+	def test_setting_it_is_checked(self):
+		with self.assertRaisesRegex(TicketError, "not a folder on the server"):
+			self.s.update_board({"repo_folder": str(self.tmp / "nope")})
+		with self.assertRaisesRegex(TicketError, "absolute folder"):
+			self.s.update_board({"repo_folder": "relative/path"})
+		self.assertEqual(self.s.update_board({"repo_folder": str(self.code)})["changed"], ["repo_folder"])
+		self.assertIsNotNone(kn.linked(self.s))
+		self.s.update_board({"repo_folder": None})
+		self.assertIsNone(kn.linked(self.s))
+
+	def test_a_folder_board_refuses_it(self):
+		t = self.tmp / "proj" / "tickets"
+		t.mkdir(parents=True)
+		with self.assertRaisesRegex(TicketError, "repo_folder is for boards in a database"):
+			Store(t).update_board({"repo_folder": str(self.code)})
+
+	def test_the_folder_feeds_the_suggestions_and_nothing_is_written(self):
+		before = self.snapshot()
+		self.assertEqual(kn.repo_files(self.s)["files"], [])  # not linked yet: code is unknown
+		kn.write_doc(self.s, "docs/api.md", "# API\n\n## Routes\n\nAll of it lives in web.py and unblockd/web.py.\n")
+		self.s.update_board({"repo_folder": str(self.code)})
+		got = kn.repo_files(self.s)
+		self.assertEqual(got["files"], ["README.md", "docs/api.md", "unblockd/store.py", "unblockd/web.py"])  # dot-folders skipped
+		self.assertEqual((got["docs"], got["linked"]), (["docs/api.md"], True))  # the form's docs picker offers stored docs only
+		# touches suggestions name the linked code (a bare file name only one file has counts)
+		t = self.s.create({"title": "change store.py and unblockd/web.py"}, prefix="PAY")
+		self.assertEqual(t["suggested_touches"], ["unblockd/store.py", "unblockd/web.py"])
+		# the Docs view's suggestions: stored docs scored on the linked code's names; README.md (code folder) is never offered
+		u = self.s.create({"title": "route", "touches": ["unblockd/web.py"]}, prefix="PAY")
+		self.assertEqual([x["path"] for x in kn.graph(self.s)["suggest"][u["id"]]], ["docs/api.md"])
+		# a docs entry must be a stored doc: the linked README.md is not one, and context() does not read it
+		self.assertEqual([c["kind"] for c in kn.check_docs(self.s, ["README.md", "docs/"])], ["missing"])
+		with self.assertRaisesRegex(TicketError, "no file README.md"):
+			kn.read_doc(self.s, "README.md")
+		# the Map's dead paths are checked against the linked code
+		kn.add_component(self.s, "web", "Web", paths=["unblockd/web.py", "gone/*.py"])
+		self.assertEqual(kn.architecture(self.s)["problems"]["dead_paths"], [{"key": "web", "glob": "gone/*.py"}])
+		kn.write_doc(self.s, "README.md", "# Stored readme\n")  # a stored doc may share a path with a linked file: it goes to the database
+		self.assertEqual(self.s.backend.repo_read(["README.md"]), {"README.md": b"# Stored readme\n"})
+		self.assertEqual(self.snapshot(), before)  # nothing written to the linked folder
+
+	def test_a_folder_gone_since_reads_as_no_link(self):
+		self.s.update_board({"repo_folder": str(self.code)})
+		gone = self.tmp / "moved"
+		self.code.rename(gone)
+		self.assertIsNone(kn.linked(self.s))
+		self.assertEqual(kn.repo_files(self.s), {"files": [], "truncated": False})
+		self.assertEqual(kn.architecture(self.s)["problems"]["dead_paths"], [])

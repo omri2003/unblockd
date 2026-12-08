@@ -88,16 +88,25 @@ SKIP_DIRS = {"node_modules", "__pycache__"}  # plus every dot-folder (.git, .ven
 LIST_MAX = 3000  # repo_files cap
 
 
-def repo_files(store) -> dict:
-	"""{files: [project-relative paths], truncated}: what the ticket form suggests for `docs` / `touches`.
-	Never leaves the project root (symlinks and junctions are not followed or listed); skips dot-folders, node_modules and the tickets folder.
-	One os.scandir per folder and DirEntry's own type bits, no stat or resolve() per entry (CORE-62: 2-4 s on a bind mount)."""
-	if root(store) is None:
-		return {"files": [], "truncated": False}
-	base, out = root(store), []
-	skip = os.path.normcase(str(store.dir.resolve())) if store.dir is not None else None
+def linked(store) -> Path | None:
+	"""A database board's linked repo folder (board setting repo_folder, CORE-96): the project's code on the server, read ONLY for
+	file and touches suggestions, the Docs view's suggestions and the Map's dead paths. Docs and architecture notes stay in the
+	database (root() is their mirror) and nothing is ever written here. None = no link (or the folder is gone now: nothing to read)."""
+	f = store.config.get("repo_folder")
+	if not f or not _mirrored(store):
+		return None
+	p = Path(f)
+	return p.resolve() if p.is_dir() else None
 
-	def walk(d: str, rel: str) -> bool:  # files of d, then each sub-folder, both sorted (the order os.walk gave); True = cap reached
+
+def _walk(base: Path, skip: str | None) -> tuple[list[str], bool]:
+	"""The files under base, project-relative, and whether LIST_MAX cut them. Files of a folder, then each sub-folder, both sorted
+	(the order os.walk gave). Never leaves base (symlinks and junctions are not followed or listed); skips dot-folders, SKIP_DIRS and
+	`skip` (the board's own tickets folder). One os.scandir per folder and DirEntry's own type bits, no stat or resolve() per entry
+	(CORE-62: 2-4 s on a bind mount)."""
+	out: list[str] = []
+
+	def walk(d: str, rel: str) -> bool:  # True = cap reached
 		try:
 			with os.scandir(d) as it:
 				entries = sorted(it, key=lambda e: e.name)
@@ -119,26 +128,46 @@ def repo_files(store) -> dict:
 			return True
 		return any(walk(e.path, rel + e.name + "/") for e in dirs)
 
-	if walk(str(base), ""):
-		return {"files": out[:LIST_MAX], "truncated": True}
-	return {"files": out, "truncated": False}
+	cut = walk(str(base), "")
+	return out[:LIST_MAX], cut
+
+
+def repo_files(store, docs_only: bool = False) -> dict:
+	"""{files: [project-relative paths], truncated}: what the ticket form suggests for `docs` / `touches`.
+	Never leaves the project root; skips dot-folders, node_modules and the tickets folder (_walk).
+	A database board with a linked repo folder (CORE-96): `files` = its stored docs and the linked folder's files together (sorted),
+	plus `docs` = the stored docs alone (what a ticket's `docs` can name: context() reads only those) and `linked: true`.
+	docs_only = the stored docs alone (check_docs: a docs entry must match a doc, not code)."""
+	base = root(store)
+	if base is None:
+		return {"files": [], "truncated": False}
+	skip = os.path.normcase(str(store.dir.resolve())) if store.dir is not None else None
+	files, cut = _walk(base, skip)
+	link = None if docs_only else linked(store)
+	if link is None:
+		return {"files": files, "truncated": cut}
+	code, cut2 = _walk(link, None)
+	both = sorted(set(files) | set(code))
+	return {"files": both[:LIST_MAX], "truncated": cut or cut2 or len(both) > LIST_MAX, "docs": files, "linked": True}
 
 
 REPO_TTL = 30.0  # seconds repo_index() reuses one repo_files() walk (CORE-78: create / update read it on every call)
-_REPO: dict[str, tuple[float, dict]] = {}  # project root -> (when walked, index)
+_REPO: dict[tuple, tuple[float, dict]] = {}  # (project root, linked folder or None) -> (when walked, index)
 
 
-def repo_index(store) -> dict | None:
+def repo_index(store, docs_only: bool = False) -> dict | None:
 	"""{files: set, names: {file name: [paths]}, dirs: set ("a/b/"), truncated} from repo_files(), reused for REPO_TTL seconds per
-	project (a file added since may not be named yet: a suggestion lags, nothing breaks). None = no repo (a database board)."""
+	project (a file added since may not be named yet: a suggestion lags, nothing breaks). None = no repo. A database board's linked
+	repo folder counts (touches name code), unless docs_only (check_docs: docs come from the database alone)."""
 	base = root(store)
 	if base is None:
 		return None
-	key, now = str(base), time.monotonic()
+	link = None if docs_only else linked(store)
+	key, now = (str(base), str(link) if link else None), time.monotonic()
 	hit = _REPO.get(key)
 	if hit and now - hit[0] < REPO_TTL:
 		return hit[1]
-	got = repo_files(store)
+	got = repo_files(store, docs_only)
 	names: dict[str, list[str]] = {}
 	for f in got["files"]:
 		names.setdefault(f.rsplit("/", 1)[-1], []).append(f)
@@ -203,7 +232,7 @@ def check_docs(store, docs: list[str]) -> list[dict]:
 			out.append({"path": d, "kind": "outside", "error": str(e)})
 			continue
 		if glob or p.is_dir():
-			idx = repo_index(store)
+			idx = repo_index(store, docs_only=True)
 			if glob:
 				pat = entry.strip().replace("\\", "/").lstrip("/")
 				hits = [f for f in idx["files"] if fnmatch.fnmatch(f, pat) or fnmatch.fnmatch(f, pat.replace("**/", ""))]
@@ -991,7 +1020,8 @@ def architecture(store) -> dict:
 	{todo, pending, doing, review} (effective status); plus `ticket_map` {open id: [keys]} and `problems`:
 	no_contract [{from, to}] (edge with no text), dead_paths [{key, glob}] (matches no file), broken_links,
 	cross [{ticket, components}] (open tickets on >= 2 components: blast radius)."""
-	arch, base = components(store), root(store)
+	arch = components(store)
+	code = linked(store) if _mirrored(store) else root(store)  # a database board's code = its linked repo folder, if any (CORE-94, CORE-96)
 	comps = {c["key"]: c | {"tickets": [], "counts": dict.fromkeys(("todo", "pending", "doing", "review"), 0)} for c in arch["components"]}
 	tmap, cross = {}, []
 	for t in store.list() if arch["components"] else []:
@@ -1007,7 +1037,7 @@ def architecture(store) -> dict:
 	return {**arch, "components": list(comps.values()), "ticket_map": tmap,
 	        "problems": {"no_contract": [{"from": e["from"], "to": e["to"]} for e in arch["edges"] if not e["text"]],
 	                     "dead_paths": [{"key": c["key"], "glob": g} for c in arch["components"] for g in c["paths"]
-	                               if not _mirrored(store) and not _has_file(base, g)],  # a database board has no code to match (CORE-94)
+	                               if code is not None and not _has_file(code, g)],
 	                     "broken_links": arch["broken_links"], "cross": cross}}
 
 
@@ -1470,12 +1500,14 @@ def suggest(store, no_docs: list[str], tickets: list[dict], rules: list[dict], b
 	heading, would only ever send a path: never offered. A ticket with no such doc gets at most WEAK_MAX `weak: true` matches
 	instead (a doc that fits, scoring > 0 but under SUGGEST_MIN, folders-only docs included), best first, so the human sees the
 	closest thing and why it is weak. Never a doc the board sends to everyone, one over MAX_FILE bytes or one in the tickets
-	folder; looks at <= SUGGEST_FILES docs, reading one only when its stamp changed (_IDX, CORE-67). No repo (a database board): {}.
+	folder; looks at <= SUGGEST_FILES docs, reading one only when its stamp changed (_IDX, CORE-67). A database board offers its stored docs,
+	matched against its stored docs and its linked repo folder's files (CORE-96). No repo: {}.
 	{ticket: [{path, size, score, why: [{touch, kind, name, where, count}], too_big?, outline?, sections?, weak?}]}. Read-only;
 	the UI adds one with a PATCH of `docs`."""
 	if root(store) is None:
 		return {}
-	files = repo_files(store)["files"]
+	got = repo_files(store)
+	files = got["files"]  # a database board's linked repo folder (CORE-96) names the code its touches point at
 	unique = {}
 	for rel in files:
 		n = rel.rpartition("/")[2]
@@ -1489,7 +1521,7 @@ def suggest(store, no_docs: list[str], tickets: list[dict], rules: list[dict], b
 		return {}
 	board = set(next((r["docs"] for r in rules if r["via"] == "board"), []))
 	base, texts = root(store), {}
-	for rel in files:
+	for rel in got.get("docs", files):  # only a doc the ticket's `docs` can name: on a database board, a stored one
 		if len(texts) >= SUGGEST_FILES:
 			break
 		if rel in board or Path(rel).suffix.lower() not in (".md", ".txt") or rel.startswith("tickets/"):

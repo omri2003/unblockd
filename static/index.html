@@ -1204,7 +1204,7 @@ const pickHtml=(id,sel,o={})=>`<div class="pick" id="${id}" data-skip="${esc(o.s
 let FILES={b:null,files:[],truncated:false};
 const dirsOf=fs=>[...new Set(fs.flatMap(f=>f.split('/').slice(0,-1).map((_,i,a)=>a.slice(0,i+1).join('/')+'/')))].sort();
 const SUG={
-  docs:()=>{const f=FILES.files.filter(x=>/\.(md|txt)$/i.test(x));return [...dirsOf(f),...f];}, // docs and the folders holding them
+  docs:()=>{const f=(FILES.docs||FILES.files).filter(x=>/\.(md|txt)$/i.test(x));return [...dirsOf(f),...f];}, // docs and the folders holding them (a database board with a linked repo folder: its stored docs only, CORE-96)
   touches:()=>[...dirsOf(FILES.files),...FILES.files],
   tags:()=>[...new Set([...(CFG.agents||[]).map(a=>'agent:'+a.name),...(CFG.schema?.tags||[]),...T.flatMap(t=>t.tags||[])])].sort()};
 async function loadFiles(){const b=curBoard();if(FILES.b===b)return;try{FILES={b,...await jf(API+'/files')};}catch{return;}
