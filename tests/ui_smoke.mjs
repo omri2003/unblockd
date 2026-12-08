@@ -404,9 +404,12 @@ try {
 		ok(await page.evaluate(() => /unblockd/.test(document.title) && !!document.querySelector('link[rel=icon]')), `[${tag}] title / favicon missing`);
 		await noOverflow('board');
 		const dgExtra = Array.from({ length: 7 }, (_, i) => JSON.parse(cli('create', '--prefix', 'SM', '--title', `digest filler ${i + 1}`, '--json', '{"pillar":"API"}').toString()).id); // UI-82: a New section past 6 rows, so it has "+N more"; deleted after the digest checks
-		if (w > 600) { // API-25: the first visit in this browser shows the last 24 hours (it used to start empty); This week starts on the board's week_start
-			await page.waitForFunction(() => document.querySelector('#digest [data-dgsince="24h"]')?.getAttribute('aria-pressed') === 'true' && !document.getElementById('digest').hidden, null, { timeout: 5000 }).catch(() => ok(false, `[${tag}] API-25: a first visit should show the digest for the last 24 h`));
-			ok(/^Since Monday 00:00/.test(await page.getAttribute('#digest [data-dgsince="week"]', 'title')), `[${tag}] API-25: This week says where the week starts`);
+		if (w > 600) { // API-25: the first visit in this browser shows the last 24 hours (it used to start empty); This week starts on the board's week_start. A fresh context: this page has reloaded since its first visit
+			const fc = await browser.newContext({ viewport: { width: w, height: 900 }, colorScheme: theme }), fp = await fc.newPage();
+			await fp.goto(page.url().split('#')[0]); await fp.waitForSelector('.card', { state: 'attached' });
+			await fp.waitForFunction(() => document.querySelector('#digest [data-dgsince="24h"]')?.getAttribute('aria-pressed') === 'true' && !document.getElementById('digest').hidden, null, { timeout: 5000 }).catch(() => ok(false, `[${tag}] API-25: a first visit should show the digest for the last 24 h`));
+			ok(/^Since Monday 00:00/.test(await fp.getAttribute('#digest [data-dgsince="week"]', 'title')), `[${tag}] API-25: This week says where the week starts`);
+			await fc.close();
 		}
 		await page.evaluate(() => { const k = Object.keys(localStorage).find((x) => x.startsWith('unblockd.lastSeen.')); localStorage.setItem(k, JSON.stringify('2020-01-01T00:00:00Z')); }); // digest: expand/collapse runs the grid-rows transition
 		await page.reload(); await page.waitForSelector('.card', { state: 'attached' });
