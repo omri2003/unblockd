@@ -38,7 +38,12 @@
         "html"
       ],
       "model": "sonnet",
-      "instructions": "Match the existing design tokens; screenshot before and after."
+      "instructions": "Match the existing design tokens. Finish with before / after screenshot pairs (complete evidence: 1400 light, 1400 dark, 390 wide), each image named by what it shows, like drawer-light-1400.png; no HTML page.",
+      "evidence_views": [
+        "light-1400",
+        "dark-1400",
+        "light-390"
+      ]
     },
     {
       "name": "backend",

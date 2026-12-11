@@ -85,7 +85,7 @@ Map: an agent on one component gets the contracts of the parts it touches.
 | **Profile** | An agent type in the board config: tags/pillars, model, instructions. `work_plan` groups ready tickets per profile. |
 | **Claim, lease, heartbeat** | `claim_next` gives a worker one ticket and sets it to `doing`. With no `heartbeat` for `lease_minutes` (15) the claim expires and the ticket returns to todo. |
 | **done_when** | Short acceptance criteria, shown first in the worker's context. |
-| **review** | Optional gate (`"review": true`): an agent's `complete` lands in `review`; a human moves it to done. |
+| **review** | The review gate (`"review": true`, on for boards made with `create_board`): an agent's `complete` lands in `review`; you approve it; work with an open PR or branch then waits for the merge, which moves it to done. |
 | **ask_human / Parked** | A decision only a human can make: the claim ends and the ticket waits in Needs you until you answer. A `waiting_on` you type yourself is *Parked*: never listed there. |
 
 ## Configuring agents

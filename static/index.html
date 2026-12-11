@@ -138,7 +138,7 @@ a.btn{display:inline-block;text-decoration:none}
 .nttl{flex:1 1 18ch;min-width:0;background:none;border:0;padding:0;text-align:left;cursor:pointer;font-weight:600;overflow-wrap:anywhere}
 .nttl::after{content:'';display:inline-block;width:.38em;height:.38em;margin:0 0 .15em .55em;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);opacity:.5}
 .nttl[aria-expanded=true]::after{transform:rotate(-135deg);margin-bottom:-.05em}
-.nd-bl{font-size:.78rem;color:var(--muted)} .why.park{color:var(--muted)}
+.nd-bl{font-size:.78rem;color:var(--muted)} .why.park{color:var(--muted)} .why.onyou{color:var(--plum)} /* UI-99: waits for your review / merge, not for work */
 .nd-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;font-size:.9rem} .nd-h time,.nd-age{color:var(--muted);font-size:.8rem;margin-left:auto}
 .rq{color:var(--amber)} form.edit .rq-l.rqe :is(input,select,textarea,.ddb){border-color:var(--amber)} /* not .empty: that is the empty-state box (dashed, centred) */
 .nb{font-size:.72rem;font-weight:800;border:1px solid currentColor;border-radius:3px;padding:0 5px;color:var(--slate)} .nb.r{color:var(--plum)} .nb.s{color:var(--amber)}
@@ -159,6 +159,13 @@ a.btn{display:inline-block;text-decoration:none}
 .nr.open .nd-f textarea{flex-basis:100%;order:-1;background:var(--surface)}
 .prl{display:inline-flex;flex-wrap:wrap;align-items:center;gap:0 6px;margin:4px 0 6px;padding:2px 10px;border:1px solid var(--line);border-radius:99px;font-size:.8rem;font-weight:700;background:var(--surface);text-decoration:none} .prl:hover{border-color:var(--ink)} .prl svg{flex:none} .prl .s{font-weight:600;color:var(--muted)} .prl .s.m{color:var(--plum)} .prl .s.bad{color:var(--cinnabar)} .prl.bad{border-color:var(--cinnabar)} /* UI-111: a result's PR, under its summary */
 .rbox{border:1px solid var(--line);border-left:3px solid var(--plum);border-radius:6px;padding:6px 10px;margin:8px 0} .rbox p{margin:0 0 4px;overflow-wrap:anywhere} .rbox ul{margin:0 0 4px;padding-left:1.2em} .rbox li{overflow-wrap:anywhere} .rbox a{color:var(--jade)} .rbox h5{margin:4px 0 2px;font-size:.75rem;font-weight:600;color:var(--muted)}
+.evl{display:grid;gap:14px;margin:6px 0 8px} .evp{margin:0;display:grid;gap:6px;min-width:0} .evp .evseg{justify-self:start} .evp .evseg .chip{padding:3px 12px}
+.evp [data-evside][aria-pressed="true"]{--ind:var(--surface);color:var(--ink);font-weight:600} .evp .ind{box-shadow:var(--sh1)} .evnew{font-size:.78rem;color:var(--muted);font-weight:600}
+.evimg{display:block;border-radius:var(--r);overflow:hidden;background:var(--sunk);box-shadow:var(--sh1);line-height:0} .evimg img{display:block;width:100%;height:auto;max-height:420px;object-fit:contain;object-position:top center} .evimg img[hidden]{display:none}
+.evp figcaption{font-size:.86rem;overflow-wrap:anywhere} .evmiss{display:block;padding:10px 12px;font-size:.82rem;line-height:1.35;color:var(--muted);overflow-wrap:anywhere}
+.evth{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 8px;padding:0;list-style:none} .evth li{width:112px;min-width:0} .evth a{display:block;border-radius:var(--r);overflow:hidden;background:var(--sunk);box-shadow:var(--sh1);line-height:0}
+.evimg{text-decoration:none} .evth span.evgone{white-space:normal;text-overflow:clip;margin:0;color:var(--muted)} .evth .evgone{width:112px;height:72px;box-sizing:border-box;padding:6px 8px;font-size:.68rem;line-height:1.25;overflow:hidden;border-radius:var(--r);background:var(--sunk)} .evth img{display:block;width:112px;height:72px;object-fit:cover;object-position:top left} .evth span{display:block;margin-top:3px;font-size:.72rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rbox .rplain{font-size:.95rem;margin:2px 0 6px} .rbox details.rtech>summary{cursor:pointer;font-size:.78rem;font-weight:600;color:var(--muted);margin:2px 0} /* AI-77 */
 .rbox .usg{display:flex;flex-wrap:wrap;gap:0 .35em;font-variant-numeric:tabular-nums;font-size:.88rem} .rbox .usg i{font-style:normal;color:var(--muted)} .rbox .usg-s{font-size:.78rem;color:var(--muted)}
 .rsum{margin:2px 0 6px} .rsum ul,.rsum ol{margin:0 0 4px} .rsum.fold{max-height:9.6em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 55%,transparent);mask-image:linear-gradient(#000 55%,transparent)} .rbox .rmore{margin:0 0 6px} .rbox .rnv{margin:4px 0 6px;padding:4px 8px;border-left:3px solid var(--amber);background:var(--amber-soft);border-radius:4px} .rnv b{color:var(--amber)} /* UI-79 */
 /* digest rows (UI-55, design C "Outcome rows"): every row is a flattened ticket. ONE grid for the whole list (subgrid), so
@@ -1572,8 +1579,9 @@ const agBadge=c=>{const n=agProf(c);return n?`<span class="agi" style="--agb:var
 function card(t){
   const s=t.effective_status; let why='';
   const onp=BV.mode==='paths'&&!BV.M.has(t.id),dm=BV.mode==='dim'&&!BV.M.has(t.id),fu=foldUi(t);
-  if(s==='pending') why=t.proposed_by?`<span class="why park">Proposal by ${esc(t.proposed_by)}</span>`:t.open_blockers.length?`<span class="why">${LOCK}Blocked by ${esc(t.open_blockers.join(', '))}</span>`:t.waiting_on?(t.asked_by?`<span class="why">${esc(t.asked_by)} asks</span>`:`<span class="why park">Parked: ${esc(t.waiting_on)}</span>`):'';
+  if(s==='pending') why=t.proposed_by?`<span class="why park">Proposal by ${esc(t.proposed_by)}</span>`:t.open_blockers.length?(revOf(t)?`<span class="why onyou">${esc(blkTxt(t))}</span>`:`<span class="why">${LOCK}${esc(blkTxt(t))}</span>`):t.waiting_on?(t.asked_by?`<span class="why">${esc(t.asked_by)} asks</span>`:`<span class="why park">Parked: ${esc(t.waiting_on)}</span>`):'';
   else if(s==='doing'&&t.open_blockers.length) why=`<span class="why">Needs ${esc(t.open_blockers.join(', '))}</span>`;
+  else if(apv(t)) why=apvWhy(t);
   else if(partsDone(t)) why=`<span class="why pdn">✓ All ${t.progress.total} parts done · close it?</span>`; // UI-101: the drawer has the Close it button
   const openBlocks=t.unblocks||0;
   const meta=[t.pillar?`<span>${esc(pname(t.pillar))}</span>`:'',openBlocks&&s!=='done'?`<span class="unb" title="${openBlocks} open ticket${openBlocks>1?'s':''} wait${openBlocks>1?'':'s'} on this one, directly or down the chain">${ULOCK}${openBlocks} waiting on it</span>`:'', // UI-110 (owner pick: design D)
@@ -1608,6 +1616,14 @@ async function bulk(field,val){ // ONE request for the whole selection (PATCH ti
 }
 document.addEventListener('change',e=>{const f=e.target.dataset?.bulk,v=e.target.value.trim();if(f&&v)bulk(f,v);});
 const SKEY={'1':'todo','2':'doing','3':'review','4':'done',x:'done'}; // UI-7: status keys (the drawer's status buttons name them)
+const apv=t=>t.status==='review'&&!!t.result?.approved_by&&!!t.result?.merge; // CORE-102: approved, waiting for its PR / branch to merge (still review: dependents wait)
+const mergeTxt=m=>{const p=/\/pull\/(\d+)/.exec(m?.pr||'')||/\/-\/merge_requests\/(\d+)/.exec(m?.pr||'');return m?.pr?(p?(p[0].includes('pull')?'PR #':'MR !')+p[1]:m.pr):(m?.branches||[]).length===1?'branch '+m.branches[0].name:'branches '+(m?.branches||[]).map(b=>b.name).join(', ');}; // as store._merge_text
+const revOf=t=>{ // UI-99: every open blocker sits in Review = the next step is a person's: {rev: not approved yet, mrg: approved, waiting for its merge}; null = real blockers
+  const ob=t.open_blockers||[], bs=ob.map(i=>BY.get(i)); if(!ob.length||(t.missing_blockers||[]).length||bs.some(b=>!b||b.status!=='review')) return null;
+  return {rev:bs.filter(b=>!apv(b)).map(b=>b.id),mrg:bs.filter(apv).map(b=>b.id)};
+};
+const blkTxt=t=>{const r=revOf(t); return !r?'Blocked by '+t.open_blockers.join(', '):r.rev.length?'Waits for your review of '+r.rev.join(', '):'Waits for '+r.mrg.join(', ')+' to merge';};
+const apvWhy=t=>`<span class="why park" title="${esc('Approved by '+t.result.approved_by+'; moves to Done when '+mergeTxt(t.result.merge)+' is merged')}">Approved, waiting for merge</span>`;
 const mvMenu=t=>`<details class="mv"><summary aria-label="Move ${esc(t.id)} to another column">Move to ▸</summary><div class="mvm">${COLS.filter(([k])=>k!==(onBr(t).length?'doing':t.status)&&k!=='pending').map(([k,n])=>`<button type="button" data-moveto="${k}" data-id="${esc(t.id)}">${n}</button>`).join('')}</div></details>`;
 const ord=t=>[t.pillar?PILLARS.indexOf(t.pillar):9, prioIdx(t.priority)];
 function cmp(a,b){const x=ord(a),y=ord(b);for(let i=0;i<x.length;i++)if(x[i]!==y[i])return x[i]-y[i];return 0;}
@@ -1618,11 +1634,12 @@ const ago=iso=>{const s=Math.max(0,(Date.now()-Date.parse(iso))/1000);return s<6
 // the default since) and the rows it dismissed one by one. Fetched on load, on a since pick and when the tickets change; clock times only.
 const LSK=()=>'unblockd.lastSeen.'+(BOARD||'default'); let DG=null, dgOpen=false; // DG = the digest reply {since, sections, counts}
 let dgSince=null, dgQ=null, dgSeen=null, dgPicked=false, dgTok=0; // the range (seen|24h|mon), the ISO it asked for, the last visit read on load, a range picked by hand, the newest request
-const dgMon=()=>{const d=new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()-(d.getDay()+6)%7); return d;}; // this week's Monday 00:00, the viewer's time
-const dgFrom=k=>k==='seen'?dgSeen:k==='mon'?dgMon().toISOString():new Date(Date.now()-864e5).toISOString();
+const WDAY={sunday:0,monday:1,saturday:6}; // API-25: the board's week_start, as Date.getDay()
+const dgWeek=()=>{const d=new Date(),s=WDAY[CFG.week_start]??1; d.setHours(0,0,0,0); d.setDate(d.getDate()-(d.getDay()-s+7)%7); return d;}; // this week's first day (the board's week_start) 00:00, the viewer's time
+const dgFrom=k=>k==='seen'?dgSeen:k==='week'?dgWeek().toISOString():new Date(Date.now()-864e5).toISOString();
 async function loadDigest(pick){
   if(pick){dgSince=pick; dgPicked=true; dgQ=dgFrom(pick); dgMore.clear();}
-  else if(!dgSince){dgSeen=store.get(LSK(),null); dgSince='seen'; dgQ=dgSeen; if(!dgSeen) store.set(LSK(),new Date().toISOString());} // first visit in this browser: start counting now, show nothing (as before API-7)
+  else if(!dgSince){dgSeen=store.get(LSK(),null); dgSince=dgSeen?'seen':'24h'; dgQ=dgSeen||dgFrom('24h'); if(!dgSeen) store.set(LSK(),new Date().toISOString());} // first visit in this browser: the last 24 hours (API-25; it used to show nothing), and start counting visits now
   if(!dgQ) return; // dismissed: nothing until the next visit
   const tok=++dgTok, a=API;
   try{const d=await jf(API+'/digest?since='+encodeURIComponent(dgQ)); if(tok!==dgTok||a!==API||!dgQ) return; DG=d;}catch{return;}
@@ -1632,7 +1649,7 @@ async function loadDigest(pick){
 // Each row reads as a ticket (UI-55, design C): status tile, pillar spine, seal, id, title, byline, and ONE outcome line under the title.
 const DGS=[['rev','●','Ready for review'],['stk','⚠','Stuck'],['fin','✓','Finished'],['sta','▶','In progress'],['new','＋','New']];
 const DGK={review:'rev',stuck:'stk',finished:'fin',in_progress:'sta',new:'new'}, DGW={rev:['review'],stk:['todo'],fin:['done'],sta:['doing'],new:['todo']}; // server key -> code; the statuses a row may still have (UI-68, UI-69)
-const DGR=[['seen','Last visit'],['24h','24 h'],['mon','Since Mon']];
+const DGR=()=>[['seen','Last visit'],['24h','24 h'],['week','This week']]; // This week starts on the board's week_start (API-25)
 const DGH=()=>'unblockd.dgHide.'+(BOARD||'default'); // rows dismissed one by one or a section at a time: {id: ts of the event dismissed}; newer activity on that ticket brings it back
 const dgHid=(id,ts)=>{const h=store.get(DGH(),{})[id]; return !!h&&h>=ts;};
 function dgHide(rows,what){ // rows = [{e,t}]; Undo puts the old map back
@@ -1664,7 +1681,7 @@ function renderDigest(){
   el.classList.toggle('open',dgOpen); // the body is always in the DOM; the class runs the grid-rows transition (nextPaint's trick)
   const d=new Date(DG.since), sameDay=d.toDateString()===new Date().toDateString();
   const since=sameDay?hm(d):d.toLocaleDateString([],{weekday:'short',day:'numeric',month:'short'})+' '+hm(d);
-  const rng=`<span class="segc dg-since" role="group" aria-label="Show what happened since">${chipsHtml(DGR,dgSince,'dgsince')}</span>`;
+  const rng=`<span class="segc dg-since" role="group" aria-label="Show what happened since">${chipsHtml(DGR(),dgSince,'dgsince').replace('data-dgsince="week"',`data-dgsince="week" title="Since ${esc((w=>w[0].toUpperCase()+w.slice(1))(CFG.week_start||'monday'))} 00:00 (the board's week_start)"`)}</span>`;
   const head=`<h2>While you were away</h2>${rng}<span class="since">since ${esc(since)}</span>${gs.length?'':'<span class="dg-none">Nothing happened on this board in that time.</span>'}${gs.map(([c,i,n,r])=>`<span class="dg-n ${c}"><i aria-hidden="true">${i}</i>${r.length} ${n.toLowerCase()}${(u=>u?`, <b class="dg-u">${u} without a summary</b>`:'')(c==='fin'?r.filter(x=>x.t.unreported).length:0)}</span>`).join('')}`; // UI-79: hand-closed tickets (CORE-68) counted
   const body=`<div class="dg-body"><div><div class="dg-grid">`+gs.map(([c,i,n,r])=>{const all=dgMore.has(c)||r.length<=DG_CAP+1, shown=all?r:r.slice(0,DG_CAP), shut=dgShut.has(c);
      return `<h3 class="dg-g ${c}"><i class="dg-tile ${c}" aria-hidden="true">${i}</i>${n} <span class="n">${r.length}</span><button type="button" class="btn ghost sm dg-gx" data-dghidesec="${c}" aria-label="Dismiss all ${r.length} ${esc(n.toLowerCase())}">${r.length>1?'Dismiss all':'Dismiss'}</button><button type="button" class="ib dg-sx" data-dgsec="${c}" aria-expanded="${!shut}" aria-label="${shut?'Show':'Hide'} ${esc(n.toLowerCase())}" title="${shut?'Show':'Hide'} ${esc(n.toLowerCase())}"><i class="chev" aria-hidden="true"></i></button></h3>${shut?'':`<ul class="dg-l" aria-label="${esc(n)}">${shown.map(x=>dgRow(c,i,n,x)).join('')}</ul>${all?'':`<button type="button" class="dg-more" data-dgmore="${c}">+${r.length-DG_CAP} more</button>`}`}`;}).join('')+`</div></div></div>`;
@@ -1689,7 +1706,7 @@ const lateFor=(bd,id)=>NEEDS.find(g=>g.id===bd)?.items.find(i=>i.id===id)?.late|
 const lateHtml=(late,by,h='h4')=>late.length?`<div class="late"><${h}>${late.length===1?'A note':late.length+' notes'} after ${by?esc(by)+' finished':'it was done'}</${h}><ul class="nn">${late.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(ntime(n.at))}</time>${n.unread?' <span class="hint">· came before it finished, never read by the agent</span>':''}${noteHtml(n)}</li>`).join('')}</ul></div>`:'';
 const lateLine=(late,by)=>late.length?`<p class="nd-q lt"><b>${late.length===1?'A note':late.length+' notes'} after ${by?esc(by)+' finished':'it was done'}:</b> ${esc(late[late.length-1].by)}: ${esc(late[late.length-1].text)}</p>`:'';
 // UI-88: a collapsed review row says what was done before its Approve button: summary's first line, the NOT verified part, files + PR
-const revLine=i=>{const r=i.result;if(!r)return '';const [main,nv]=splitNV(r.summary),first=(main.split('\n').map(l=>l.replace(/^[\s#>*-]+/,'').trim()).find(Boolean)||'');
+const revLine=i=>{const r=i.result;if(!r)return '';const [main,nv]=splitNV(r.summary),first=r.plain||(main.split('\n').map(l=>l.replace(/^[\s#>*-]+/,'').trim()).find(Boolean)||'');
   const n=(r.files||[]).length,meta=[n&&`${n} file${n>1?'s':''}`,prPill(prRef(r.refs),i.pr)] /* the drawer's PR / MR pill, with the sync's state and checks when known */.filter(Boolean).join(' · ');
   return first||nv||meta?`<div class="nd-rs">${first?`<p class="nd-q">${r.by?`<b>${esc(r.by)}:</b> `:''}${inline(first)}</p>`:''}${nv?`<p class="rnv"><b>NOT verified:</b> ${inline(nv)}</p>`:''}${meta?`<p class="nd-rm">${meta}</p>`:''}</div>`:'';};
 const lateBtns=(late,B)=>`<button type="button" class="btn sm" data-reopen ${B} title="Back to To do: the next worker gets the note (a person's note is pinned)">Reopen</button><button type="button" class="btn ghost sm" data-dismissnotes="${late.map(n=>n.n).join(',')}" ${B} title="Nothing to do: stop listing this note">Dismiss</button>`;
@@ -1865,7 +1882,13 @@ async function submitNeeds(f){ // panel + drawer forms: POST <board>/tickets/<id
   catch(er){ toast(er.message,{err:1}); }
 }
 async function approveTicket(bd,id){ // POST approve (records who); Undo = one PATCH back to review, which drops the approver
-  try{ await jf(`/api/b/${bd}/tickets/${id}/approve`,'POST',by()); await refreshAfter(bd); toast(`Approved: ${id}`,{undo:()=>nPatch(bd,id,{status:'review'},{status:'done'},`${id} back in review`)}); }
+  try{ const t=await jf(`/api/b/${bd}/tickets/${id}/approve`,'POST',by()); await refreshAfter(bd);
+    if(apv(t)) return toast(`Approved: ${id}. It moves to Done when ${mergeTxt(t.result.merge)} is merged.`,{undo:()=>unapprove(bd,id)}); // CORE-102: approved is not done
+    toast(`Approved: ${id}`,{undo:()=>nPatch(bd,id,{status:'review'},{status:'done'},`${id} back in review`)}); }
+  catch(er){ toast(er.message,{err:1}); }
+}
+async function unapprove(bd,id){ // withdraw an approval that still waits for its merge: back in Needs you
+  try{ await jf(`/api/b/${bd}/tickets/${id}/approve`,'POST',{undo:true,...by()}); await refreshAfter(bd); if(openId===id&&!$('drawer').hidden) showTicket(id,true); toast(`${id}: approval withdrawn, back in review`); }
   catch(er){ toast(er.message,{err:1}); }
 }
 async function dismissNotes(bd,id,ns,undo){ // a person read the late notes and nothing needs doing; Undo lists them again
@@ -1905,8 +1928,11 @@ const whoLine=(r,done)=>{ // "Done by backend-1 for Omri · approved by Dana"; m
 // a trailing "NOT verified: ..." is its own warning line (what the person should check)
 const RMORE=new Set(), RFOLD=600;
 const splitNV=s=>{s=String(s||''); const m=[...s.matchAll(/(^|[\s.;(])NOT verified\s*:\s*/gi)].pop(); return m?[s.slice(0,m.index+m[1].length).trim().replace(/[;,(]$/,'').trim(),s.slice(m.index+m[0].length).trim()]:[s.trim(),''];};
+const RTECH=new Set(); // AI-77: results whose Technical part was opened (by|at), so the 4 s poll keeps it open
 const sumHtml=r=>{if(!r.summary) return ''; const [main,nv]=splitNV(r.summary),k=(r.by||'')+'|'+(r.at||''),long=main.length>RFOLD,open=RMORE.has(k);
-  return `${main?`<div class="rsum${long&&!open?' fold':''}">${bodyHtml(main)}</div>${long?`<button type="button" class="btn ghost sm rmore" data-rmore="${esc(k)}" aria-expanded="${open}">${open?'Show less':'Show more'}</button>`:''}`:''}${nv?`<p class="rnv"><b>NOT verified:</b> ${md(nv)}</p>`:''}`;};
+  const body=main?`<div class="rsum${long&&!open?' fold':''}">${bodyHtml(main)}</div>${long?`<button type="button" class="btn ghost sm rmore" data-rmore="${esc(k)}" aria-expanded="${open}">${open?'Show less':'Show more'}</button>`:''}`:'', nvh=nv?`<p class="rnv"><b>NOT verified:</b> ${md(nv)}</p>`:'';
+  return r.plain?`<p class="rplain">${md(r.plain)}</p>${body?`<details class="rtech" data-rk="${esc(k)}"${RTECH.has(k)?' open':''}><summary>Technical</summary>${body}</details>`:''}${nvh}`:body+nvh;}; // AI-77: the owner's plain words first, the summary folded; NOT verified stays in sight; old results: the summary as before
+document.addEventListener('toggle',e=>{const d=e.target; if(d.matches?.('details.rtech')) d.open?RTECH.add(d.dataset.rk):RTECH.delete(d.dataset.rk);},true);
 const sameAsResult=(n,r)=>n.kind==='complete'&&!!r?.summary&&n.text===r.summary; // the complete note repeats the summary the Result box already shows
 document.addEventListener('click',e=>{const b=e.target.closest?.('[data-rmore]'); if(!b) return; const k=b.dataset.rmore,on=!RMORE.has(k); on?RMORE.add(k):RMORE.delete(k);
   b.previousElementSibling?.classList.toggle('fold',!on); b.textContent=on?'Show less':'Show more'; b.setAttribute('aria-expanded',on);});
@@ -1940,7 +1966,38 @@ const fileLink=refs=>{ // the best ref a file can be shown at: a PR (its diff), 
   if(m=find(/^(https:\/\/[^/\s]+\/[^\s?#]+?)\/-\/(?:commit|tree)\/([^\s?#]+?)\/?(?:[?#]|$)/)) return {how:`the file at ${m[2].length>=40?m[2].slice(0,7):m[2]}`,href:f=>`${m[1]}/-/blob/${m[2]}/${encPath(f)}`}; // GitLab-style /-/commit/<sha> or /-/tree/<branch>
   return null;};
 const fileLi=(f,L)=>!L||!f||/[*?[\]]|^\/|(^|\/)\.\.(\/|$)|^[a-z]+:/i.test(f)?`<li><code>${esc(f)}</code></li>`:`<li><a class="rfile" href="${esc(L.href(f))}" target="_blank" rel="noopener" title="${esc(`Open ${L.how}`)}"><code>${esc(f)}</code></a></li>`; // globs, absolute or odd paths stay plain
-const resultHtml=(r,done,pr)=>!r?'':(P=>`<div class="rbox">${sumHtml(r)}${prPill(P,pr)}${(w=>w.main||w.muted?`<p class="hint">${esc(w.main)}${w.muted?`${w.main?' ':''}<span>(${w.muted})</span>`:''}</p>`:'')(whoLine(r,done))}${r.files?.length?(L=>`<h5>Files changed</h5><ul>${r.files.map(f=>fileLi(f,L)).join('')}</ul>`)(fileLink(r.refs)):''}${(R=>R.length?`<h5>References</h5><ul>${R.map(x=>/^https?:\/\//.test(x)?`<li><a href="${esc(x)}" target="_blank" rel="noopener">${esc(x)}</a></li>`:`<li><code>${esc(x)}</code></li>`).join('')}</ul>`:'')((r.refs||[]).filter(x=>x!==P?.ref))}${r.handoff?`<h5>Handoff</h5><p>${md(r.handoff)}</p>`:''}${usageHtml(r.usage)}<span class="hint">${esc(r.by||'')} ${esc(r.at?hm(new Date(r.at)):'')}</span></div>`)(prRef(r.refs));
+// Evidence pairs (UI-98): result.evidence = [{before?, after, caption}], images on the ticket (CORE-101, AI-72),
+// served from tickets/<id>/media/<name>. One pair = a Before / After segmented control ON the pair and both images stacked (the hidden one preloaded, so the switch
+// is instant); the image links to itself full size. The side picked is kept per pair for the session (EVS), so the 4 s poll never flips it back.
+const EVS=new Map(); // `${board}/${ticket}/${i}` -> 'before' | 'after' (default after: what the work looks like now)
+const mediaUrl=(bd,tid,name)=>`/api/b/${encodeURIComponent(bd)}/tickets/${encodeURIComponent(tid)}/media/${encodeURIComponent(name)}`;
+const evImg=(bd,tid,name,side,cap,on)=>`<img data-ev="${side}" data-name="${esc(name)}" src="${esc(mediaUrl(bd,tid,name))}" alt="${esc((side==='before'?'Before: ':'After: ')+cap)}" loading="lazy"${on?'':' hidden'}>`;
+function evPair(bd,tid,p,i){
+  const key=`${bd}/${tid}/${i}`,side=p.before?EVS.get(key)||'after':'after';
+  const seg=p.before?`<div class="segc evseg" role="group" aria-label="Show before or after, pair ${i+1}" data-pk="${esc(key)}">${chipsHtml([['before','Before'],['after','After']],side,'evside')}</div>`:'<span class="evnew">New: nothing before it</span>';
+  return `<figure class="evp" data-evkey="${esc(key)}">${seg}<a class="evimg" href="${esc(mediaUrl(bd,tid,p[side]))}" target="_blank" rel="noopener" title="Open full size">${p.before?evImg(bd,tid,p.before,'before',p.caption,side==='before'):''}${evImg(bd,tid,p.after,'after',p.caption,side==='after')}</a><figcaption>${inline(p.caption)}</figcaption></figure>`;
+}
+const evHtml=(bd,tid,ev)=>(ev||[]).length?`<h5>Before / after</h5><div class="evl">${ev.map((p,i)=>evPair(bd,tid,p,i)).join('')}</div>`:'';
+function evSide(b){ // a pair's Before / After button: swap which image shows (no re-render), remember it, slide the pill
+  const f=b.closest('.evp'),side=b.dataset.evside; EVS.set(f.dataset.evkey,side);
+  f.querySelectorAll('[data-evside]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+  f.querySelectorAll('[data-ev]').forEach(el=>{el.hidden=el.dataset.ev!==side; if(!el.hidden&&el.src) f.querySelector('.evimg').href=el.src;}); // a missing image is a .evmiss span with the same data-ev
+  slidePill(b.parentNode);
+}
+// The ticket's images as thumbnails (UI-98): GET tickets/<id>/media once per drawer open (IMGS); the ones a pair already shows are left out
+const IMGS=new Map(); // `${board}/${ticket}` -> [{name, label, path}]
+const thumbsHtml=(bd,t)=>{const used=new Set((t.result?.evidence||[]).flatMap(p=>[p.before,p.after])),xs=(IMGS.get(bd+'/'+t.id)||[]).filter(m=>!used.has(m.name));
+  return xs.length?`<h3>Images <span class="n">${xs.length}</span></h3><ul class="evth">${xs.map(m=>m.missing?`<li><span class="evmiss evgone" title="${esc(m.name+': stored on '+m.missing)}">Stored on ${esc(m.missing)}, not here</span><span>${esc(m.label)}</span></li>`:`<li><a href="${esc(mediaUrl(bd,t.id,m.name))}" target="_blank" rel="noopener" title="${esc(m.label)}: open full size"><img data-ev="thumb" data-name="${esc(m.name)}" src="${esc(mediaUrl(bd,t.id,m.name))}" alt="${esc(m.label)}" loading="lazy"></a><span>${esc(m.label)}</span></li>`).join('')}</ul>`:'';};
+async function loadImgs(bd,id){ // the drawer asks once per open; the block fills in place when the answer comes (nothing is shown before it: no empty state)
+  try{ const r=await jf(`/api/b/${encodeURIComponent(bd)}/tickets/${encodeURIComponent(id)}/media`); IMGS.set(bd+'/'+id,r.images||[]); }catch{ return; }
+  const el=$('dImgs'),t=BY.get(id); if(el&&openId===id&&t&&curBoard()===bd) el.innerHTML=thumbsHtml(bd,t);
+  for(const x of document.querySelectorAll('#drawer .evp .evmiss[data-name]')){const m=(IMGS.get(bd+'/'+id)||[]).find(m=>m.name===x.dataset.name); if(m?.missing) x.textContent=`Stored on ${m.missing}, not here: ${m.name}`;} // a pair image that failed before the listing came
+}
+document.addEventListener('error',e=>{const im=e.target; if(!(im instanceof HTMLImageElement)||!im.dataset.ev||im.dataset.miss) return; // a missing image says so, never a broken picture
+  im.dataset.miss='1'; const s=document.createElement('span'), rec=[...IMGS.values()].flat().find(m=>m.name===im.dataset.name); s.className='evmiss';
+  s.textContent=rec?.missing?`Stored on ${rec.missing}, not here: ${im.dataset.name}`:`Image not on this server: ${im.dataset.name}`; // CORE-104: the ticket records where each image lives
+  s.hidden=im.hidden; s.dataset.ev=im.dataset.ev; s.dataset.name=im.dataset.name; im.replaceWith(s);},true);
+const resultHtml=(r,done,pr,ctx)=>!r?'':(P=>`<div class="rbox">${sumHtml(r)}${ctx?evHtml(ctx[0],ctx[1],r.evidence):''}${prPill(P,pr)}${(w=>w.main||w.muted?`<p class="hint">${esc(w.main)}${w.muted?`${w.main?' ':''}<span>(${w.muted})</span>`:''}</p>`:'')(whoLine(r,done))}${r.files?.length?(L=>`<h5>Files changed</h5><ul>${r.files.map(f=>fileLi(f,L)).join('')}</ul>`)(fileLink(r.refs)):''}${(R=>R.length?`<h5>References</h5><ul>${R.map(x=>/^https?:\/\//.test(x)?`<li><a href="${esc(x)}" target="_blank" rel="noopener">${esc(x)}</a></li>`:`<li><code>${esc(x)}</code></li>`).join('')}</ul>`:'')((r.refs||[]).filter(x=>x!==P?.ref))}${r.handoff?`<h5>Handoff</h5><p>${md(r.handoff)}</p>`:''}${usageHtml(r.usage)}<span class="hint">${esc(r.by||'')} ${esc(r.at?hm(new Date(r.at)):'')}</span></div>`)(prRef(r.refs));
 // Agent stats (#apanel): fetched when the panel opens or the range changes, never on the 4 s poll. One row per profile.
 let AP={days:store.get('agentDays',7),ev:null,err:'',tab:pickOf(store.get('agentTab','stats'),['stats','tools'],'stats'),tl:null,draft:null,terr:'',more:false,pf:null}, apTok=0;
 const profOf=a=>(CFG.agents||[]).map(p=>p.name).filter(p=>a===p||a.startsWith(p+'-')).sort((x,y)=>y.length-x.length)[0]||'Not in a profile';
@@ -2017,7 +2074,7 @@ function toolsHtml(){
 // routing: t.agent, t.also_matches); the editor's live preview asks the server (POST profiles/preview), so routing has one source
 const PF_TPL={ // starter templates: tags to match, words that pick a board's pillar by key or name, and instructions to edit
   backend:{tags:['backend','api','server'],kw:['backend','api','server','core'],i:'Work on server code, storage and APIs. Read the code a change touches before editing it. Run the test suite before complete and name the files you changed. Keep APIs backward compatible unless the ticket says otherwise.'},
-  frontend:{tags:['frontend','ui','css'],kw:['frontend','ui','web','ux'],i:'Work on the user interface. Check light and dark themes and a phone-width screen before complete. Keep the look consistent with what is there; attach a screenshot path to the result.'},
+  frontend:{tags:['frontend','ui','css'],kw:['frontend','ui','web','ux'],i:'Work on the user interface. Check light and dark themes and a phone-width screen before complete. Keep the look consistent with what is there. Finish with before / after screenshot pairs (complete evidence: 1400 light, 1400 dark, 390 wide), each image named by what it shows, like drawer-light-1400.png; no HTML page.'},
   researcher:{tags:['research','spike','question'],kw:['research'],i:'Answer the question the ticket asks; do not change product code. Name your sources and say how sure you are. Put the answer in complete (summary) and any follow-up work as new tickets.'},
   'game-developer':{tags:['game','gameplay','level'],kw:['game','gameplay','combat','level'],i:'Work on gameplay code and content. Play-test the change in the engine (or its tests) before complete, and say what you checked and what you could not.'},
   'docs-writer':{tags:['docs','documentation'],kw:['docs','doc','documentation'],i:'Write and fix documentation. Every command you write down must have been run. Keep it short and in plain words; say in complete which pages changed.'},
@@ -2258,8 +2315,8 @@ function clearFilters(){
   for(const k of['pillar','comp','ms','owner','parent'])store.set(k,'ALL'); store.set('mine',false);
   if(state.view==='graph'){state.dep='ALL';store.set('dep','ALL');} store.set('prio',[]); setQ(''); renderBar(); render();
 }
-const WSEC=[['On you','an agent asked you a question'],['On other work','waiting for another ticket to finish'],['Parked','set aside by hand, with a note']]; // Waiting column sections, same order of reasons as the card's reason line
-const wsec=t=>t.proposed_by?0:t.open_blockers.length||(t.missing_blockers||[]).length?1:t.waiting_on&&t.asked_by?0:2;
+const WSEC=[['On you','an agent asked you a question, or it waits for work you review or merge'],['On other work','waiting for another ticket to finish'],['Parked','set aside by hand, with a note']]; // Waiting column sections, same order of reasons as the card's reason line
+const wsec=t=>t.proposed_by||revOf(t)?0:t.open_blockers.length||(t.missing_blockers||[]).length?1:t.waiting_on&&t.asked_by?0:2;
 const grpOf=()=>state.group==='component'&&!(CFG.architecture&&(COMPS().length||!MV.data))?'none':state.group;
 const gKeys=(g,t)=>g==='component'?(tcomps(t).length?tcomps(t):['']):[(g==='pillar'?t.pillar:g==='milestone'?msOf(t):g==='parent'?t.parent:t.agent)||''];
 const gName=(g,k)=>!k?{pillar:'No '+CFG.pillar_label.toLowerCase(),component:'No component',milestone:'Unscheduled',parent:'No parent',agent:'Unrouted'}[g]:g==='pillar'?pname(k):g==='component'?ctitle(k):g==='milestone'?mtitle(k):g==='parent'?k+(BY.get(k)?' '+BY.get(k).title:''):k;
@@ -2274,8 +2331,9 @@ function lanes(ts,col){ // Group by: a small heading per pillar / component / pa
 // ---------- list layout (UI-49): one line per ticket, sections by status, or by the Group by key ----------
 function lwhy(t){ // the card's reason line, as plain words
   const s=t.effective_status;
-  if(s==='pending') return t.proposed_by?'Proposal by '+t.proposed_by:t.open_blockers.length?'Blocked by '+t.open_blockers.join(', '):t.waiting_on?(t.asked_by?'Question from '+t.asked_by:'Parked: '+t.waiting_on):'';
+  if(s==='pending') return t.proposed_by?'Proposal by '+t.proposed_by:t.open_blockers.length?blkTxt(t):t.waiting_on?(t.asked_by?'Question from '+t.asked_by:'Parked: '+t.waiting_on):'';
   if(t.claim) return t.claim.agent+(t.claim.principal?' for '+t.claim.principal:'');
+  if(apv(t)) return 'Approved, waiting for '+mergeTxt(t.result.merge)+' to merge';
   if(onBr(t).length) return 'On branch '+onBr(t)[0].name;
   if(s==='done') return t.unreported?'Finished without a summary':''; // CORE-83: the List layout carries the Done card's mark
   return t.unblocks?'Unblocks '+t.unblocks:'';
@@ -2459,8 +2517,9 @@ function glHtml(g,h='h4'){ return (g||[]).length?`<${h}>Guidelines</${h}><ul cla
 function showTicket(id,refresh){
   const t=BY.get(id); if(!t) return; openId=id; editing=false; if(SPLIT&&SPLIT!==id) SPLIT=null;
   if(location.hash!=='#'+id) history.replaceState(null,'','#'+id);
+  if(!refresh) loadImgs(curBoard(),id); // UI-98: the ticket's images, once per open (the poll re-renders from IMGS)
   const s=t.effective_status,DB=`data-board="${esc(curBoard())}" data-id="${esc(t.id)}"`;
-  const why=s==='pending'?(t.proposed_by?`Proposal by ${t.proposed_by}`:t.open_blockers.length?`Blocked by ${t.open_blockers.join(', ')}`:t.waiting_on?(t.asked_by?`${t.asked_by} asks`:`Parked: ${t.waiting_on}`):''):onBr(t).length?`On branch ${onBr(t)[0].name}, not claimed here`:'';
+  const why=s==='pending'?(t.proposed_by?`Proposal by ${t.proposed_by}`:t.open_blockers.length?blkTxt(t):t.waiting_on?(t.asked_by?`${t.asked_by} asks`:`Parked: ${t.waiting_on}`):''):apv(t)?`Approved by ${t.result.approved_by}, waiting for ${mergeTxt(t.result.merge)} to merge`:onBr(t).length?`On branch ${onBr(t)[0].name}, not claimed here`:'';
   const ms=mentions(t), dw=((t.done_when||[]).length?`<h3>Done when</h3><ul class="dw">${t.done_when.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>`:'')+glHtml(t.guidelines,'h3');
   const par=t.parent&&BY.get(t.parent), noBody=!String(t.body||'').trim(),
   dm=[ // structured Details (UI-51): one label / value row per field that is set
@@ -2487,7 +2546,8 @@ function showTicket(id,refresh){
     ${t.waiting_on&&!t.asked_by?`<h3>Parked</h3><p class="nd-q">${esc(t.waiting_on)}</p><button type="button" class="btn sm" data-resume="${esc(t.id)}">Clear / resume</button>`:''}
     ${t.waiting_on&&t.asked_by?qsHtml(t):''}
     ${t.status==='done'&&lateFor(curBoard(),t.id).length?`${lateHtml(lateFor(curBoard(),t.id),'','h3')}<div class="nd-f">${lateBtns(lateFor(curBoard(),t.id),DB)}</div>`:''}
-    ${t.status==='review'?`${lateHtml(lateFor(curBoard(),t.id),t.result?.by||'the agent','h3')}<h3>Result, for review</h3>${resultHtml(t.result,0,NEEDS.find(g=>g.id===curBoard())?.items.find(i=>i.id===t.id)?.pr)||'<p class="none">No result recorded.</p>'}${dw}${reviewForm('r:'+curBoard()+'/'+t.id,DB,'textarea')}`:t.status==='done'&&t.result?`<h3>Result</h3>${resultHtml(t.result,1)}${dw}`:t.status==='done'&&t.unreported?`<h3>Result</h3><div class="rbox unrep"><p class="rnv"><b>Finished without a summary.</b> It was moved to Done by hand, so nothing says what changed or how it was checked. Add that for whoever reads this next.</p><form class="nd-f" data-nform="report" ${DB}>${draftField('rp:'+curBoard()+'/'+t.id,'','What changed, and how it was checked…','textarea')}<button class="btn sm" type="submit">Add summary</button></form></div>${dw}`:pcueHtml(t)+dw}
+    ${t.status==='review'?`${lateHtml(lateFor(curBoard(),t.id),t.result?.by||'the agent','h3')}<h3>Result, for review</h3>${resultHtml(t.result,0,NEEDS.find(g=>g.id===curBoard())?.items.find(i=>i.id===t.id)?.pr,[curBoard(),t.id])||'<p class="none">No result recorded.</p>'}${dw}${apv(t)?`<p class="hint apvw">Approved by ${esc(t.result.approved_by)}. It moves to Done when ${esc(mergeTxt(t.result.merge))} is merged; until then the tickets it blocks wait. <button type="button" class="btn ghost sm" data-unapprove ${DB}>Withdraw approval</button></p>`:reviewForm('r:'+curBoard()+'/'+t.id,DB,'textarea')}`:t.status==='done'&&t.result?`<h3>Result</h3>${resultHtml(t.result,1,null,[curBoard(),t.id])}${dw}`:t.status==='done'&&t.unreported?`<h3>Result</h3><div class="rbox unrep"><p class="rnv"><b>Finished without a summary.</b> It was moved to Done by hand, so nothing says what changed or how it was checked. Add that for whoever reads this next.</p><form class="nd-f" data-nform="report" ${DB}>${draftField('rp:'+curBoard()+'/'+t.id,'','What changed, and how it was checked…','textarea')}<button class="btn sm" type="submit">Add summary</button></form></div>${dw}`:pcueHtml(t)+dw}
+    <div id="dImgs">${thumbsHtml(curBoard(),t)}</div>
     ${noBody?'':`<h3>Details</h3><div class="body">${bodyHtml(t.body)}</div>`}${emptyRow(t,noBody)}
     ${t.waiting_on&&t.asked_by?'':qsHtml(t)}${notesHtml(t)}
     ${partsHtml(t)}
@@ -2690,6 +2750,8 @@ document.addEventListener('click',async e=>{
   if(g('[data-split]')){closeMenus();SPLIT=openId;SPLITD={text:'',seq:false};showTicket(openId,true);$('sp-t')?.focus();$('splitForm')?.scrollIntoView({block:'nearest'});return;}
   if(b=g('[data-accept]')){acceptTicket(b.dataset.board,b.dataset.id);return;}
   if(b=g('[data-approve]')){approveTicket(b.dataset.board,b.dataset.id);return;}
+  if(b=g('[data-unapprove]')){unapprove(b.dataset.board,b.dataset.id);return;}
+  if(b=g('[data-evside]')){evSide(b);return;}
   if(b=g('[data-clearneeds]')){const old=(NEEDS.find(x=>x.id===b.dataset.board)?.items.find(x=>x.id===b.dataset.id)||{}).needs||[];nPatch(b.dataset.board,b.dataset.id,{needs:[]},{needs:old},`${b.dataset.id}: missing tool cleared`);return;}
   if(b=g('[data-reopen]')){nPatch(b.dataset.board,b.dataset.id,{status:'todo'},{status:'done'},`${b.dataset.id} reopened: back in To do, the note goes to the next worker`);return;}
   if(b=g('[data-dismissnotes]')){dismissNotes(b.dataset.board,b.dataset.id,b.dataset.dismissnotes.split(',').map(Number));return;}

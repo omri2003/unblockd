@@ -411,6 +411,13 @@ try {
 		ok(await page.evaluate(() => /unblockd/.test(document.title) && !!document.querySelector('link[rel=icon]')), `[${tag}] title / favicon missing`);
 		await noOverflow('board');
 		const dgExtra = Array.from({ length: 7 }, (_, i) => JSON.parse(cli('create', '--prefix', 'SM', '--title', `digest filler ${i + 1}`, '--json', '{"pillar":"API"}').toString()).id); // UI-82: a New section past 6 rows, so it has "+N more"; deleted after the digest checks
+		if (w > 600) { // API-25: the first visit in this browser shows the last 24 hours (it used to start empty); This week starts on the board's week_start. A fresh context: this page has reloaded since its first visit
+			const fc = await browser.newContext({ viewport: { width: w, height: 900 }, colorScheme: theme }), fp = await fc.newPage();
+			await fp.goto(page.url().split('#')[0]); await fp.waitForSelector('.card', { state: 'attached' });
+			await fp.waitForFunction(() => document.querySelector('#digest [data-dgsince="24h"]')?.getAttribute('aria-pressed') === 'true' && !document.getElementById('digest').hidden, null, { timeout: 5000 }).catch(() => ok(false, `[${tag}] API-25: a first visit should show the digest for the last 24 h`));
+			ok(/^Since Monday 00:00/.test(await fp.getAttribute('#digest [data-dgsince="week"]', 'title')), `[${tag}] API-25: This week says where the week starts`);
+			await fc.close();
+		}
 		await page.evaluate(() => { const k = Object.keys(localStorage).find((x) => x.startsWith('unblockd.lastSeen.')); localStorage.setItem(k, JSON.stringify('2020-01-01T00:00:00Z')); }); // digest: expand/collapse runs the grid-rows transition
 		await page.reload(); await page.waitForSelector('.card', { state: 'attached' });
 		await visible('#digest [data-dgtoggle]', 'digest bar');
@@ -465,13 +472,13 @@ try {
 		}
 		{ // API-7: the server groups the digest (GET digest?since=); the bar's window chips ask it again; an empty window picked by hand keeps the bar
 			const pressed = () => page.$$eval('#digest .dg-since [data-dgsince]', (bs) => bs.map((b) => b.dataset.dgsince + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')).join());
-			ok((await pressed()) === 'seen*,24h,mon', `[${tag}] digest window chips: want Last visit pressed, got ${await pressed()}`);
+			ok((await pressed()) === 'seen*,24h,week', `[${tag}] digest window chips: want Last visit pressed, got ${await pressed()}`);
 			const asked = []; const onD = (r) => /\/digest\?since=/.test(r.url()) && asked.push(r.url()); page.on('request', onD);
 			const rows0 = (await page.$$('#digest .dg-r')).length;
-			await page.click('#digest [data-dgsince="mon"]');
-			await page.waitForFunction(() => document.querySelector('#digest [data-dgsince="mon"]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 3000 }).catch(() => ok(false, `[${tag}] Since Mon did not press`));
-			ok(asked.length === 1 && !isNaN(Date.parse(new URL(asked[0]).searchParams.get('since'))), `[${tag}] Since Mon should ask digest?since=<ISO> once: ${asked}`);
-			ok((await page.$$('#digest .dg-r')).length > 0, `[${tag}] Since Mon shows no rows (it had ${rows0} since 2020)`);
+			await page.click('#digest [data-dgsince="week"]');
+			await page.waitForFunction(() => document.querySelector('#digest [data-dgsince="week"]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 3000 }).catch(() => ok(false, `[${tag}] This week did not press`));
+			ok(asked.length === 1 && !isNaN(Date.parse(new URL(asked[0]).searchParams.get('since'))), `[${tag}] This week should ask digest?since=<ISO> once: ${asked}`);
+			ok((await page.$$('#digest .dg-r')).length > 0, `[${tag}] This week shows no rows (it had ${rows0} since 2020)`);
 			await page.route('**/digest?*', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ since: new Date().toISOString(), truncated: false, sections: [], counts: {} }) }));
 			await page.click('#digest [data-dgsince="24h"]');
 			await page.waitForSelector('#digest .dg-none', { timeout: 3000 }).catch(() => ok(false, `[${tag}] an empty window picked by hand should keep the bar and say so`));
@@ -629,7 +636,8 @@ try {
 		}
 
 		if (w >= 1100) { // one header row: the first column starts near the top of the page
-			const top = await page.evaluate(() => document.querySelector('.col').getBoundingClientRect().top + scrollY);
+			const top = await page.evaluate(() => { const d = document.getElementById('digest'), cs = getComputedStyle(d); // API-25: a first visit to a board shows its digest bar; the header is what is measured
+				return document.querySelector('.col').getBoundingClientRect().top + scrollY - (d.hidden ? 0 : d.getBoundingClientRect().height + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom)); });
 			ok(top < 200, `[${tag}] header should be one row, the first column starts at ${top}px`);
 		}
 		await page.click('[data-view="graph"]');
@@ -1428,7 +1436,9 @@ try {
 		await page.fill(`${rrow} textarea`, '');
 		await page.click(`${rrow} [data-approve]`);
 		await page.waitForFunction((k) => !document.querySelector(`#npList .nr[data-key="${k}"]`), `${boardId}/${rid}`);
-		ok(await page.locator('.col.done .card:has-text("review me")').count(), `[${tag}] approved ticket should be in Done`);
+		await page.waitForFunction(() => /Approved, waiting for merge/.test(document.querySelector('.col.review .card')?.textContent || ''), null, { timeout: 8000 }).catch(() => ok(false, `[${tag}] CORE-102: approved work with an unmerged PR (pull/1) should stay in Review, "Approved, waiting for merge"`));
+		cli('update', rid, '--json', '{"status":"done"}'); await refresh(); // the merge, as the GitHub sync would do it
+		await page.waitForFunction(() => [...document.querySelectorAll('.col.done .card')].some((c) => c.textContent.includes('review me')), null, { timeout: 8000 }).catch(() => ok(false, `[${tag}] approved ticket should be in Done once merged`));
 		{ // UI-79: a done ticket opens on its outcome: Result (summary first, folded past ~600 chars, NOT verified as its own line) above Details
 			const fid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'finished with a long summary', '--json', '{"owner":"Claude","body":"The brief."}')).id;
 			cli('claim', '--agent', 'backend-1', '--id', fid);
@@ -1501,6 +1511,56 @@ try {
 			for (let n = 0; n < 50 && (await st(xid)).status !== 'todo'; n++) await page.waitForTimeout(100);
 			ok((await st(xid)).notes.some((n) => n.kind === 'rejected' && n.text === 'needs tests'), `[${tag}] Reject from the drawer: back to To do with the reason in the body`);
 			cli('delete', aid); cli('delete', xid);
+			{ // CORE-102: approving work whose PR is not merged keeps it in Review, "Approved, waiting for merge", with no Approve verb; Withdraw approval puts it back
+				const wid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'merge me', '--json', '{"owner":"Claude"}')).id; cli('claim', '--agent', 'backend-1', '--id', wid);
+				cli('complete', wid, '--agent', 'backend-1', '--summary', 'done it', '--ref', 'https://github.com/example/demo/pull/9'); cli('update', wid, '--json', '{"status":"review"}');
+				const did = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'after merge me', '--json', `{"owner":"Claude","blocked_by":["${wid}"]}`)).id;
+				const why = (i, re) => page.waitForFunction(([i, re]) => { const c = document.querySelector(`.col.pending [data-open="${i}"]`); if (!c || !new RegExp(re).test(c.querySelector('.why')?.textContent || '')) return false;
+					let h = c.closest('.cw').previousElementSibling; while (h && !h.matches('h3.lane')) h = h.previousElementSibling; return /^On you/.test(h?.textContent || ''); }, [i, re], { timeout: 8000 }).then(() => true, () => false);
+				await refresh();
+				ok(await why(did, `^Waits for your review of ${wid}$`), `[${tag}] UI-99: a card whose blocker is in review says "Waits for your review of ${wid}", under On you`);
+				await open(wid); await page.click('#drawer [data-approve]');
+				await page.waitForFunction((i) => /Approved, waiting for merge/.test(document.querySelector(`.col.review [data-open="${i}"]`)?.textContent || ''), wid, { timeout: 8000 }).catch(() => ok(false, `[${tag}] CORE-102: the approved card should say "Approved, waiting for merge"`));
+				ok(await why(did, `^Waits for ${wid} to merge$`), `[${tag}] UI-99: once its blocker is approved it says "Waits for ${wid} to merge", still under On you`);
+				const w = await st(wid); ok(w.status === 'review' && w.result.approved_by && /pull\/9$/.test(w.result.merge.pr), `[${tag}] CORE-102: approved with an unmerged PR stays in review: ${w.status}`);
+				ok(!(await page.locator(`.cw:has([data-open="${wid}"]) [data-verb]`).count()), `[${tag}] CORE-102: an approved card has no Approve verb`);
+				await page.keyboard.press('Escape'); await page.evaluate((i) => document.querySelector(`[data-open="${i}"]`).click(), wid);
+				await visible('#drawer [data-unapprove]', 'CORE-102: Withdraw approval in the drawer'); await noOverflow('approved, waiting for merge');
+				await page.click('#drawer [data-unapprove]');
+				for (let n = 0; n < 50 && (await st(wid)).result.approved_by; n++) await page.waitForTimeout(100);
+				ok(!(await st(wid)).result.approved_by && (await st(wid)).status === 'review', `[${tag}] CORE-102: Withdraw approval puts it back in review, unapproved`);
+				cli('delete', did); cli('delete', wid);
+			}
+			{ // UI-98: the drawer's result shows evidence pairs with a Before / After toggle on each, the ticket's other images as thumbnails, and a missing image as text
+				const png = (r, g, b) => { const z = (n) => Buffer.from([n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]); const crc = (buf) => { let c, t = []; for (let n = 0; n < 256; n++) { c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } c = 0xffffffff; for (const x of buf) c = t[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+					const chunk = (ty, d) => { const td = Buffer.concat([Buffer.from(ty), d]); return Buffer.concat([z(d.length), td, z(crc(td))]); };
+					const raw = Buffer.from([0, r, g, b]), idat = execFileSync('python3', ['-c', 'import sys,zlib;sys.stdout.buffer.write(zlib.compress(sys.stdin.buffer.read()))'], { input: raw });
+					return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0])), chunk('IDAT', idat), chunk('IEND', Buffer.alloc(0))]); };
+				const ed = join(root, 'ev98'); await mkdir(join(ed, 'before'), { recursive: true }); await mkdir(join(ed, 'after'), { recursive: true });
+				await writeFile(join(ed, 'before/board-light-1400.png'), png(200, 30, 30)); await writeFile(join(ed, 'after/board-light-1400.png'), png(30, 160, 60)); await writeFile(join(ed, 'drawer-light-1400.png'), png(30, 30, 200));
+				const eid = JSON.parse(cli('create', '--prefix', 'NY', '--title', 'with evidence', '--json', '{"owner":"Claude"}')).id; cli('claim', '--agent', 'backend-1', '--id', eid);
+				cli('attach-image', eid, join(ed, 'drawer-light-1400.png'), '--by', 'backend-1');
+				cli('complete', eid, '--agent', 'backend-1', '--summary', 'made it green', '--plain', 'The board is green now.', '--pair', join(ed, 'before/board-light-1400.png'), join(ed, 'after/board-light-1400.png'), 'The board, light');
+				await rm(join(root, 'example/tickets/.unblockd/media', eid, JSON.parse(cli('get', eid)).result.evidence[0].before)); // gone from this server, never loaded by this browser (no cached copy)
+				await refresh(); await page.keyboard.press('Escape');
+				await page.waitForFunction((i) => document.querySelector(`[data-open="${i}"]`), eid); await page.evaluate((i) => document.querySelector(`#board [data-open="${i}"]`).click(), eid);
+				await visible('#drawer .evp [data-evside="after"][aria-pressed="true"]', 'UI-98: the pair opens on After');
+				const shown = () => page.evaluate(() => [...document.querySelectorAll('#drawer .evp img[data-ev]')].filter((i) => !i.hidden).map((i) => i.dataset.ev + ':' + (i.complete && i.naturalWidth > 0)).join(','));
+				await page.waitForFunction(() => [...document.querySelectorAll('#drawer .evp img')].every((i) => i.complete), null, { timeout: 5000 }).catch(() => {});
+				ok((await shown()) === 'after:true', `[${tag}] UI-98: After shows the after image, loaded: ${await shown()}`);
+				ok((await page.innerText('#drawer .evp figcaption')) === 'The board, light', `[${tag}] UI-98: the pair's caption`);
+				ok((await page.innerText('#drawer .rbox .rplain')) === 'The board is green now.' && !(await page.locator('#drawer .rbox details.rtech').evaluate((d) => d.open)), `[${tag}] AI-77: plain words first, the technical summary folded`);
+				await page.click('#drawer .rbox details.rtech > summary'); ok((await page.innerText('#drawer .rbox details.rtech .rsum')).includes('made it green'), `[${tag}] AI-77: Technical opens to the summary`);
+				await page.click('#drawer .evp [data-evside="before"]'); // its image is gone: the pair says so in its place, never a broken picture
+				await page.waitForFunction(() => /^Stored on the server that took the upload, not here: board-light-1400\./.test(document.querySelector('#drawer .evp .evmiss:not([hidden])')?.textContent || '') && !document.querySelector('#drawer .evp img[data-ev]:not([hidden])'), null, { timeout: 5000 }).catch(() => ok(false, `[${tag}] UI-98 / CORE-104: Before shows the before side, and its missing image as text saying where it is`));
+				for (let k = errs.length - 1; k >= 0; k--) if (/status of 404/.test(errs[k])) errs.splice(k, 1); // the missing image's 404, on purpose
+				await visible('#dImgs .evth img[alt="drawer-light-1400"]', 'UI-98: the loose image as a thumbnail');
+				ok((await page.locator('#dImgs .evth li').count()) === 1, `[${tag}] UI-98: images a pair shows are not repeated as thumbnails`);
+				await refresh(); // the poll keeps the side picked
+				ok((await page.getAttribute('#drawer .evp [data-evside="before"]', 'aria-pressed')) === 'true', `[${tag}] UI-98: the poll keeps Before`);
+				await noOverflow('drawer with evidence pairs');
+				await page.keyboard.press('Escape'); cli('delete', eid);
+			}
 			await page.keyboard.press('Escape'); await page.keyboard.press('i'); await visible('#npanel .none:not([hidden])', 'panel back, empty (this board is done)');
 		}
 		await page.waitForFunction(() => document.getElementById('needsBadge').hidden); // this board is clear
@@ -1856,7 +1916,8 @@ try {
 		const small = (await heights(page)).filter(([, w, h]) => h < 44 || w < 44);
 		ok0(!small.length, 'targets under 44px on touch: ' + JSON.stringify(small.slice(0, 5)));
 		ok0(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'horizontal overflow on touch');
-		{ const top = (pg) => pg.evaluate(() => Math.round(document.querySelector('#board .card').getBoundingClientRect().top + scrollY)), M = await browser.newContext({ viewport: { width: 390, height: 844 } }), mp = await M.newPage(); // first card: <= 330px with a mouse and on touch (UI-12; UI-REFERENCE.md "Phone chrome")
+		{ const top = (pg) => pg.evaluate(() => { const d = document.getElementById('digest'), cs = getComputedStyle(d); // API-25: a first visit shows the last 24 h digest above the board (owner, 2026-11-23); the budget is the chrome without it
+				return Math.round(document.querySelector('#board .card').getBoundingClientRect().top + scrollY - (d.hidden ? 0 : d.getBoundingClientRect().height + parseFloat(cs.marginTop) + parseFloat(cs.marginBottom))); }), M = await browser.newContext({ viewport: { width: 390, height: 844 } }), mp = await M.newPage(); // first card: <= 330px with a mouse and on touch (UI-12; UI-REFERENCE.md "Phone chrome")
 			await mp.goto(base); await mp.waitForSelector('#board .card'); const mt = await top(mp); await M.close();
 			ok0(mt <= 330, `first card at 390 with a mouse starts ${mt}px down (max 330)`);
 			const T2 = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), tp = await T2.newPage(); await tp.goto(base); await tp.waitForSelector('#board .card'); const ct = await top(tp); await T2.close(); // fresh storage: this page above stored Next up open

@@ -119,8 +119,24 @@ class DigestStore(unittest.TestCase):
 		self.assertEqual(stm._since_floor("monday", now), datetime(2026, 11, 16, tzinfo=timezone.utc).timestamp())
 		self.assertEqual(stm._since_floor("2026-11-19T10:00:00Z", now), datetime(2026, 11, 19, 10, tzinfo=timezone.utc).timestamp())
 		self.assertEqual(stm._since_floor("2026-11-19T10:00:00", now), datetime(2026, 11, 19, 10, tzinfo=timezone.utc).timestamp())
-		with self.assertRaisesRegex(TicketError, "24h, 7d or monday"):
+		with self.assertRaisesRegex(TicketError, "24h, 7d, week"):
 			stm._since_floor("yesterday", now)
+
+	def test_week_starts_on_the_boards_day(self):  # API-25
+		now = datetime(2026, 11, 19, 15, 30, tzinfo=timezone.utc).timestamp()  # a Thursday
+		day = lambda d: datetime(2026, 11, d, tzinfo=timezone.utc).timestamp()
+		self.assertEqual(stm._since_floor("week", now), day(16))  # default monday
+		self.assertEqual(stm._since_floor("week", now, "sunday"), day(15))
+		self.assertEqual(stm._since_floor("week", now, "saturday"), day(14))
+		self.assertEqual(stm._since_floor("monday", now, "sunday"), day(16))  # the old keyword keeps meaning Monday
+		sun = datetime(2026, 11, 22, 9, tzinfo=timezone.utc).timestamp()  # a Sunday: a Sunday week starts today
+		self.assertEqual(stm._since_floor("week", sun, "sunday"), day(22))
+		self.assertEqual(stm._since_floor("week", sun), day(16))
+		self.assertEqual(self.s.config["week_start"], "monday")
+		self.s.update_board({"week_start": "sunday"})
+		self.assertEqual(Store(self.dir).config["week_start"], "sunday")
+		with self.assertRaisesRegex(TicketError, "week_start must be one of"):
+			self.s.update_board({"week_start": "friday"})
 
 
 class DigestFrontDoors(unittest.TestCase):

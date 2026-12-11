@@ -38,6 +38,7 @@ DEFAULT_CONFIG = {
 	"pillars": [],  # [{"key": "ART", "name": "Art", "color": "#8A4FB5", "color_dark": "#B58CE6"}]
 	"stale_days": STALE_DAYS,
 	"history_days": 365,  # database boards delete activity events older than this many days, once a day (CORE-37); None = keep forever. Folder boards ignore it (5 MB rotation)
+	"week_start": "monday",  # API-25: the first day of the board's week (sunday | monday | saturday): digest --since week and the UI's This week
 	"done_window_days": 7,  # the UI's Done column shows tickets done within this many days (the API still returns all)
 	"wip_limit": None,  # int: the UI warns when more tickets than this are in progress; None = no warning
 	"lease_minutes": 15,  # a claim with no heartbeat for this long expires and the ticket goes back to todo (agents[].lease_minutes overrides per profile)
@@ -58,6 +59,7 @@ DEFAULT_CONFIG = {
 	"use_skills": [],  # registry names every ticket on the board gets
 	"use_mcp": [],
 	"strict_sessions": False,  # True: a heartbeat / complete / release from ANOTHER session of the claim's worker name is refused, not just warned (CORE-88)
+	"evidence_views": None,  # AI-76: views every before / after evidence set should cover, like ["light-1400", "dark-1400", "light-390"]; agents[].evidence_views per profile
 	"require_evidence": False,  # CORE-23: true (or {"exempt_tags": [...]}, default ["no-evidence"]) = complete() needs tests or images + not_verified
 	"review": False,  # True: complete() lands the ticket in status "review" (still open, blocks dependents) until a human sets done
 	"context_budget": 60_000,  # characters of docs inlined into a ticket's context; the rest is listed
@@ -65,6 +67,12 @@ DEFAULT_CONFIG = {
 	# CORE-35: None = attachments live with the board (a folder board: tickets/files/<ID>/; a database board: in its database).
 	# {"s3": "<connector>"} (database boards only) = new files go to that S3-compatible bucket (a connector in the system database, s3.py)
 	"attachments": None,
+	# CORE-101: images on tickets (media.py). "runtime" (default) = out of git: a folder board's <tickets>/.unblockd/media/<ID>/, a database
+	# board's database (or its attachments bucket); "repo" (folder boards only) = tickets/media/<ID>/, committed like the tickets
+	# {"s3": "<connector>"} (CORE-104, any board) = a bucket of the system database: every clone and server with that connector sees them
+	"media": "runtime",
+	"image_max_mb": 5,  # the largest image upload, in MB, up to IMAGE_MAX_MB
+	"ticket_media_mb": 60,  # all images of one ticket, in MB, up to TICKET_MEDIA_MAX_MB
 	# CORE-96 (database boards only): an absolute folder on the server holding the project's code. Read only for the form's file and
 	# touches suggestions, the Docs view's suggestions and the Map's dead paths; docs and notes stay in the database, nothing is written there
 	"repo_folder": None,
@@ -111,6 +119,7 @@ CONFIG_DIFF_MAX = 2000  # chars per side of a key in a config event's before / a
 ACTIVITY_MAX = 5_000_000  # bytes; past this the activity log rotates (files: activity.jsonl -> activity.1.jsonl, one old file kept)
 HISTORY_DAYS_MAX = 36_500  # config history_days: 1 .. this (100 years), or None
 ATTACHMENT_MAX_MB = 100  # config attachment_max_mb: more than 0, at most this
+IMAGE_MAX_MB, TICKET_MEDIA_MAX_MB = 15, 1000  # config image_max_mb / ticket_media_mb: more than 0, at most these (15: a MongoDB document holds 16 MB)
 _PRUNED: dict[str, str] = {}  # connector key -> UTC day this process last ran (or skipped) history cleanup: at most once a day (CORE-37)
 # API-7: the digest ("While you were away"): the events it reads, its sections in the order a person acts on them, and how far back
 # it reads (newest first, so a huge window answers with the newest DIGEST_EVENTS events and `truncated`)
@@ -119,6 +128,8 @@ DIGEST_SECTIONS = (("review", "Ready for review"), ("stuck", "Stuck"), ("finishe
 DIGEST_EVENTS = 20_000
 PRIO_WEIGHT = {"P0": 8, "P1": 4, "P2": 2, "P3": 1, None: 1}
 BRANCH_DAYS = 14  # a linked branch with no commit for this long is still listed, but no longer reads as work in progress
+PR_URL = re.compile(r"^https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)/?$")  # the PR github.py syncs; approved work with one waits for its merge (CORE-102)
+MR_URL = re.compile(r"^https://[^/\s]+/(?:[\w.-]+/)+[\w.-]+/-/merge_requests/(\d+)/?$")  # a GitLab merge request (gitlab.py syncs those under UNBLOCKD_GITLAB_URL): approved work waits for it the same way
 
 # The derived board per connector (its key), shared by every Store on it (the web server builds one per request). Re-derived
 # only when the connector's version (tickets, claims, attachments), the date or the config changed. Never written back.
@@ -178,13 +189,16 @@ FIELDS = {
 	"skills": ([], lambda v: isinstance(v, list) and len(v) <= 20 and all(isinstance(x, str) and 0 < len(x) <= 100 for x in v)),
 	"mcp": ([], lambda v: isinstance(v, list) and len(v) <= 20 and all(isinstance(x, str) and 0 < len(x) <= 100 for x in v)),
 	# what complete() produced, for reviewers and downstream tickets (context().upstream): {summary, files, refs, handoff, by, at}
+	# images on the ticket (media.py, CORE-104): [{name, bytes, sha256, where: runtime|repo|s3:<connector>}], written by attach_image /
+	# detach_image only; committed with the ticket, so another checkout knows each image and where it lives even when the bytes are elsewhere
+	"images": ([], lambda v: isinstance(v, list) and len(v) <= 500 and all(isinstance(i, dict) and isinstance(i.get("name"), str) for i in v)),
 	"result": (None, lambda v: v is None or (isinstance(v, dict) and set(v) <= RESULT_KEYS and isinstance(v.get("summary"), str)
 	                                          and all(_short_list(v.get(k, [])) for k in ("files", "refs", "tests", "images", "not_verified")) and isinstance(v.get("handoff", ""), str) and len(v.get("handoff", "")) <= 2000
-	                                          and isinstance(v.get("usage", {}), dict))),
+	                                          and isinstance(v.get("usage", {}), dict) and _evidence_ok(v.get("evidence", [])))),
 }
 
 
-RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified"}  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
+RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified", "evidence", "merge", "plain"}  # plain = the owner's summary in plain words (AI-77)  # merge = what approved work waits for: {pr} | {branches}, merged_at / merged_by once merged (CORE-102)  # evidence = before / after image pairs (AI-72)  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
 CLOSES_MAX = 20  # tickets one complete(closes=) may close (AI-57)
 USAGE_KEYS = {"input", "output", "cache_read", "cache_write", "model", "source", "from", "to"}  # complete(usage=) (AI-65)
 USAGE_COUNTERS = ("input", "output", "cache_read", "cache_write")
@@ -308,6 +322,41 @@ RELEASE_OUTCOMES = ("stuck", "failed_check", "handoff")  # release(outcome=), AI
 WORKED_MAX = 10_080  # complete(worked_minutes=) at most a week
 
 
+EVIDENCE_MAX, CAPTION_MAX = 20, 300  # AI-72: pairs per complete, chars per caption
+EVIDENCE_KEYS = {"before", "after", "caption"}
+
+
+def _evidence_ok(v) -> bool:
+	"""A stored result.evidence: [{after, caption, before?}] of short strings (FIELDS check; complete() resolved the names)."""
+	return isinstance(v, list) and len(v) <= EVIDENCE_MAX and all(
+		isinstance(p, dict) and set(p) <= EVIDENCE_KEYS and isinstance(p.get("after"), str) and isinstance(p.get("caption"), str)
+		and len(p["caption"]) <= CAPTION_MAX and isinstance(p.get("before", ""), str) for p in v)
+
+
+def _evidence_input(evidence) -> list[dict] | None:
+	"""complete(evidence=) checked for shape before anything changes: [{after, caption, before?}], before / after = image names
+	or labels on the ticket (resolved under the lock, _evidence_names)."""
+	if evidence is None:
+		return None
+	how = ('evidence must be a list of pairs like [{"before": "drawer-light-1400.<hash>.webp", "after": "drawer-light-1400.<hash>.webp", '
+	       '"caption": "what changed"}]: images on the ticket (attach_image first); before may be left out for something new')
+	if not isinstance(evidence, list) or not evidence or len(evidence) > EVIDENCE_MAX:
+		raise TicketError(how + f" (1 to {EVIDENCE_MAX} pairs)")
+	out = []
+	for i, p in enumerate(evidence, 1):
+		if not isinstance(p, dict) or set(p) - EVIDENCE_KEYS:
+			raise TicketError(f"evidence[{i}]: keys are before, after, caption" + (f", not {', '.join(sorted(set(p) - EVIDENCE_KEYS))}" if isinstance(p, dict) else "") + ". " + how)
+		if not (isinstance(p.get("after"), str) and p["after"].strip()):
+			raise TicketError(f"evidence[{i}]: after is required (the image showing the result). " + how)
+		cap = p.get("caption")
+		if not (isinstance(cap, str) and cap.strip() and len(cap.strip()) <= CAPTION_MAX and "\n" not in cap.strip()):
+			raise TicketError(f"evidence[{i}]: caption is required: one line, up to {CAPTION_MAX} chars, saying what the reviewer should see")
+		if p.get("before") is not None and not isinstance(p["before"], str):
+			raise TicketError(f"evidence[{i}]: before must be an image name (or left out)")
+		out.append({**({"before": p["before"].strip()} if (p.get("before") or "").strip() else {}), "after": p["after"].strip(), "caption": cap.strip()})
+	return out
+
+
 def _short_list(v) -> bool:
 	return isinstance(v, list) and len(v) <= 50 and all(isinstance(x, str) and 0 < len(x.strip()) <= 300 for x in v)
 
@@ -321,20 +370,21 @@ def refuse_open_bind(host: str, token: str | None) -> None:
 	                 "or set UNBLOCKD_ALLOW_OPEN=1 if the port is only reachable by you (e.g. published on 127.0.0.1 by Docker).")
 
 
-AGENT_KEYS = {"name", "tags", "pillars", "components", "model", "instructions", "docs", "skills", "mcp", "tools", "tools_off", "lease_minutes", "color"}
+AGENT_KEYS = {"name", "tags", "pillars", "components", "model", "instructions", "docs", "skills", "mcp", "tools", "tools_off", "lease_minutes", "color", "evidence_views"}
 # a profile's badge colour (UI-123), in the order of the UI's --ag0..--ag5 tokens (static/index.html AGC; tests/test_tools.py checks they match);
 # none set = picked from a hash of the profile name
 AGENT_COLORS = ("blue", "violet", "teal", "orange", "rose", "olive")
 # what a `--tools worker` server keeps: every tool WORK_LOOP.md tells a worker to call (tests/test_tools.py checks it, AI-41)
 WORKER_TOOLS = ("claim_next", "claim_ticket", "heartbeat", "add_note", "complete", "release", "ask_human", "read_doc", "get_ticket",
-                "create_ticket", "create_tickets", "split_ticket", "update_ticket", "arch_set_edge", "arch_remove_edge", "agents_now")
+                "create_ticket", "create_tickets", "split_ticket", "update_ticket", "arch_set_edge", "arch_remove_edge", "agents_now",
+                "attach_image", "list_images")
 HUMAN_TOOLS = ("answer", "reject", "accept_ticket", "approve_ticket")  # WORK_LOOP names them only to say a worker can't use them
 TOOL_RE = re.compile(r"^[a-z][a-z_]{0,39}$")
 # every tool the MCP server has (test_mcp checks this matches it): what the Agents panel offers and set_tools accepts
 MCP_TOOLS = ("accept_ticket", "add_note", "agents_now", "answer", "approve_ticket", "arch_add_component", "arch_delete_component",
-             "arch_remove_edge", "arch_set_edge", "arch_update_component", "architecture_map", "ask_human", "attach_file", "board_info",
-             "claim_next", "claim_ticket", "complete", "create_board", "create_ticket", "create_tickets", "delete_ticket", "detach_file", "get_context",
-             "get_ticket", "heartbeat", "knowledge_graph", "list_boards", "list_tickets", "needs_you", "next_ready", "read_doc", "reject", "release",
+             "arch_remove_edge", "arch_set_edge", "arch_update_component", "architecture_map", "ask_human", "attach_file", "attach_image", "board_info",
+             "claim_next", "claim_ticket", "complete", "create_board", "create_ticket", "create_tickets", "delete_ticket", "detach_file", "detach_image", "get_context",
+             "get_image", "get_ticket", "heartbeat", "knowledge_graph", "list_boards", "list_images", "list_tickets", "needs_you", "next_ready", "read_doc", "reject", "release",
              "report_ticket", "roadmap", "split_ticket", "update_board", "update_ticket", "update_tickets", "work_plan")
 BATCH_MAX = 50  # tickets per create_many
 UPDATE_MAX = 200  # tickets per update_many (the UI's bulk bar sends its whole selection in one request)
@@ -378,6 +428,8 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 		raise TicketError(f"{CONFIG_FILE}: architecture must be a repo folder like \"docs/arch\" or null")
 	if cfg["wip_limit"] is not None and not (type(cfg["wip_limit"]) is int and cfg["wip_limit"] > 0):
 		raise TicketError(f"{CONFIG_FILE}: wip_limit must be a positive number or null")
+	if cfg["week_start"] not in WEEK_DAYS:
+		raise TicketError(f"{CONFIG_FILE}: week_start must be one of {', '.join(WEEK_DAYS)} (the first day of the board's week)")
 	if not (type(cfg["done_window_days"]) is int and cfg["done_window_days"] > 0):
 		raise TicketError(f"{CONFIG_FILE}: done_window_days must be a positive number of days")
 	if cfg["history_days"] is not None and not (type(cfg["history_days"]) is int and 0 < cfg["history_days"] <= HISTORY_DAYS_MAX):
@@ -393,6 +445,15 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 		if tickets_dir is not None:
 			raise TicketError(f"{CONFIG_FILE}: attachments: a folder board keeps its files in tickets/files/<ID>/ (committed with the code); "
 			                  "a bucket is for boards in a database")
+	m = cfg["media"]
+	if m not in ("runtime", "repo") and not (isinstance(m, dict) and set(m) == {"s3"} and isinstance(m["s3"], str) and NAME_RE.match(m["s3"])):
+		raise TicketError(f"{CONFIG_FILE}: media must be \"runtime\" (images out of git, the default), \"repo\" (tickets/media/<ID>/, committed) "
+		                  "or {\"s3\": \"<connector>\"} (a bucket added with system add-connector: every clone and server with that connector sees them)")
+	if cfg["media"] == "repo" and tickets_dir is None:
+		raise TicketError(f"{CONFIG_FILE}: media: \"repo\" is for folder boards (a database board keeps images in its database or bucket): use \"runtime\"")
+	for k, top, d in (("image_max_mb", IMAGE_MAX_MB, 5), ("ticket_media_mb", TICKET_MEDIA_MAX_MB, 60)):
+		if not (type(cfg[k]) in (int, float) and 0 < cfg[k] <= top):
+			raise TicketError(f"{CONFIG_FILE}: {k} must be a number of MB above 0, at most {top} (default {d})")
 	rf = cfg["repo_folder"]
 	if rf is not None:
 		if not (isinstance(rf, str) and rf.strip() and "\x00" not in rf and (rf.startswith("/") or os.path.isabs(rf))):
@@ -418,6 +479,10 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 			raise TicketError(f"{CONFIG_FILE}: agent {ag['name']}: {_color_rule()}")
 		if "lease_minutes" in ag and not _minutes(ag["lease_minutes"]):
 			raise TicketError(f"{CONFIG_FILE}: agent {ag['name']}: lease_minutes must be a positive number of minutes (e.g. 30), at most 1440")
+		if "evidence_views" in ag and not _views_ok(ag["evidence_views"]):
+			raise TicketError(f"{CONFIG_FILE}: agent {ag['name']}: {_VIEWS_HOW}")
+	if cfg["evidence_views"] is not None and not _views_ok(cfg["evidence_views"]):
+		raise TicketError(f"{CONFIG_FILE}: {_VIEWS_HOW} (or null)")
 	for k in ("lease_minutes", "lease_max_minutes"):
 		if not _minutes(cfg[k]):
 			raise TicketError(f"{CONFIG_FILE}: {k} must be a positive number of minutes, at most 1440")
@@ -558,6 +623,16 @@ def _check_schema(sc) -> None:
 		raise bad("body_template must be text")
 
 
+def _merge_text(m: dict) -> str:
+	"""result.merge in words: "PR #12" or "branch ui/x" (CORE-102)."""
+	if m.get("pr"):
+		if (g := PR_URL.match(m["pr"])):
+			return f"PR #{g.group(3)}"
+		return f"MR !{g.group(1)}" if (g := MR_URL.match(m["pr"])) else m["pr"]
+	names = [b.get("name") for b in m.get("branches") or []]
+	return ("branch " if len(names) == 1 else "branches ") + ", ".join(names)
+
+
 class Store:
 	def __init__(self, tickets_dir: str | os.PathLike | None = None, legacy_files: list[str] | None = None, backend=None):
 		"""A board on a tickets folder (the files connector), a database location (`sqlite:///x.db#board`, see connectors), or
@@ -655,6 +730,8 @@ class Store:
 				raise TicketError("rev is bumped by every write: it can be read, not written (send If-Match / expected_rev to guard an update)")
 			if k == "done_at":
 				raise TicketError("done_at is set when a ticket moves to done: it can be read, not written")
+			if k == "images":
+				raise TicketError("images are recorded by attach_image / detach_image (CLI attach-image / detach-image): they can be read, not written")
 			if k == "title" and isinstance(v, str):
 				v = v.strip()
 			if k == "tags" and isinstance(v, list):
@@ -772,6 +849,26 @@ class Store:
 			raise TicketError(f"{raw['id']} not completed: this board requires evidence (require_evidence). Pass {' and '.join(miss)}"
 			                  + (f"; a ticket with nothing to test gets the tag {' or '.join(ex)}" if ex else "")
 			                  + ". CLI: --test / --image / --not-verified (\"\" = nothing left unverified).")
+
+	def _evidence_names(self, tid: str, pairs: list[dict]) -> list[dict]:
+		"""Each pair's before / after resolved to the full stored names of images on tid (caller holds the lock). Every problem in one error."""
+		from . import media  # noqa: PLC0415 (media imports errors only, but keep store's imports light)
+		have = media._stored(self, tid)  # the ticket's record + this server's files (CORE-104: an image in a bucket counts too)
+		out, bad = [], []
+		for i, p in enumerate(pairs, 1):
+			q = dict(p)
+			for k in ("before", "after"):
+				if k in p:
+					try:
+						q[k] = media.resolve(self, tid, p[k], have=have)
+					except TicketError as e:  # NotFound too
+						bad.append(f"evidence[{i}].{k}: {e}")
+			if "before" in q and q.get("before") == q.get("after") and not bad:
+				bad.append(f"evidence[{i}]: before and after are the same image ({q['after']}): attach the shot from before your change")
+			out.append(q)
+		if bad:
+			raise TicketError(f"{tid} not completed: " + "; ".join(bad) + ". Attach images with attach_image (CLI attach-image) and name them by what they show")
+		return out
 
 	def worker_tools(self, profile: str | None = None) -> list[str]:
 		"""The MCP tools a worker of `profile` gets: the board's base set (`worker_tools`, default WORKER_TOOLS), minus the profile's
@@ -1049,6 +1146,10 @@ class Store:
 		if isinstance(at, dict) and isinstance(at.get("s3"), str) and self.dir is None:  # the bucket connector must exist (CORE-35)
 			from . import s3  # noqa: PLC0415
 			s3.bucket(at["s3"])
+		md = changes.get("media")
+		if isinstance(md, dict) and isinstance(md.get("s3"), str):  # CORE-104: images in a bucket, any board: the connector must exist
+			from . import s3  # noqa: PLC0415
+			s3.bucket(md["s3"])
 		rf = changes.get("repo_folder")
 		if isinstance(rf, str) and self.dir is None and (rf.startswith("/") or os.path.isabs(rf)) and not os.path.isdir(rf):  # CORE-96: checked when set, not on every read
 			raise TicketError(f"repo_folder {rf!r} is not a folder on the server (in Docker: a mounted volume, e.g. /projects/<name>): "
@@ -1435,10 +1536,10 @@ class Store:
 
 	def is_agent(self, name: str, tid: str | None = None) -> bool:
 		"""Is this author a worker rather than a person? A name that resolves to a profile, an agent owner, the holder of
-		tid's live claim, or a service (github, gitlab). Everyone else (Omri, human, anyone typing in the web board) is a person."""
+		tid's live claim, or a service (github, gitlab, git: branches.py's merge note). Everyone else (Omri, human, anyone typing in the web board) is a person."""
 		agents = {o["name"] for o in self.config["owners"] if o.get("kind") == "agent"}
 		held = self._claims().get(tid, {}).get("agent") if tid else None
-		return bool(self.profile_of(name)) or name in agents or name == held or name in ("github", "gitlab")
+		return bool(self.profile_of(name)) or name in agents or name == held or name in ("github", "gitlab", "git")
 
 	@staticmethod
 	def lean_notes(notes: list[dict]) -> tuple[list[dict], int]:
@@ -2294,6 +2395,8 @@ class Store:
 			raise TicketError(f"{tid} is owned by {t['owner']} (a human): a worker can't delete it; add_note or ask_human")
 		refs = [x["id"] for x in self._raw().values() if tid in x.get("blocked_by", []) or x.get("parent") == tid]
 		self.backend.delete(tid)  # and its attachments
+		from . import media  # noqa: PLC0415
+		media.forget(self, tid, t)  # images it kept in a bucket (CORE-104): the connector's delete never sees those
 		self._drop_claim(tid, "ticket deleted")
 		self._log("deleted", tid, agent, t["title"] + (f" (rejected: {reason.strip()})" if reason.strip() else ""))
 		return {**t, "referenced_by": refs}  # still list it in blocked_by / parent: not edited, now dangling
@@ -2923,6 +3026,8 @@ class Store:
 					continue
 				kind, at = "late_note", late[-1].get("at")  # a person wrote on finished work: reopen it or dismiss the note
 			elif t["status"] == "review":
+				if self.waiting_merge(t):  # approved, waits for its merge (CORE-102): nothing left to decide here
+					continue
 				kind, at = "review", (t.get("result") or {}).get("at")
 			elif t.get("proposed_by"):
 				kind, at = "proposal", None
@@ -3353,9 +3458,36 @@ class Store:
 		self._locked(run)
 		return self.get(tid)
 
-	def approve(self, tid: str, by: str) -> dict:
-		"""A human approves work in review: status done, `result.approved_by` / `approved_at` (a plain update to done leaves them empty:
-		nobody approved), note "Approved by X", logs `approved`. Refused unless the status is review, for a worker, and for the completer."""
+	def merge_wait(self, t: dict) -> dict | None:
+		"""What approved work waits for before it is done (CORE-102; t = a decorated ticket): {"pr": url} = the first GitHub PR or GitLab MR in
+		result.refs (github.py moves it to done on merge), else {"branches": [{name, sha}]} = the unmerged branches branch evidence links
+		to it (by name, a ticket file or a commit subject) with a commit in the last BRANCH_DAYS (branches.py moves it to done when one
+		is merged into the default branch). None = nothing left to merge: approve moves it straight to done."""
+		pr = next((r for r in (t.get("result") or {}).get("refs") or [] if isinstance(r, str) and (PR_URL.match(r) or MR_URL.match(r))), None)
+		if pr:
+			return {"pr": pr}
+		today, br = date.today(), []
+		for b in t.get("branches") or []:
+			try:
+				fresh = (today - date.fromisoformat(str(b.get("at"))[:10])).days <= BRANCH_DAYS
+			except ValueError:
+				fresh = False
+			if b.get("active") or fresh:
+				br.append({"name": b.get("name"), "sha": b.get("sha")})
+		return {"branches": br} if br else None
+
+	@staticmethod
+	def waiting_merge(t: dict) -> bool:
+		"""Approved, waiting for its merge (CORE-102): still review (open: dependents stay blocked), out of Needs you."""
+		res = t.get("result") or {}
+		return t.get("status") == "review" and bool(res.get("approved_by")) and bool(res.get("merge"))
+
+	def approve(self, tid: str, by: str, undo: bool = False) -> dict:
+		"""A human approves work in review: `result.approved_by` / `approved_at` (a plain update to done leaves them empty: nobody
+		approved), note "Approved by X", logs `approved`. Work whose code is not merged yet (merge_wait: a github PR in result.refs or
+		an unmerged linked branch) stays in review, approved, with `result.merge` naming what it waits for; the merge moves it to done
+		(merged()). Nothing to merge: status done at once. Refused unless the status is review, for a worker, for the completer, and
+		for work already approved. undo=True withdraws an approval that is still waiting for its merge (the UI's Undo)."""
 		if not (isinstance(by, str) and by.strip()):
 			raise TicketError("approve needs `by`: who is approving")
 		self._human_only("approve", by)
@@ -3365,16 +3497,30 @@ class Store:
 			if raw.get("status") != "review":
 				raise TicketError(f"{tid} is {raw.get('status')}, not review: only a ticket waiting for review can be approved")
 			res = raw.get("result")  # none = moved to review by hand: the note and the log record the approver, no result is invented
+			if undo:
+				if not self.waiting_merge(raw):
+					raise TicketError(f"{tid} is not approved and waiting for its merge: nothing to undo")
+				raw["result"] = {k: v for k, v in res.items() if k not in ("approved_by", "approved_at", "merge")}
+				raw["updated"] = date.today().isoformat()
+				self._write(raw)
+				self._log("unapproved", tid, by, "")
+				return
 			if res and res.get("by") == by:
 				raise TicketError(f"{by} completed {tid} and can't approve it: someone else decides")
-			_append_note(raw, by, f"Approved by {by}", kind="approved", pinned=True)
+			if self.waiting_merge(raw):
+				raise TicketError(f"{tid} is already approved by {res['approved_by']} and waits for {_merge_text(res['merge'])} to merge")
+			wait = self.merge_wait({**raw, "branches": self._board().get(tid, {}).get("branches", [])}) if res else None
+			_append_note(raw, by, f"Approved by {by}" + (f"; waits for {_merge_text(wait)} to merge" if wait else ""), kind="approved", pinned=True)
 			if res:
-				raw["result"] = {**res, "approved_by": by, "approved_at": _now()}
+				raw["result"] = {**res, "approved_by": by, "approved_at": _now(), **({"merge": wait} if wait else {})}
 			res = res or {}
-			raw["status"], raw["done_at"], raw["updated"] = "done", _now(), date.today().isoformat()
+			if not wait:
+				raw["status"], raw["done_at"] = "done", _now()
+			raw["updated"] = date.today().isoformat()
 			self._write(raw)
 			self._log("approved", tid, by, res.get("summary", ""), res.get("principal"))
-			self._roll_up(tid)
+			if not wait:  # approved but waiting for its merge is not done yet: merged() rolls up then (CORE-102)
+				self._roll_up(tid)
 		self._locked(run)
 		return self.get(tid)
 
@@ -3410,6 +3556,24 @@ class Store:
 		self._write(par)
 		self._log("complete", pid, PARTS_BY, res["summary"].splitlines()[0])
 
+	def merged(self, tid: str, by: str, text: str) -> dict | None:
+		"""The code of a ticket in review was merged (github.py: its PR; branches.py: a linked branch reached the default branch):
+		status done, `result.merge.merged_at` / `merged_by` when it was waiting approved, note `text` by `by`, logs `done` (CORE-102).
+		Merge = approval for work nobody approved yet (github.py always did this). None = not in review any more (nothing done)."""
+		def run():
+			raw = self._fresh(tid)
+			if raw.get("status") != "review":
+				return False
+			if (res := raw.get("result")) and res.get("merge"):
+				raw["result"] = {**res, "merge": {**res["merge"], "merged_at": _now(), "merged_by": by}}
+			_append_note(raw, by, text)
+			raw["status"], raw["done_at"], raw["updated"] = "done", _now(), date.today().isoformat()
+			self._write(raw)
+			self._log("done", tid, by, text)
+			self._roll_up(tid)  # UI-101: its parent's last part done -> the parent goes to review, as approve() does
+			return True
+		return self.get(tid) if self._locked(run) else None
+
 	def reject(self, tid: str, by: str, reason: str) -> dict:
 		"""A human sends a ticket in review back: status todo, "Rejected: <reason>" appended as a note, logs `rejected`."""
 		if not (isinstance(by, str) and by.strip()):
@@ -3435,7 +3599,8 @@ class Store:
 	             refs: list[str] | None = None, handoff: str | None = None, principal: str | None = None, request_id: str | None = None,
 	             followup: dict | None = None, session: str | None = None, closes: list[str] | None = None,
 	             touched: list[str] | None = None, usage: dict | None = None, tests: list[str] | None = None, images: list[str] | None = None,
-	             not_verified: list[str] | None = None, worked_minutes: int | None = None) -> dict:
+	             not_verified: list[str] | None = None, worked_minutes: int | None = None, evidence: list[dict] | None = None,
+	             plain: str | None = None) -> dict:
 		"""Finish a claimed ticket: status done (or review when the board's `review` is on), summary appended to the body (dated, signed).
 		Also stored as `result` {summary, files, refs, handoff, by, at}: files = paths changed, refs = PR / commit / URL, handoff = what a
 		downstream ticket must know. `result.principal` = the human the claim was made for (copied from the claim). Tickets that wait on this one get it in their context() as `upstream`.
@@ -3451,8 +3616,17 @@ class Store:
 		(a Claude Code hook summing the transcript, an orchestrator, a person), stored as result.usage; a worker never guesses it.
 		tests = ["<command> -> <its last line>"], images = [screenshot paths], not_verified = [what was not checked] (CORE-23): stored in
 		`result` when given; required on a board with require_evidence (tests or images, and not_verified, [] allowed).
-		worked_minutes (AI-40) = how long the work itself took, when the claim also covered waiting: logged on the complete event."""
+		worked_minutes (AI-40) = how long the work itself took, when the claim also covered waiting: logged on the complete event.
+		evidence = [{before?, after, caption}] (AI-72): before / after = images on this ticket (media.py; name or a label only one image
+		has), stored as result.evidence with the full names; a missing, ambiguous or non-image reference refuses the complete before
+		anything changes. Pairs count as images for require_evidence; plain images=[...] stays valid.
+		plain (AI-77) = 1-3 plain sentences for the owner (what changed for you, docs/writing-tickets.md), one line <= PLAIN_MAX:
+		result.plain, shown first by the board with the summary folded under Technical; on a review board its absence is a warning."""
 		_check_result_input("complete", summary, files, refs, handoff)
+		if plain is not None and not (isinstance(plain, str) and plain.strip() and len(plain.strip()) <= PLAIN_MAX and "\n" not in plain.strip()):
+			raise TicketError(f"plain must be 1-3 plain sentences on one line, up to {PLAIN_MAX} chars: what changed, said to the owner, no code names "
+			                  "(the technical part stays in summary)")
+		evidence = _evidence_input(evidence)
 		closes = _closes_input(tid, closes)
 		if touched is not None:
 			_check_result_input("complete", summary, touched, None, None)
@@ -3466,12 +3640,14 @@ class Store:
 				                  + {"tests": '["python -m unittest -> OK (412 tests)"]', "images": '["shots/after-board.png"]', "not_verified": '["a real Docker host"]'}[name])
 		used = _check_usage(usage) if usage is not None else None  # refused before anything changes
 		result = {"summary": summary.strip(), "files": [x.strip() for x in files or []], "refs": [x.strip() for x in refs or []],
-		          "handoff": (handoff or "").strip(), "by": agent, "at": _now(), **({"usage": used} if used else {}),
+		          "handoff": (handoff or "").strip(), "by": agent, "at": _now(), **({"usage": used} if used else {}), **({"plain": plain.strip()} if plain else {}),
 		          **{k: [x.strip() for x in v] for k, v in (("tests", tests), ("images", images), ("not_verified", not_verified)) if v is not None}}
 		def done():
 			if (seen := self._seen_request(agent, request_id, "complete", tid) or self._repeat(tid, agent, "complete")):
 				return seen
-			self._check_evidence(self._fresh(tid), tests, images, not_verified)  # before the claim is touched (retake writes)
+			self._check_evidence(self._fresh(tid), tests, images or evidence, not_verified)  # before the claim is touched (retake writes)
+			if evidence:
+				result["evidence"] = self._evidence_names(tid, evidence)  # refused here: nothing changed yet
 			c = self._holder(tid, agent, principal, retake=True, session=session)
 			clash[:] = [c["clash"]] if c.get("clash") else []
 			if c.get("principal"):
@@ -3527,12 +3703,39 @@ class Store:
 			out["warnings"] = clash + out.get("warnings", [])
 		if touched and (tw := self._touched_warnings(out)):
 			out["warnings"] = out.get("warnings", []) + tw
+		if not plain and self.config["review"] and out.get("status") == "review" and not out.get("already"):  # AI-77: the owner reads this first
+			out["warnings"] = out.get("warnings", []) + [f"{tid} is waiting for review without plain=: pass 1-3 plain sentences saying what changed "
+			                                             "for the owner (docs/writing-tickets.md); the board shows them above the technical summary"]
+		if ew := self._evidence_warnings(out, given=bool(evidence)):
+			out["warnings"] = out.get("warnings", []) + ew
 		if closes and (ids := (out.get("result") or {}).get("closes")):
 			out["closed"] = [{"id": x, "status": (b := self.get(x))["status"], "title": b["title"]} for x in ids]
 		if followup is not None and (fid := (out.get("result") or {}).get("followup")):
 			f = self.get(fid)
 			out["followup"] = {k: f.get(k) for k in ("id", "title", "effective_status", "blocked_by", "open_blockers", "proposed_by")}
 		return out
+
+	def evidence_views(self, t: dict) -> tuple[list[str], str]:
+		"""AI-76: the views a finished ticket should have before / after pairs of: (views, who asks). The routed profile's
+		`evidence_views` first, else the board's (which counts only when the complete gave pairs: a backend ticket needs none)."""
+		ag = next((a for a in self.config["agents"] if a["name"] == t.get("agent")), None)
+		if ag and ag.get("evidence_views"):
+			return ag["evidence_views"], f"profile {ag['name']}"
+		return self.config.get("evidence_views") or [], "this board"
+
+	def _evidence_warnings(self, t: dict, given: bool) -> list[str]:
+		"""AI-76: views the profile (or board) asks pairs of that no pair covers. A pair covers view v when its after (or before)
+		image's label is v or ends with -v (drawer-light-1400 covers light-1400)."""
+		views, who = self.evidence_views(t)
+		if not views or (who == "this board" and not given):
+			return []
+		from . import media  # noqa: PLC0415
+		labels = {media.label(p[k]) for p in (t.get("result") or {}).get("evidence") or [] for k in ("before", "after") if p.get(k)}
+		missing = [v for v in views if not any(lab == v or lab.endswith("-" + v) for lab in labels)]
+		if not missing:
+			return []
+		return [f"{who} asks for before / after pairs of {', '.join(views)}; {len(views) - len(missing)} of {len(views)} given, missing "
+		        f"{', '.join(missing)}: attach those views and tell the reviewer (add_note), or say why in not_verified"]
 
 	def _touched_warnings(self, t: dict) -> list[str]:
 		"""CORE-47: complete(touched=)'s warnings: paths edited outside the ticket's touches, and other doing tickets whose touches meet them."""
@@ -3661,13 +3864,13 @@ class Store:
 
 	def digest(self, since: str | None = None) -> dict:
 		""""While you were away" (API-7): what happened on the board since `since`, ONE row per ticket, grouped the way a person acts
-		on it. since = ISO time (naive = UTC) | `<n>h` | `<n>d` | `monday` (this week's Monday 00:00 UTC); default 24h. The log is read
+		on it. since = ISO time (naive = UTC) | `<n>h` | `<n>d` | `week` (the board's week_start day, 00:00 UTC, API-25) | `monday`; default 24h. The log is read
 		newest first and stops at since (or after DIGEST_EVENTS events: `truncated`). A ticket's latest digest event picks its section,
 		but only while its status still agrees (a claim ended by an ask, a hand move or a git pull logs nothing read here); otherwise its
 		status does (`hand`: it got there by a move no event recorded), or New when it was created in the window, or it is left out.
 		-> {since (ISO UTC), truncated, sections: [{key, title, rows}] in DIGEST_SECTIONS order (all five, maybe empty), counts}.
 		Row = {id, title, priority, pillar, status, event, ts, agent, note, hand, unreported?, claim_note?}, newest first."""
-		floor = _since_floor(since)
+		floor = _since_floor(since, week_start=self.config.get("week_start", "monday"))
 		last: dict[str, dict] = {}  # ticket -> its newest digest event (first one met, newest first)
 		made: dict[str, dict] = {}  # ticket -> its created event in the window
 		truncated, n = False, 0
@@ -3917,20 +4120,34 @@ def _ts(iso: str) -> float:
 	return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).timestamp()  # a time without offset is UTC, like every stored one
 
 
-def _since_floor(since: str | None, now: float | None = None) -> float:
-	"""A digest's since as a UTC timestamp: ISO time (naive = UTC), `<n>h`, `<n>d`, `monday` (this week's Monday 00:00 UTC); None = 24h."""
+WEEK_DAYS = {"monday": 0, "sunday": 6, "saturday": 5}  # config week_start -> Python weekday() of that day (API-25)
+
+
+PLAIN_MAX = 400  # complete(plain=): the plain-words summary (AI-77)
+_VIEWS_HOW = 'evidence_views must be a list of up to 10 view names like ["light-1400", "dark-1400", "light-390"] (a-z, 0-9, -)'
+
+
+def _views_ok(v) -> bool:
+	"""AI-76: a list of view names, the end of an image label (<view>-<theme>-<width>: light-1400)."""
+	return isinstance(v, list) and 0 < len(v) <= 10 and all(isinstance(x, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", x) for x in v)
+
+
+def _since_floor(since: str | None, now: float | None = None, week_start: str = "monday") -> float:
+	"""A digest's since as a UTC timestamp: ISO time (naive = UTC), `<n>h`, `<n>d`, `week` (00:00 UTC of the board's week_start
+	day this week, API-25), `monday` / `sunday` / `saturday` (that day this week); None = 24h."""
 	now = time.time() if now is None else now
 	v = (since or "24h").strip().lower()
 	m = re.fullmatch(r"(\d{1,4})([hd])", v)
 	if m:
 		return now - int(m[1]) * (3600 if m[2] == "h" else 86400)
-	if v in ("monday", "mon", "week"):
+	day = {"week": week_start, "mon": "monday"}.get(v, v)
+	if day in WEEK_DAYS:
 		d = datetime.fromtimestamp(now, timezone.utc)
-		return datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp() - d.weekday() * 86400
+		return datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp() - ((d.weekday() - WEEK_DAYS[day]) % 7) * 86400
 	try:
 		return _ts(since.strip())
 	except ValueError:
-		raise TicketError(f"since must be an ISO time like 2026-10-08T18:40:00Z, 24h, 7d or monday, got {since!r}")
+		raise TicketError(f"since must be an ISO time like 2026-10-08T18:40:00Z, 24h, 7d, week (the board's week_start) or monday, got {since!r}")
 
 
 def _wait_s(v) -> float:

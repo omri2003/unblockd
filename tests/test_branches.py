@@ -130,6 +130,39 @@ class BranchesTest(unittest.TestCase):
 		self.assertEqual(old["effective_status"], "todo")
 		self.assertEqual(self.store.get("WEAR-1")["branches"], [])  # done tickets carry no branches
 
+	def test_approved_work_waits_for_its_branch_then_the_merge_moves_it_to_done(self):
+		"""CORE-102: approve keeps work whose branch is unmerged in review; the scan that finds the tip on main moves it to done."""
+		(self.board / "tickets" / "unblockd.json").write_text('{"title": "Demo", "review": true}\n', encoding="utf-8")
+		s = Store(self.board / "tickets")
+		s.claim("w-1", tid="WEAR-1")
+		s.complete("WEAR-1", "w-1", "login form")
+		self.branch("wear-1-login", {"src/a.txt": "a"}, "login form")
+		tip = git(self.worker, "rev-parse", "HEAD").strip()
+		self.sync()
+		t = s.approve("WEAR-1", "omri")
+		self.assertEqual((t["status"], t["result"]["approved_by"]), ("review", "omri"))
+		self.assertEqual(t["result"]["merge"], {"branches": [{"name": "wear-1-login", "sha": tip}]})
+		self.assertEqual(t["notes"][-1]["text"], "Approved by omri; waits for branch wear-1-login to merge")
+		self.assertEqual(s.needs(), [])  # nothing left to decide: out of Needs you
+		syncer = branches.Syncer(None)
+		data = syncer.scanner.scan(s)
+		self.assertEqual(data["merged"], [])  # still unmerged
+		self.branch("other", {"src/z.txt": "z"}, "unrelated")  # a branch that is not the one it waits for, merged: nothing
+		git(self.worker, "push", "-q", "origin", "other:main")
+		self.assertEqual(syncer.scanner.scan(s)["merged"], [])
+		git(self.worker, "checkout", "-q", "main")
+		git(self.worker, "pull", "-q", "origin", "main")
+		git(self.worker, "merge", "-q", "--no-edit", "wear-1-login", env=ENV)
+		git(self.worker, "push", "-q", "origin", "HEAD:main")
+		data = syncer.scanner.scan(s)
+		self.assertEqual(data["merged"], [{"id": "WEAR-1", "name": "wear-1-login", "base": "main"}])
+		branches.settle(s, data.pop("merged"))
+		t = s.get("WEAR-1")
+		self.assertEqual(t["status"], "done")
+		self.assertEqual((t["notes"][-1]["by"], t["notes"][-1]["text"]), ("git", "Branch wear-1-login merged into main — moved to done"))
+		self.assertEqual((t["result"]["approved_by"], t["result"]["merge"]["merged_by"]), ("omri", "git"))
+		self.assertEqual(s.activity("WEAR-1", 1)[0]["event"], "done")
+
 	def test_claim_next_skips_branch_work_and_claim_by_id_continues_it(self):
 		self.branch("wear-1", {"src/a.txt": "a"}, "a")
 		self.branch("wear-2", {"src/b.txt": "b"}, "b")

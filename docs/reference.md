@@ -254,6 +254,18 @@ complete(id, agent, summary)   or   release(id, agent, reason)
   `require_evidence` (config) a complete without a test line or image, or without `not_verified`, is refused before anything changes,
   and the error says what to pass; tickets with an exempt tag (default `no-evidence`) need none. `context.rules.require_evidence` =
   `{exempt_tags}` or `null`.
+- **Plain words first** (AI-77): `complete(..., plain="The board now says when work waits for your review.")`: 1-3 sentences on one line (<= 400 chars), no code names, stored as `result.plain`; the drawer and the Needs you review row show it first and fold `summary` under *Technical* (NOT verified stays visible; old results show the summary as before). On a review board a complete without it answers with a warning (never refused). MCP `plain`, CLI `--plain`, REST body key `plain`, `Remote`. How to write it: docs/writing-tickets.md.
+- **Before / after pairs** (AI-72): work a person checks by eye ends with image pairs, not an HTML page:
+  `complete(..., evidence=[{"before": "drawer-light-1400.<hash>.webp", "after": "drawer-light-1400.<hash>.webp", "caption": "Empty sections are one chip row"}])`.
+  `before` / `after` name images on the ticket (see Images on tickets: the full name, or a label only one image has); `before` is left
+  out for something new; `caption` is one line (<= 300 chars), up to 20 pairs. Stored as `result.evidence` with the full names; a
+  missing, ambiguous or repeated image, a missing caption or an unknown key refuses the complete before anything changes. Pairs count
+  as images for `require_evidence`; `images=[...]` stays valid. MCP may upload in the same call (`before_path` / `after_path` = the
+  screenshot files, read by the stdio server so no base64 passes through the agent's context, AI-75; or `before_data` / `after_data` =
+  base64; `before` / `after` = the file name); CLI `complete --pair BEFORE AFTER CAPTION` (repeatable; a local file is uploaded first,
+  its file name is its label; BEFORE `-` = none); REST body key `evidence`. An image used in `result.evidence` can't be deleted. The MCP `complete` reply lists the pairs as stored (`evidence`, full names) and warns when the profile's `evidence_views` asks for views no pair covers (AI-76).
+  Convention (owner, 2026-11-23): name each image by what it shows, `<view>-<theme>-<width>`, one pair per view (1400 light, 1400 dark, 390).
+  In the board (UI-98): the ticket drawer's result box shows each pair with its caption and a **Before / After** switch on the pair (opens on After; the image links to itself full size), then the ticket's other images as thumbnails (click = full size). An image the server does not have says `Image not on this server: <name>` instead of a broken picture.
 - **Notes that land as a worker finishes** (AI-50): `complete`, `release` and `ask_human` replies carry the same `inbox` (same caps,
   flag `unread_before_complete` / `_release` / `_ask`) for notes left after the worker's last heartbeat, and `complete` stores their
   numbers as `result.unread` for the reviewer.
@@ -316,7 +328,7 @@ Example: two ready tickets. A = P2 that 3 open tickets wait on: score 2 x (1 + 3
 
 Run ONE shared server (`python -m unblockd.web`, plus `mcp_server --http` or the Remote CLI for agents on other machines): claims live in
 `tickets/.unblockd/` and are not in git, so two clones of the same repo can both claim a ticket. List each person as a `kind: human` owner and have
-each person's agents claim with their `principal`; the Done ticket then reads "Done by backend-1 for Omri". On a board with `review: true`, **Approve** (Needs you, `approve_ticket`, `approve ID`, `POST tickets/<id>/approve`) records who looked: `result.approved_by` / `approved_at`, shown as "Done by backend-1 for Omri · approved by Dana" (muted "self-approved" when they are the same person; "no human recorded" on a board with 2+ humans when a done ticket has neither). A plain move to Done records no approver, because nobody approved. A ticket can only be moved INTO review when it has a result (the error says to finish it with `complete`, which records summary, files and PR link), and a new ticket can't be created in review; moving a finished ticket back to review (Undo of Approve, Undo of a move) still works. **Epics finish with their parts:** on a board with `review: true`, when the last open part of a parent is done (approved, or moved to done), the parent moves to review by itself with a result that lists its parts (`All N parts done: ...`, by `unblockd`, with the parts' PR links), unless someone holds a claim on it, it waits on a question or it is not in To do; a person approves it (closes it) or rejects it (back to To do). Without the review gate the parent stays in To do, its card says `All N parts done · close it?`, and its ticket panel has **Close it**, which moves it to done with that same result. **Done without a summary:** moving a ticket to done by hand (drag, `update`, `create` with status done) when it has no result answers with a warning (finish with `complete()`: it records the summary, files and PR) and logs `done` with who moved it (PATCH body / CLI `--by`, else `human`). Tickets done that way from 2026-11-21 on read `unreported: true` (older ones are left alone); a person adds the summary afterwards with `report` (`report_ticket`, `python -m unblockd.cli report ID "summary" [--by NAME] [--file PATH] [--ref URL]`, `POST tickets/<id>/report {by?, summary, files?, refs?}`), which sets `result` with `by` = that person. So "who took responsibility" means the approver on a review board and the principal otherwise. It is a label, not proof, until per-user
+each person's agents claim with their `principal`; the Done ticket then reads "Done by backend-1 for Omri". **The review flow** (CORE-103): boards made with `create_board` (MCP, `POST /api/boards`) start with `"review": true`; a board whose `unblockd.json` has no `review` key keeps it off (nothing flips silently). The flow: an agent's `complete` -> Review (Needs you) -> you Approve (or Request changes: back to To do with your reason) -> Done, or, when its PR / branch is not merged yet, *Approved, waiting for merge* until the merge. Turn it off with `"review": false`. On a board with `review: true`, **Approve** (Needs you, `approve_ticket`, `approve ID`, `POST tickets/<id>/approve`) records who looked: `result.approved_by` / `approved_at`, shown as "Done by backend-1 for Omri · approved by Dana" (muted "self-approved" when they are the same person; "no human recorded" on a board with 2+ humans when a done ticket has neither). A plain move to Done records no approver, because nobody approved. **Approved is not done** (CORE-102): when the work's code is not merged yet (a GitHub PR or GitLab merge request in `result.refs`, else an unmerged branch that branch evidence links to the ticket, with a commit in the last 14 days), Approve keeps it in Review as *Approved, waiting for merge* (`result.merge` = `{pr}` or `{branches: [{name, sha}]}`); it leaves Needs you, its dependents stay blocked, and the merge moves it to Done with a note saying which (the PR sync with `GITHUB_TOKEN` / `GITLAB_TOKEN`: `PR #12 merged — moved to done`, `MR !7 merged — moved to done`; the branch scan: `Branch x merged into main — moved to done`, by `git`, once the approved tip is in the default branch; a squash merge is not seen, move it by hand). Nothing to merge: Approve moves it to Done as before. Undo / *Withdraw approval* (`POST tickets/<id>/approve {undo: true}`, CLI `approve ID --undo`) puts it back in Needs you. A ticket can only be moved INTO review when it has a result (the error says to finish it with `complete`, which records summary, files and PR link), and a new ticket can't be created in review; moving a finished ticket back to review (Undo of Approve, Undo of a move) still works. **Epics finish with their parts:** on a board with `review: true`, when the last open part of a parent is done (approved, or moved to done), the parent moves to review by itself with a result that lists its parts (`All N parts done: ...`, by `unblockd`, with the parts' PR links), unless someone holds a claim on it, it waits on a question or it is not in To do; a person approves it (closes it) or rejects it (back to To do). Without the review gate the parent stays in To do, its card says `All N parts done · close it?`, and its ticket panel has **Close it**, which moves it to done with that same result. **Done without a summary:** moving a ticket to done by hand (drag, `update`, `create` with status done) when it has no result answers with a warning (finish with `complete()`: it records the summary, files and PR) and logs `done` with who moved it (PATCH body / CLI `--by`, else `human`). Tickets done that way from 2026-11-21 on read `unreported: true` (older ones are left alone); a person adds the summary afterwards with `report` (`report_ticket`, `python -m unblockd.cli report ID "summary" [--by NAME] [--file PATH] [--ref URL]`, `POST tickets/<id>/report {by?, summary, files?, refs?}`), which sets `result` with `by` = that person. So "who took responsibility" means the approver on a review board and the principal otherwise. It is a label, not proof, until per-user
 tokens exist: anyone with the shared token can name any principal or approver.
 
 ## Knowledge: tickets come with their instructions
@@ -470,6 +482,7 @@ Optional. Without it you get two owners (`Me`, `Claude`) and no pillars.
 | `pillar_label` | What your project calls them ("Area", "Track"…). |
 | `stale_days` | A `doing` ticket untouched this long is flagged; `work_plan` also marks a todo ticket with no event or edit for this long (`idle_days`, AI-57). |
 | `wip_limit` | More than this many `doing` tickets shows a WIP badge on the column (default `null` = none). |
+| `week_start` | The first day of the board's week: `monday` (default), `sunday` or `saturday` (API-25). `digest --since week` and the digest's **This week** start at 00:00 of that day. |
 | `done_window_days` | The board's Done column shows only tickets done within this many days (default 7, whole number > 0), newest first, at most 20 cards, with `+N more → view all`. UI only: the API, MCP and CLI still list every done ticket. Edited in `unblockd.json` like every other board setting. |
 | `history_days` | Database boards (SQL, MongoDB) delete activity events older than this many days (default 365, 1 to 36500; `null` = keep forever). Checked at most once a day per board, right after a write. Folder boards ignore it: their `activity.jsonl` rotates at 5 MB instead. See Storage connectors. |
 | `lease_minutes` | A claim with no heartbeat this long expires (default 15). A profile can set its own (`agents[].lease_minutes`). |
@@ -481,6 +494,9 @@ Optional. Without it you get two owners (`Me`, `Claude`) and no pillars.
 | `docs_by_tag` | `{tag: [repo paths]}`: knowledge only tickets with that tag get, after the board docs and before the profile's; trusted like board docs; shown as "by tag" in the Docs view. |
 | `architecture` | Repo folder of component notes (default `docs/arch`, on when the folder exists; `null` = off), see Architecture. |
 | `context_budget` | Characters of docs inlined per ticket context (default 60000); the rest is listed. |
+| `media` | Where ticket images live (screenshots a worker uploads as review evidence). `"runtime"` (default): out of git: a folder board's `tickets/.unblockd/media/<ID>/` (git-ignored), a database board's database or its attachments bucket. `"repo"` (folder boards only): `tickets/media/<ID>/`, committed with the tickets. See Images below. |
+| `image_max_mb` | The largest image upload, in MB (default 5, at most 15). |
+| `ticket_media_mb` | All images of one ticket, in MB (default 60, at most 1000). Delete old ones to make room. |
 | `attachment_max_mb` | The largest file `attach_file` takes, in MB (1 MB = 1,048,576 bytes; default 10, at most 100). A bigger one is refused with the limit in the message. |
 | `repo_folder` | Database boards only: an absolute folder on the server holding the project's code (`/projects/pay`; in Docker a mounted volume), checked when set. Only read: its files feed the form's file and touches suggestions, `suggested_touches`, the Docs view's suggestions and the Map's dead paths. Docs and architecture notes stay in the database; a ticket's `docs` still name stored docs. A folder that is gone later reads as no link. Refused on a folder board (it reads its own repo). Default `null` (CORE-96). |
 | `attachments` | Where a database board keeps attached files: `null` (default) = in its own database; `{"s3": "<connector>"}` = in an S3-compatible bucket, see Attachments in a bucket. Refused on a folder board (files live in `tickets/files/<ID>/`). |
@@ -491,6 +507,7 @@ Optional. Without it you get two owners (`Me`, `Claude`) and no pillars.
 | `strict_sessions` | `true` = a heartbeat / complete / release from another session of the claim's worker name is refused, not just warned (default `false`; see Two workers under one name). |
 | `session_tickets`, `docs_resend` | Claims per worker session before `claim_next` says stop (default 5) and how long an already-sent board / profile doc is skipped (`{"claims": 3, "minutes": 30}`); see Lean worker context. |
 | `worker_tools`, `agents[].tools` | MCP tools a worker's server exposes with `--tools worker` (default: every tool the work loop names: claim_next, claim_ticket, heartbeat, add_note, complete, release, ask_human, read_doc, get_ticket, create_ticket, create_tickets, split_ticket, update_ticket, arch_set_edge, arch_remove_edge, agents_now) and what a profile adds; see Lean worker context. |
+| `evidence_views` | `null` (default) or the views a before / after evidence set should cover, like `["light-1400", "dark-1400", "light-390"]` (AI-76); also per profile (`agents[].evidence_views`, which wins). A pair covers a view when its image label is that view or ends with `-<view>` (`drawer-light-1400`). `complete` warns about the views no pair covers (a board-wide list only when the complete gave pairs); never refused. |
 | `require_evidence` | `false` (default) or `true`: `complete()` then needs `tests` (a command and its last line) or `images` (screenshot paths), plus `not_verified` (what was not checked; `[]` allowed). A ticket tagged `no-evidence` is exempt; `{"exempt_tags": ["docs", "chore"]}` names other tags. Test lines and image paths are the agent's own claim: unblockd stores them, it does not run the command or open the file; check them in review. See Agents at work. |
 | `agent_tickets` | `"open"` (default): agents create ready tickets. `"propose"`: a ticket an agent creates is a proposal until a human accepts it; turn it on for boards where several people or agents create work you want to vet. |
 | `claim_gate` | `null` (default): `claim_next` hands out any ready ticket. `"tag:<tag>"` (e.g. `"tag:go"`): `claim_next`, `work_plan` and a worker's `next_ready` hand out only ready tickets with that tag, so agents start only what a person marked go. See Claim gate below. |
@@ -505,6 +522,45 @@ before and after (`changes`). Send `expected` (CLI `--expected`, REST body key o
 gave: if someone changed the settings since, nothing is written and the error (409) carries the current `sha` and `settings`. A worker (a name
 that resolves to a profile, like `backend-1`) is refused: board settings are the owner's (tell the human with `ask_human`); so is saving the
 worker tool sets. Returns `{changed, settings, sha, warnings?}`.
+
+### Images on tickets
+
+Screenshots a worker uploads as review evidence (CORE-101), separate from attachments: an image is never inlined into a worker's
+context and never listed in the ticket's `files`.
+
+```
+python -m unblockd.cli attach-image UI-12 shots/drawer-light-1400.png --by frontend-1   # -> {"name": "drawer-light-1400.3f2a5c0e9b1d7a64.webp", "label": "drawer-light-1400", ...}
+python -m unblockd.cli images UI-12
+python -m unblockd.cli image UI-12 drawer-light-1400 --out drawer.webp
+python -m unblockd.cli detach-image UI-12 drawer-light-1400.3f2a5c0e9b1d7a64.webp
+```
+
+- **Types**: PNG, JPEG, WebP and GIF, recognised by the file's first bytes (not its name or the client's content type). SVG is
+  refused (it can carry script), and so is anything else; the message says what to save it as.
+- **Sizes**: `image_max_mb` per upload (default 5), `ticket_media_mb` for all images of a ticket (default 60).
+- **Names**: the uploaded file's name is the image's label: name it by what the picture shows, `<view>-<theme>-<width>`
+  (`drawer-light-1400.png`), never before / after or the ticket id (the reply warns; an evidence pair says which is which).
+  It is stored as `<label>.<first 16 hex of the sha256>.<type>` (`drawer-light-1400.3f2a5c0e9b1d7a64.webp`), so the before and
+  after shots of one view share a label (AI-74: attach both under the same file name; each reply has its own full `name`, and the
+  second one warns that the label is now shared: put the full names in the evidence pair). Only the same bytes under the same label
+  again return the image already there (`deduped: true`). Everything that takes an image accepts the full name, or the label while only one image has it.
+- **Smaller files**: with Pillow installed (`pip install "unblockd[images]"` or `requirements-images.txt`; the Docker image has it)
+  PNG and JPEG uploads are stored as WebP (quality 85) and anything wider than 2000 px is scaled down; re-encoding also drops
+  EXIF data such as a phone photo's location. Without Pillow files are kept exactly as uploaded.
+- **Where**: see the `media` setting. Folder boards keep them in the git-ignored runtime folder by default (about 6 screenshots
+  per UI ticket would otherwise grow every clone); database boards keep them like attachments (database or bucket).
+  `migrate` copies them under the same names, so evidence pairs still resolve after a move (images in a `media: {"s3": ...}`
+  bucket stay in that bucket: migrate does not move bucket objects). Deleting a ticket deletes its images.
+- **Another PC** (CORE-104): images in the runtime folder live on the machine whose server took the upload; another person on
+  the SAME server sees them, a second clone with its own server does not. `"media": {"s3": "<connector>"}` (any board, folder
+  boards too; the connector is a bucket added with `system add-connector`, see Attachments in a bucket) sends new images to that
+  bucket (`<board>/<ID>/media/<name>`), so every clone and server with the connector sees them. Every ticket records its images in
+  its own file (`images`: `[{name, bytes, sha256, where: runtime | repo | s3:<connector>}]`, written by attach / detach only,
+  committed with the ticket), so a clone that lacks the bytes lists the image with `missing` = where it lives, `GET .../media/<name>`
+  answers 404 `stored on <where>, not here`, and the board shows that text in place of the picture.
+- **Served** at `GET /api/b/<board>/tickets/<id>/media/<name>` with the type read from the bytes again, `X-Content-Type-Options: nosniff`,
+  `Content-Security-Policy: default-src 'none'; ...; sandbox`, `Content-Disposition: inline` and a private one-day cache when asked by its
+  full name (which never means other bytes; by label: revalidated). Same token as the rest of `/api`.
 
 ### Ticket schema and the proposal gate
 
@@ -614,7 +670,7 @@ Every ticket comes back with derived fields: `effective_status`,
 - **Edit form** (`e` or Edit in the ticket panel): Title; Status, Owner and Priority on one line; Area and Milestone side by side; Blocked by; Details; Done when. Other fields that already have a value (or that the board's `schema` requires) follow; empty ones fold under **More fields**, which lists them.
 - **New ticket form** (`n`): Title; ID prefix, Owner and Priority (P0 to P3, each with its colour dot, its meaning beside it; None is offered only when editing a ticket that has no priority) on one line; Blocked by (each ticket you pick is a line with its id, status and title, like in the ticket panel; × removes it) and Details up front. There is no status: a new ticket starts in To do (change it in the ticket panel). Pillar, milestone, Done when, Touches, Docs, Tags, components, skills, MCP and Waiting on under **More fields**. On a board with a `schema`, its required fields are always up front. The prefix starts as the one you used last on this board (else the most used one). `Ctrl/Cmd+Enter` saves from any field. The edit form shows every field.
 - **Ticket drawer**: opens beside the board (on wide screens the board moves over; it stays clickable, and clicking another card shows that ticket). `j` / `k` or the ↑ ↓ buttons go to the next or previous ticket. Its Details are a list of labelled fields. Editing still opens a form you save or cancel.
-- **Columns**: To do, In progress, **Waiting** (the derived `pending` status; filters and links still say `pending`), Review, Done. Proposals are not shown as cards: Waiting starts with a **N proposals to review →** button that opens Needs you, where you accept or reject them (a search still finds them on the board). With no Group by, Waiting has sections **On you** (an agent question), **On other work** (open or missing blockers) and **Parked** (a hand-set `waiting_on`); each card opens with its reason (`backend-1 asks`, then the question quoted under the title; `Blocked by API-2`...). Owners show a person glyph (human) or a bot glyph (agent) beside the name; card titles clamp to two lines.
+- **Columns**: To do, In progress, **Waiting** (the derived `pending` status; filters and links still say `pending`), Review, Done. Proposals are not shown as cards: Waiting starts with a **N proposals to review →** button that opens Needs you, where you accept or reject them (a search still finds them on the board). With no Group by, Waiting has sections **On you** (an agent question), **On other work** (open or missing blockers; a ticket whose open blockers are all in Review is *On you* instead: `Waits for your review of X`, or `Waits for X to merge` once X is approved, UI-99) and **Parked** (a hand-set `waiting_on`); each card opens with its reason (`backend-1 asks`, then the question quoted under the title; `Blocked by API-2`...). Owners show a person glyph (human) or a bot glyph (agent) beside the name; card titles clamp to two lines.
 - **Next up**: the best ready tickets by score. Its button sits in the search row next to Filters; the list opens above the columns. It starts collapsed at every width until you pick a size (remembered per board).
 - **Empty columns** shrink to a thin strip on wide screens (you can still drop a card on one).
 - **List**: the icons next to Filters (or `l`) show the board as one line per ticket instead of columns: sections by status, or by the Group by choice (e.g. milestone). Filters, search and Group by apply the same; `?layout=list` links to it.
@@ -644,7 +700,7 @@ status, ring = pillar, size = how much is waiting on it.
 
 Keyboard: `Ctrl/Cmd+K` command palette (jump to a ticket by id or title, new ticket, switch view or board, Needs you, and the open ticket's status and priority), `/` search, `l` columns or list, `g` Board/Graph, `d` Docs, `n` new, `i` Needs you, `Shift+B` board switcher, `p` priority, `j`/`k` move, `Enter` open,
 `t` theme, `?` shortcuts, `Esc` close. The ⚙ button sets theme (System / Light / Dark), density
-(Comfortable / Compact) and the "While you were away" digest, per browser. The digest itself is grouped by the server (`GET digest`), so every device and teammate sees the same rows for the same window; its bar picks the window: **Last visit** (when this browser last dismissed it; the default), **24 h** or **Since Mon** (Monday 00:00 your time). A browser opening the board for the first time starts counting then and shows nothing yet. On a board with 2+ human owners it also has **I am** (one of them, or Not set): the web UI then sends that name as `by` on answer, reject, accept, notes and split, so the signed body note and the activity log say who clicked instead of `human`, and the Filters panel gets **Mine** (tickets you own, or that an agent claimed or finished for you; link param `me=1`). It is a label you pick, not a login.
+(Comfortable / Compact) and the "While you were away" digest, per browser. The digest itself is grouped by the server (`GET digest`), so every device and teammate sees the same rows for the same window; its bar picks the window: **Last visit** (when this browser last dismissed it; the default), **24 h** or **This week** (from 00:00 your time on the board's first day of the week: board setting `week_start`, `sunday` | `monday` (default) | `saturday`, API-25). A browser opening the board for the first time shows the last 24 hours and starts counting visits then. On a board with 2+ human owners it also has **I am** (one of them, or Not set): the web UI then sends that name as `by` on answer, reject, accept, notes and split, so the signed body note and the activity log say who clicked instead of `human`, and the Filters panel gets **Mine** (tickets you own, or that an agent claimed or finished for you; link param `me=1`). It is a label you pick, not a login.
 **Agents** (header button, labelled `Agents · N live` while claims are held) shows, per agent profile over 7 or 30 days, tickets finished, median work time (from the worker's first heartbeat, else its claim, to complete; or the `worked_minutes` it passed to `complete`), stuck rate (expired claims + releases with outcome `stuck` or none, flagged at 30% or more), failed checks and handoffs (`failed_check`: a test or gate failed; `handoff`: given on on purpose), splits and who is working now. Under each profile's row, every live claim of that profile: the worker (with its badge), the ticket's id and title (click to open it), the last heartbeat note, how long ago it was claimed, and the same live / quiet line and lease bar as its card; the list follows new claims and notes while the panel is open. Claims on a ticket that has children (a lead holding its epic while other agents work the children) count in no profile; they are listed under their profile marked `lead`, and a line under the table says how many were left out (AI-40).
 
 ### Lean worker context (fewer tokens per claim)
@@ -709,7 +765,7 @@ profiles, unblockd's `version`; the server's initialize reply carries it too), `
 start here for a read-only queue; `agent=`, `tag=`), `list_tickets` (`fields=`, `limit=`, `touches=`, `component=`: see Tickets), `get_ticket`, `create_ticket` (needs `agent`), `create_tickets` (a plan in one call, see Tickets), `needs_you` (what waits on a person: the Needs you panel's items, same as `GET /api/needs`), `accept_ticket`, `approve_ticket` (the human side of review: done + who approved),
 `update_ticket`, `update_tickets` (several in one all-or-nothing call, see Tickets), `split_ticket`, `delete_ticket`; for workers `claim_next`, `claim_ticket`,
 `heartbeat`, `release`, `ask_human`, `complete`, `agents_now`; for knowledge `get_context`,
-`knowledge_graph`, `architecture_map`, `read_doc`, `attach_file`, `detach_file`; to edit the architecture `arch_add_component`, `arch_update_component`, `arch_delete_component`, `arch_set_edge`, `arch_remove_edge` (each takes `agent`; they rewrite only the managed parts of the notes, see Architecture; there is no CLI command for them). Every tool takes `board=`
+`knowledge_graph`, `architecture_map`, `read_doc`, `attach_file`, `detach_file`; for images `attach_image` (`path` = a file the stdio server reads, refused by the shared `--http` server; or `data` = base64), `list_images`, `get_image`, `detach_image`; to edit the architecture `arch_add_component`, `arch_update_component`, `arch_delete_component`, `arch_set_edge`, `arch_remove_edge` (each takes `agent`; they rewrite only the managed parts of the notes, see Architecture; there is no CLI command for them). Every tool takes `board=`
 (default: the first board).
 
 **Errors and limits.** A write that breaks field rules is refused with ONE error listing every problem and its rule, e.g.
@@ -762,7 +818,7 @@ python -m unblockd.cli --dir <repo>/tickets update-many --file changes.json   # 
 python -m unblockd.cli --dir <repo>/tickets note BUG-10 "a signed, dated finding added to the ticket's notes"
 python -m unblockd.cli --dir <repo>/tickets roadmap                          # milestones in order with progress
 python -m unblockd.cli --dir <repo>/tickets overlaps [--reset] [--limit N]   # claims refused for overlapping touches, top pairs by count
-python -m unblockd.cli --dir <repo>/tickets digest --since monday            # what happened since (ISO, 24h, 7d, monday), grouped like the board's digest
+python -m unblockd.cli --dir <repo>/tickets digest --since week              # what happened since (ISO, 24h, 7d, week = the board's week_start, monday), grouped like the board's digest
 python -m unblockd.cli --dir <repo>/tickets update-board '{"wip_limit": 3, "schema": null}' --by omri   # change board settings; every problem in one error
 python -m unblockd.cli --dir <repo>/tickets update BUG-10 --milestone v0.2   # - clears it
 python -m unblockd.cli --dir <repo>/tickets migrate-milestones REL-1=v0.1 REL-2=v0.2   # version epics -> milestones
@@ -807,7 +863,7 @@ GET    next?owner=&pillar=&agent=&tag=&limit=
 GET    plan?per_agent=
 GET    agents                         who is working what now + recent activity
 GET    activity?ticket=&limit=
-GET    digest?since=                  "While you were away": one row per ticket since <ISO time> | 24h | 7d | monday (default 24h), in sections review / stuck / finished / in_progress / new
+GET    digest?since=                  "While you were away": one row per ticket since <ISO time> | 24h | 7d | week (the board's week_start) | monday (default 24h), in sections review / stuck / finished / in_progress / new
 POST   claim                          {"agent", "profile"?, "note"?, "principal"?}
 POST   tickets/<id>/claim|heartbeat|release|complete   {"agent", "note" | "reason" | "summary", "principal"?, "session"?}   (session: or header X-Unblockd-Session; CORE-88)
 GET    tickets/<id>/context?inline=0  docs + attached files to read before working it (?content=0: each doc's `sent`, without its text; a sent doc with 2 or more headings also gets `outline` + `outline_chars`; when a doc is too big or the budget ran out, `fits_budget` = the smallest `context_budget` in characters at which every doc would be sent)
@@ -826,6 +882,10 @@ GET    docs/<path>                    a doc to edit: {path, content, sha} (sha25
 PUT    docs/<path>                    {"text", "by"?} + If-Match: <sha>  write it (see Editing docs); none = create -> {path, sha, size, created} (201 when created); 409 + {content, sha} when it changed since
 GET    docs?path=a&path=b[&budget=]   several in ONE reply, within the board's context_budget: {docs, budget, used, note?}; each entry is a doc, {path, error} or {path, skipped: "budget", chars}
 POST   tickets/<id>/files             {"name", "content"}     GET / DELETE tickets/<id>/files/<name>
+GET    tickets/<id>/media             the ticket's images {ticket, images: [{name, label, type, bytes, path}], bytes, limit_bytes}
+POST   tickets/<id>/media             an image: JSON {"data": base64, "name"?, "by"?}, or the raw bytes with Content-Type image/png|jpeg|webp|gif
+                                      or application/octet-stream (?name=&by=) -> 201 {name, label, type, bytes, path, sha256, uploaded: {type, bytes}, converted, deduped?, warnings?}
+GET    tickets/<id>/media/<name>      the image itself, by name or label (see Images)     DELETE tickets/<id>/media/<name>?by=
 GET    tickets/<id>
 POST   tickets                        {"prefix": "BUG", "title": "...", "agent"?: worker name, ...}  (a human's ticket may return "warnings")
 POST   tickets/batch                  {"tickets": [{"prefix"|"id", "title", ..., "blocked_by": ["#1"]}], "agent"?}  <= 50, all or nothing -> 201 {"tickets", "ids": {"#1": id}, "warnings"?: {"#N": [...]}}
@@ -868,7 +928,7 @@ python -m unblockd.cli migrate --from tickets --to "sqlite:///unblockd.db#demo"
 python -m unblockd.cli migrate --from "sqlite:///unblockd.db#demo" --to other/tickets
 ```
 
-It copies the settings, every ticket exactly as stored (ids, `rev`, notes, results), attachments and the history,
+It copies the settings, every ticket exactly as stored (ids, `rev`, notes, results), attachments, images and the history,
 then reads it all back and compares. Live claims are not copied: workers claim again (a ticket that was `doing` shows
 as orphaned until someone moves it). Settings that point at repo files (`skills` paths, `mcp` docs) can't move into a
 database yet: the command says so before it writes anything.
@@ -931,7 +991,7 @@ changes where NEW files go: each file remembers where it was written, so turning
 Deleting a file deletes its object (a bucket that refuses keeps the file); deleting a ticket or board deletes its objects,
 and one that can't be deleted then is named on stderr instead of blocking the delete. A move (`migrate`) copies the bytes
 into the target. A MongoDB board without a bucket keeps at most 15 MB per file (one document); `attachment_max_mb`
-(default 10) applies to every board. compose has no MinIO service: CI runs `quay.io/minio/minio` for the bucket test.
+(default 10) applies to every board. compose has no bucket service: CI runs SeaweedFS (`chrislusf/seaweedfs server -s3`, one configured key) for the bucket test.
 
 **Load**: `python -m tests.load` (20,000 tickets, 200 agents; numbers in docs/internals.md "Why files, not a database").
 

@@ -10,12 +10,13 @@ Prompt `work_loop(board, profile)` and resource `unblockd://work-loop`: the work
 Prompt `plan_from_spec(board, path)`: read a spec doc, propose at most 10 linked tickets (challenged first: steelman, premortem, overlap), create them after the human approves.
 Tools: list_boards, create_board, board_info, work_plan, next_ready, list_tickets, get_ticket,
 create_ticket, create_tickets, needs_you, accept_ticket, approve_ticket, report_ticket, update_ticket, update_tickets, split_ticket, delete_ticket, for workers claim_next, claim_ticket, heartbeat,
-release, ask_human, add_note, answer, reject, complete, agents_now, roadmap, and for knowledge get_context, knowledge_graph, architecture_map, arch_add_component, arch_update_component, arch_delete_component, arch_set_edge, arch_remove_edge, read_doc, attach_file, detach_file. Every ticket tool takes board= (default: the first board).
+release, ask_human, add_note, answer, reject, complete, agents_now, roadmap, and for knowledge get_context, knowledge_graph, architecture_map, arch_add_component, arch_update_component, arch_delete_component, arch_set_edge, arch_remove_edge, read_doc, attach_file, detach_file, and for images attach_image, list_images, get_image, detach_image. Every ticket tool takes board= (default: the first board).
 Errors come back as tool errors with a plain message (bad id, bad field, unknown board...).
 """
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import hmac
 import json
@@ -36,6 +37,7 @@ except ImportError as e:  # still an ImportError: the tests skip on it
 from . import __version__
 from . import boards as bd
 from . import knowledge as kn
+from . import media
 from . import store as st
 from . import system as sy
 
@@ -138,6 +140,7 @@ def _ack(t: dict) -> dict:
 SENT: dict[tuple, dict] = {}  # (board, worker) -> {doc path: (content hash, claim number, time sent)}
 CLAIMS: dict[tuple, int] = {}  # (board, worker) -> claims taken in this session
 DEDUPE = False  # on for stdio, where one server process = one agent session; the shared --http server can't tell sessions apart
+LOCAL = False  # stdio: the server runs on the agent's own machine, so attach_image(path=) / evidence before_path can read its files (AI-75)
 SESSION: str | None = None  # stdio: a uuid at server start, sent with claim / heartbeat / complete / release (CORE-88: two chats under one name are noticed)
 WAIT_MAX = st.WAIT_MAX  # claim_next(wait_s=) cap; the shared --http server lowers it (MCP_WAIT_MAX, default 30): every waiting call holds a worker thread
 
@@ -220,7 +223,7 @@ def list_boards() -> list[dict]:
 
 @tool
 def create_board(id: str, title: str = "", root: str | None = None) -> dict:
-	"""Make a new empty board (a tickets folder with an unblockd.json) under the server's project root (root = which UNBLOCKD_ROOT
+	"""Make a new empty board (a tickets folder with an unblockd.json; the review gate on: agents' complete lands in review) under the server's project root (root = which UNBLOCKD_ROOT
 	folder, default the first). In Docker a root that is not a mounted volume is refused (the board would vanish with the container).
 	Returns the board plus `path` (and `host_path` in Docker: where it is on the mounted folder) and `agents_md`: a short block to paste into
 	the project's CLAUDE.md / AGENTS.md so every agent session claims, heartbeats and completes (CLI `agents-md --write FILE` appends it)."""
@@ -521,7 +524,7 @@ def answer(id: str, by: str | None = None, text: str = "", board: str | None = N
 
 @tool
 def approve_ticket(id: str, by: str | None = None, board: str | None = None, agent: str | None = None) -> dict:
-	"""The human side of review: approve a ticket in review. It becomes done and records who approved (result.approved_by). Refused unless its status is review, for a worker, and for whoever completed it.
+	"""The human side of review: approve a ticket in review. It becomes done and records who approved (result.approved_by); work whose PR or branch is not merged yet stays in review, approved, until the merge (result.merge). Refused unless its status is review, for a worker, and for whoever completed it.
 	by = the human approving (agent= is accepted too)."""
 	return _ack(BOARDS.get(board).approve(id, _who(agent, by)))
 
@@ -563,14 +566,20 @@ def complete(id: str, agent: str | None = None, summary: str = "", files: list[s
              handoff: str | None = None, principal: str | None = None, request_id: str | None = None, followup: dict | None = None,
              closes: list[str] | None = None, touched: list[str] | None = None, next: bool = False, branch: str | None = None, board: str | None = None, by: str | None = None,
              usage: dict | None = None, tests: list[str] | None = None, images: list[str] | None = None, not_verified: list[str] | None = None,
-             worked_minutes: int | None = None) -> dict:
+             worked_minutes: int | None = None, evidence: list[dict] | None = None, plain: str | None = None) -> dict:
 	"""Finish your claimed ticket (agent = your worker name, by= is accepted too): status done (review on boards that require a human look),
-	summary appended to its body. summary = cause -> fix -> tests, and what was NOT verified. Also stored as the ticket's `result`: files =
+	summary appended to its body. plain = what changed, for the owner: 1-3 plain sentences on one line (<= 400 chars), no code names;
+	the board shows it first (expected on review boards). summary = the technical part: cause -> fix -> tests, and what was NOT verified. Also stored as the ticket's `result`: files =
 	paths you changed, refs = PR / commit / URL, handoff = what tickets waiting on this one must know; they get it in their context as
 	`upstream`. Pass the same principal you claimed with. Evidence: tests = ["<command> -> <its last line>"], images = [screenshot paths],
 	not_verified = [what you did not check]; required on boards whose context.rules.require_evidence is set (tests or images, plus
 	not_verified, [] allowed; tickets with an exempt tag need none). worked_minutes = how long the work took, when your claim also
 	covered waiting (default: counted from your first heartbeat).
+	UI work: evidence = [{before?, after, caption}] before / after image pairs (AI-72), no HTML page: before / after = images on the
+	ticket (attach_image first; name or label) or uploaded right here: before_path / after_path = the screenshot files (stdio server:
+	nothing goes through your context, AI-75) or before_data / after_data = base64, before / after = the file name (default: the path's). Name an image by what it shows, <view>-<theme>-<width> (drawer-light-1400.png), never before / after or the ticket id; one pair
+	per view (1400 light, 1400 dark, 390); the before and after of a view share that name, so give before / after the full `name`
+	each attach_image returned (or upload them here with before_path / after_path). caption = one line: what the reviewer should see. A missing image refuses the complete.
 	A write that timed out may still have landed: get_ticket before retrying, or retry with the same request_id (any fresh id you pick
 	per write, e.g. a uuid): a repeat changes nothing and answers already: true. Repeating your own complete / release also answers already: true.
 	Part done, rest waiting on another ticket: followup={title, done_when?, blocked_by: [ids], body?, priority?, touches?} completes this one AND
@@ -581,11 +590,37 @@ def complete(id: str, agent: str | None = None, summary: str = "", files: list[s
 	next=true = also claim your next ticket in the same call (branch: see claim_next): the reply is {done: <this reply>, next: <what
 	claim_next answers: a ticket with its context, or {ticket: null, reason} incl. session_done>}.
 	usage = {input, output, cache_read, cache_write, model, source, from, to}: token counters a hook, orchestrator or person MEASURED.
-	Never fill it yourself: you cannot see your own token use, so leave it out (a Claude Code hook may add it to this call)."""
+	Never fill it yourself: you cannot see your own token use, so leave it out (a Claude Code hook may add it to this call).
+	With evidence the reply lists the pairs as stored (full image names); `warnings` names views your profile (evidence_views) asks
+	pairs of that none covers."""
 	agent = _who(agent, by)
-	return _then(_ack(BOARDS.get(board).complete(id, agent, summary, files=files, refs=refs, handoff=handoff, principal=principal,
-	                                             request_id=request_id, followup=followup, session=SESSION, closes=closes, touched=touched, usage=usage,
-	                                             tests=tests, images=images, not_verified=not_verified, worked_minutes=worked_minutes)), board, agent, next, principal, branch)
+	evidence = _inline_evidence(BOARDS.get(board), id, agent, evidence) if evidence else evidence
+	done = BOARDS.get(board).complete(id, agent, summary, files=files, refs=refs, handoff=handoff, principal=principal,
+	                                  request_id=request_id, followup=followup, session=SESSION, closes=closes, touched=touched, usage=usage,
+	                                  tests=tests, images=images, not_verified=not_verified, worked_minutes=worked_minutes, evidence=evidence, plain=plain)
+	ack = _ack(done)
+	if evidence and (ev := (done.get("result") or {}).get("evidence")):  # AI-76: the pairs as stored (full names), so the worker sees they landed
+		ack["evidence"] = [{k: p[k] for k in ("before", "after", "caption") if k in p} for p in ev]
+	return _then(ack, board, agent, next, principal, branch)
+
+
+def _inline_evidence(store, tid: str, agent: str, evidence) -> list:
+	"""complete(evidence=) items carrying before_data / after_data (base64) or before_path / after_path (files the stdio server reads,
+	AI-75): uploaded first (media.add, the before / after value or the path's file name as its file name), the pair then names the
+	stored image. Anything else goes to the store as given (it checks the shape)."""
+	if not isinstance(evidence, list):
+		return evidence
+	out = []
+	for p in evidence:
+		if isinstance(p, dict) and any(f"{k}_{x}" in p for k in ("before", "after") for x in ("data", "path")):
+			p = dict(p)
+			for k in ("before", "after"):
+				data, path = p.pop(f"{k}_data", None), p.pop(f"{k}_path", None)
+				if data is not None or path is not None:
+					raw, fname = _image_bytes(store, data, path)
+					p[k] = media.add(store, tid, raw, by=agent, filename=p.get(k) or fname)["name"]
+		out.append(p)
+	return out
 
 
 @tool
@@ -681,6 +716,65 @@ def detach_file(id: str, name: str, board: str | None = None) -> dict:
 	return kn.detach(BOARDS.get(board), id, name)
 
 
+@tool
+def attach_image(id: str, data: str | None = None, name: str | None = None, agent: str | None = None, board: str | None = None,
+                 path: str | None = None) -> dict:
+	"""Put an image on a ticket: a screenshot as review evidence (PNG, JPEG, WebP or GIF; SVG refused). path = the screenshot
+	file on your machine (the stdio server reads it: no base64 through your context; any folder), or data = the file's bytes as
+	base64 (the shared --http server can't read your files: use data, or the CLI `attach-image ID FILE` with UNBLOCKD_URL).
+	name = its file name (default: path's), which becomes its label: say what the picture shows, <view>-<theme>-<width> like
+	drawer-light-1400.png, never before / after or the ticket id. Stored out of git by default (board setting media); PNG / JPEG
+	become WebP when the server has Pillow. Up to the board's image_max_mb (default 5) per image and ticket_media_mb (60) per
+	ticket. Returns {name, label, type, bytes, path, ...}; name (drawer-light-1400.<hash>.webp) or the label, while only one
+	image has it, is what other tools take. The before and after shots of one view SHARE a name (board-light-1400.png twice is right):
+	each attach stores its own image and returns its own full `name`; put those full names in complete(evidence=...), since the
+	label alone then means two images. Only the same BYTES under the same name again return the image already there."""
+	store = BOARDS.get(board)
+	raw, fname = _image_bytes(store, data, path)
+	return media.add(store, id, raw, by=agent or None, filename=name or fname)
+
+
+def _image_bytes(store, data, path) -> tuple[bytes, str | None]:
+	"""(bytes, file name) from exactly one of data (base64) / path (a file the stdio server reads: AI-75). path on the shared
+	--http server is refused: it runs elsewhere and must not read its own disk for a caller."""
+	if (data is None) == (path is None):
+		raise st.TicketError("give the image as path (a file on your machine; stdio server) or data (base64), one of them")
+	if data is not None:
+		return media.decode(data), None
+	if not LOCAL:
+		raise st.TicketError("path works on a stdio MCP server (it runs on your machine); this shared server can't read your files: "
+		                     "send data (base64), or run `python -m unblockd.cli attach-image ID FILE` with UNBLOCKD_URL set")
+	p = Path(str(path)).expanduser()
+	if not p.is_file():
+		raise st.TicketError(f"no file {p}: give the screenshot's full path")
+	one = media.limits(store)[0]
+	if p.stat().st_size > one:
+		raise st.TicketError(f"{p.name} is {p.stat().st_size / 2**20:.1f} MB; this board takes images up to {store.config['image_max_mb']:g} MB "
+		                     "(board setting image_max_mb): scale it down, crop it, or save it as WebP / JPEG")
+	return p.read_bytes(), p.name
+
+
+@tool
+def list_images(id: str, board: str | None = None) -> dict:
+	"""A ticket's images: {images: [{name, label, type, bytes, path}], bytes, limit_bytes}."""
+	return media.listing(BOARDS.get(board), id)
+
+
+@tool
+def get_image(id: str, name: str, board: str | None = None) -> dict:
+	"""One of a ticket's images (name or label): {name, type, bytes, data (base64)}."""
+	store = BOARDS.get(board)
+	name = media.resolve(store, store._valid(id), name)
+	data, ctype = media.read(store, id, name)
+	return {"name": name, "type": ctype, "bytes": len(data), "data": base64.b64encode(data).decode()}
+
+
+@tool
+def detach_image(id: str, name: str, agent: str | None = None, board: str | None = None) -> dict:
+	"""Delete one of a ticket's images."""
+	return media.remove(BOARDS.get(board), id, name, by=agent or None)
+
+
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
@@ -721,8 +815,8 @@ def main():
 	if kept:
 		print(f"unblockd MCP: worker tools only: {', '.join(kept)}", file=sys.stderr, flush=True)
 	if "--http" not in args:
-		global DEDUPE, SESSION
-		DEDUPE = True
+		global DEDUPE, SESSION, LOCAL
+		DEDUPE = LOCAL = True
 		SESSION = uuid.uuid4().hex  # one stdio process = one worker session
 		mcp.run()
 		return

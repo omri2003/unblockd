@@ -11,15 +11,13 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import threading
 import urllib.request
 
-from .store import _now
+from .store import PR_URL, _now
 from . import system as sy
 
 INTERVAL = 60
-PR_URL = re.compile(r"^https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)/?$")
 FAILED = {"failure", "cancelled", "timed_out", "action_required", "startup_failure", "error"}
 
 
@@ -108,8 +106,7 @@ class Syncer:
 					new[t["id"]] = old[t["id"]]
 				continue
 			if e["merged"]:
-				store.update(t["id"], {"status": "done"}, by=f.by)  # the done event names who moved it (CORE-68)
-				store.add_note(t["id"], f.by, f"{f.label(e['number'])} merged — moved to done")
+				store.merged(t["id"], f.by, f"{f.label(e['number'])} merged — moved to done")  # the done event names who moved it (CORE-68); approved work waiting for it too (CORE-102)
 				continue  # done now: no cache entry
 			if e["state"] == "closed" and not e["noted"]:
 				store.add_note(t["id"], f.by, f"{f.label(e['number'])} was closed without merging; still in review")

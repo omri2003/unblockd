@@ -31,6 +31,7 @@ unblockd/secret.py      Secret key + encrypted connector passwords (CORE-41); ev
 unblockd/upgrade.py     Built-in schema upgrades (CORE-38): numbered `STEPS`; NEVER edit a released step, add one.
 unblockd/errors.py      TicketError / NotFound / Conflict, shared by rules and every connector.
 requirements-db.txt     Optional database drivers (psycopg, pymongo); core stays stdlib only.
+requirements-images.txt Optional Pillow (CORE-101: ticket images stored as WebP); extra `[images]`.
 unblockd/boards.py      Several boards: discovery, registered boards, `create()`, the `agents_md` block (AI-55). Every front door: Boards -> Store.
 unblockd/web.py         Stdlib HTTP server + REST API (`Handler._route`); serves static/index.html; `GET /healthz`.
 pyproject.toml          Package; extras `[mcp]` = requirements.txt, `[postgres]` / `[mongo]` / `[db]` = requirements-db.txt (keep them equal).
@@ -44,6 +45,7 @@ unblockd/branches.py    Branch evidence from git (any host), one daemon thread s
 unblockd/notify.py      Webhook notifications (UNBLOCKD_WEBHOOK), one daemon thread started by web.main.
 unblockd/hooks/usage.py Optional Claude Code PreToolUse hook: token usage for complete(usage=) (AI-65); never blocks.
 unblockd/chat.py        Messages API over urllib, read-only tool loop, #ID / @board resolution.
+unblockd/media.py       Images on tickets (CORE-101): review evidence, not attachments; type by magic bytes, caps, WebP with Pillow, served with nosniff + sandbox CSP.
 unblockd/knowledge.py   Docs linked to tickets, attachments, `context()` (bundle a worker reads), knowledge graph, architecture notes + their writes.
 .claude/skills/unblockd-compress/  Skill: shorter agent docs; check.py refuses a rewrite that lost a fact.
 docs/arch/              This repo's own architecture notes, one per component; keep their Connections lines true.
@@ -55,6 +57,7 @@ tests/ui_audit.mjs      Whole-app look audit against a running server (rows that
 README.md               60-second pitch + walkthrough + glossary (keep under ~1000 words); every command in it must have been run.
 CHANGELOG.md            One entry per release, drafted by scripts/release_notes.py then edited for people upgrading; mark unverified features experimental.
 docs/writing-for-agents.md  Style guide for docs agents load (DOCS-17). Follow it when editing this file.
+docs/writing-tickets.md  How to write a ticket and a three-part finish summary (DOCS-26); WORK_LOOP step 6 points at it.
 docs/internals.md       How each part works and why: the long reference moved out of this file (DOCS-18).
 docs/reference.md       Everything long for users: env vars, boards, profiles, claims, config, ticket format, UI, MCP, CLI, REST API.
 docs/screenshots/       README images; how to regenerate: docs/internals.md "Files".
@@ -113,6 +116,7 @@ Owner decisions: do not re-argue them. Date, ticket, decision, one-line reason; 
 - `[hidden]{display:none!important}` is required: component classes set `display` and would override attribute. `[hidden]` on `#depSeg` works only because of it (`.vico-g` sets `display:inline-flex`).
 - `_locked` steals lock older than 30 s through `_steal`, which holds `lock.steal` and re-checks age first. A bare `lock.unlink()` after reading stale mtime lets two processes both "steal": second deletes fresh lock first just created and both run critical section. After `_steal` loop falls through to deadline check and sleep (stuck `lock.steal` guard must not busy-spin or outlive 10 s deadline). `claims.json` that is not valid JSON raises `TicketError` telling user to delete that file (runtime state; live workers re-claim); it used to read as `{}`, silently dropping every live claim.
 - **Windows lock re-create**: right after holder deletes `lock`, Windows keeps it "delete pending" and `os.open(O_CREAT|O_EXCL)` raises `PermissionError`, not `FileExistsError`; `_locked` once let that escape, so under contention concurrent `add_note` was lost (flaky test_claims concurrent-note test, ~1 full run in 4). It now waits and retries like for held lock (real permission problem still fails after 10 s deadline, with clear message). Same family: `os.replace` over a file an unlocked reader has open (claims.json, ticket), and that open() racing the replace, raise PermissionError -> `files.replace` / `read_text` retry `REPLACE_WAIT` 5 s, then TicketError (CORE-86, tests/test_replace.py).
+- **Refused body = read it first** (CORE-116, tests/test_refused_body.py): `web.Handler._refuse` drains a too-big body (up to `DRAIN_MAX` 64 MB) and sends `Connection: close` before the 400; answering with unread request bytes made Windows reset the socket, so the client got WinError 10053 instead of the message (test_media flaked ~1 in 2 full runs).
 - `_locked` must stay re-entrant: `claim()` holds lock and calls `next_ready()`, which may sweep expired claims under same lock.
 - Expired claims are swept at START of `list()`/`get()`; sweeping inside `_decorate` was too late (tickets were already read as doing).
 - **Indicator measured before its frame** (UI-37): `slidePill` must add `.sl` (makes control `position:relative`) BEFORE it creates and measures new `.ind`; measured first, `offsetLeft/Top` were relative to drawer (e.g. 20, 124 px) and ticket's status pill slid in from below on its first open.
