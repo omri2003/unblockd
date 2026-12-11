@@ -42,7 +42,7 @@ POST   tickets/<id>/notes                {"by"?, "text", "kind"?, "pin"?, "reply
 POST   tickets/<id>/answer               {"by"?, "text"}  a human answers an ask: note "Answer to: ...", clears waiting_on (400 unless waiting_on is set)
 POST   tickets/<id>/dismiss              {"by"?, "notes": [n, ...], "undo"?}  a person read late notes on a finished ticket: Needs you stops listing them
 POST   tickets/<id>/reject               {"by"?, "reason"}  review -> todo with the reason as a note (400 unless status is review)
-POST   tickets/<id>/complete             {"agent", "summary", "files"?: [paths], "refs"?: [PR/commit/URL], "handoff"?: text, "principal"?, "followup"?: {title, done_when?, blocked_by?, body?, priority?, touches?}, "closes"?: [ids], "touched"?: [paths], "usage"?: {input, output, cache_read?, cache_write?, model?, source, from?, to?}, "tests"?: ["cmd -> last line"], "images"?: [paths], "not_verified"?: [...], "worked_minutes"?: int}  also stored as the ticket's `result`; followup = the rest as a new ticket; closes = other tickets this work finished (done under it, all or nothing); touched = paths really edited (warns on ones outside touches, CORE-47)
+POST   tickets/<id>/complete             {"agent", "summary", "files"?: [paths], "refs"?: [PR/commit/URL], "handoff"?: text, "principal"?, "followup"?: {title, done_when?, blocked_by?, body?, priority?, touches?}, "closes"?: [ids], "touched"?: [paths], "usage"?: {input, output, cache_read?, cache_write?, model?, source, from?, to?}, "tests"?: ["cmd -> last line"], "images"?: [paths], "not_verified"?: [...], "worked_minutes"?: int, "evidence"?: [{"before"?, "after", "caption"}] (images on the ticket, AI-72)}  also stored as the ticket's `result`; followup = the rest as a new ticket; closes = other tickets this work finished (done under it, all or nothing); touched = paths really edited (warns on ones outside touches, CORE-47)
 POST   tickets/<id>/split                {"titles": [...], "sequential"?, "by"?}  too big: make children, the parent waits on them -> {"parent", "children"}
 GET    tickets/<id>/context              docs + attached files to read before working it (?content=0: each doc's `sent` without its text; a sent doc over a third of the budget also gets `outline` + `outline_chars`; when a doc did not fit, `fits_budget` = the smallest budget that sends all)
 GET    knowledge                         who reads what: tickets, docs, ticket->doc (with the tag / profile it came from) and doc->doc edges, the rules that send docs, plus no_docs / broken / hubs / orphans
@@ -74,6 +74,12 @@ GET    doc?path=                         one text file from the project repo (+ 
 GET    tickets/<id>/files/<name>         an attached file  {"name", "content"}
 POST   tickets/<id>/files                {"name", "content"}  attach a text file
 DELETE tickets/<id>/files/<name>
+GET    tickets/<id>/media                the ticket's images {ticket, images: [{name, label, type, bytes, path}], bytes, limit_bytes} (CORE-101)
+POST   tickets/<id>/media                an image: JSON {"data": base64, "name"?: original file name, "by"?}, or the raw bytes with
+                                         Content-Type image/png|jpeg|webp|gif or application/octet-stream (?name=&by=). Type by magic bytes
+                                         (SVG refused), caps image_max_mb / ticket_media_mb -> 201 {name, label, type, bytes, path, sha256, uploaded, converted, deduped?, warnings?}
+GET    tickets/<id>/media/<name>         the image bytes (name or its label; its own type, nosniff, CSP sandbox, inline; ETag = the hashed name)
+DELETE tickets/<id>/media/<name>?by=
 
 Writes (POST/PATCH/PUT) must send Content-Type: application/json (else 415); an Origin header, when present, must be this server (else 403).
 GET    /healthz                          (no /api, never needs auth) {"status": "ok", "version"}: container health / k8s probes
@@ -99,6 +105,7 @@ from . import connectors
 from . import files
 from . import github
 from . import knowledge as kn
+from . import media
 from . import notify
 from . import store as st
 from . import system as sy
@@ -108,6 +115,7 @@ if not (STATIC / "index.html").is_file():
 	STATIC = STATIC.parent.parent / "static"  # a checkout (and the image, where compose mounts ./static)
 BOARDS = bd.from_env()
 MAX_BODY = 1_000_000
+RAW_IMAGE = ("image/png", "image/jpeg", "image/webp", "image/gif", "application/octet-stream")  # an image upload's raw body (CORE-101)
 
 
 def _num(q: dict, key: str, default: int) -> int:
@@ -251,20 +259,75 @@ class Handler(BaseHTTPRequestHandler):
 			return 200, kn.delete_component(store, rest[2], by=by)
 		return 405, {"error": "method not allowed"}
 
+	def _media(self, store, method: str, tid: str, name: str | None, q: dict):
+		if method == "GET" and name is None:
+			return self._send(200, media.listing(store, tid))
+		if method == "GET":
+			ref = unquote(name)
+			name = media.resolve(store, store._valid(tid), ref)  # a label works too; the ETag is always the hashed name
+			data, ctype = media.read(store, tid, name)
+			return self._image(data, ctype, name, fixed=ref == name)
+		if method == "DELETE" and name is not None:
+			return self._send(200, media.remove(store, tid, unquote(name), by=q.get("by") or None))
+		if method == "POST" and name is None:
+			one = media.limits(store)[0]
+			if (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+				b = self._body(max(MAX_BODY, one * 4 // 3 + 65536))  # base64 is 4/3 of the bytes; media.add checks the real size
+				return self._send(201, media.add(store, tid, media.decode(b.get("data")), by=b.get("by") or None, filename=b.get("name") or None))
+			return self._send(201, media.add(store, tid, self._raw(one), by=q.get("by") or None, filename=q.get("name") or None))
+		return self._send(405, {"error": "method not allowed"})
+
+	def _raw(self, limit: int) -> bytes:
+		try:
+			n = int(self.headers.get("Content-Length") or -1)
+		except ValueError:
+			n = -1
+		if n < 0:
+			raise st.TicketError("bad Content-Length")
+		if n > limit:
+			raise st.TicketError(f"the image is {n / 2**20:.1f} MB; this board takes images up to {limit / 2**20:g} MB (board setting image_max_mb)")
+		return self.rfile.read(n)
+
+	def _image(self, data: bytes, ctype: str, name: str, fixed: bool = True):
+		"""An image as itself, never as a page: its own type (from its bytes), nosniff, a CSP that runs nothing and sandboxes it if
+		opened directly, inline with its name. fixed = asked by its full (hashed) name, which never means other bytes: cached by the
+		browser for a day (private); asked by label (which a new upload may take over): revalidated every time."""
+		etag = f'"{name}"'
+		if etag in [x.strip() for x in (self.headers.get("If-None-Match") or "").split(",")]:
+			self.send_response(304)
+			self.send_header("ETag", etag)
+			self.end_headers()
+			return None
+		self.send_response(200)
+		self.send_header("Content-Type", ctype)
+		self.send_header("Content-Length", str(len(data)))
+		self.send_header("ETag", etag)
+		self.send_header("Cache-Control", "private, max-age=86400, immutable" if fixed else "private, no-cache")
+		self.send_header("X-Content-Type-Options", "nosniff")
+		self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'")
+		self.send_header("Content-Disposition", f'inline; filename="{name}"')
+		self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+		self.end_headers()
+		self.wfile.write(data)
+		return None
+
 	def _scheme(self) -> str:
 		return "https" if (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip() == "https" else "http"
 
-	def _write_refused(self, method: str):
+	def _write_refused(self, method: str, raw_ok: bool = False):
 		"""(status, message) when a write could be a cross-site request, else None. A page on another site can POST text/plain
 		(or form data) to localhost without a preflight, so writes must be JSON from the same origin. DELETE has no simple form,
-		so it needs a preflight anyway and may carry no body."""
+		so it needs a preflight anyway and may carry no body. raw_ok: an image upload may send the image's own type (RAW_IMAGE)."""
 		if method == "GET":
 			return None
 		origin = self.headers.get("Origin")
 		if origin and origin != f"{self._scheme()}://{self.headers.get('Host')}":
 			return 403, f"cross-origin write refused (Origin {origin} is not this server)"
-		if method != "DELETE" and not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
-			return 415, "writes must send Content-Type: application/json"
+		ctype = (self.headers.get("Content-Type") or "").lower()
+		if method == "POST" and raw_ok and ctype.split(";")[0].strip() in RAW_IMAGE:  # not a CORS-simple type: a page elsewhere needs a preflight
+			return None
+		if method != "DELETE" and not ctype.startswith("application/json"):
+			return 415, "writes must send Content-Type: application/json" + (" (or the image's own type: image/png, image/jpeg, image/webp, image/gif)" if raw_ok else "")
 		return None
 
 	def _route(self, method: str):
@@ -286,7 +349,7 @@ class Handler(BaseHTTPRequestHandler):
 				return self._send(200, {"status": "ok", "version": __version__})
 			if parts[:1] != ["api"]:
 				return self._send(404, {"error": "not found"})
-			if bad := self._write_refused(method):
+			if bad := self._write_refused(method, raw_ok=len(parts) >= 4 and parts[-1] == "media" and parts[-3] == "tickets"):
 				return self._send(bad[0], {"error": bad[1]})
 			if token and not self._authed(token):
 				return self._send(401, {"error": "unauthorized: open the board once with ?token=<UNBLOCKD_TOKEN> or send Authorization: Bearer <token>"})
@@ -406,6 +469,8 @@ class Handler(BaseHTTPRequestHandler):
 				if method == "DELETE" and len(rest) == 4:
 					return self._send(200, kn.detach(store, tid, rest[3]))
 				return self._send(405, {"error": "method not allowed"})
+			if rest[:1] == ["tickets"] and len(rest) in (3, 4) and rest[2] == "media":  # images (CORE-101, media.py)
+				return self._media(store, method, rest[1], rest[3] if len(rest) == 4 else None, q)
 			if method == "POST" and len(rest) == 3 and rest[0] == "tickets" and rest[2] in ("claim", "heartbeat", "release", "ask", "complete"):
 				b, tid, act = self._body(), rest[1], rest[2]
 				agent = str(b.get("agent", ""))
@@ -421,7 +486,7 @@ class Handler(BaseHTTPRequestHandler):
 					return self._send(200, store.release(tid, agent, str(b.get("reason", "")), b.get("principal"), missing=str(b.get("missing") or ""), why=str(b.get("why") or ""), request_id=b.get("request_id"), session=self._session(b), outcome=b.get("outcome") or None))
 				if act == "ask":
 					return self._send(200, store.ask(tid, agent, str(b.get("question", "")), request_id=b.get("request_id")))
-				return self._send(200, store.complete(tid, agent, str(b.get("summary", "")), files=b.get("files"), refs=b.get("refs"), handoff=b.get("handoff"), principal=b.get("principal"), request_id=b.get("request_id"), followup=b.get("followup"), session=self._session(b), closes=b.get("closes"), touched=b.get("touched"), usage=b.get("usage"), tests=b.get("tests"), images=b.get("images"), not_verified=b.get("not_verified"), worked_minutes=b.get("worked_minutes")))
+				return self._send(200, store.complete(tid, agent, str(b.get("summary", "")), files=b.get("files"), refs=b.get("refs"), handoff=b.get("handoff"), principal=b.get("principal"), request_id=b.get("request_id"), followup=b.get("followup"), session=self._session(b), closes=b.get("closes"), touched=b.get("touched"), usage=b.get("usage"), tests=b.get("tests"), images=b.get("images"), not_verified=b.get("not_verified"), worked_minutes=b.get("worked_minutes"), evidence=b.get("evidence")))
 			if method == "POST" and len(rest) == 3 and rest[0] == "tickets" and rest[2] == "notes":
 				b = self._body()
 				return self._send(200, store.add_note(rest[1], str(b.get("by") or "human"), b.get("text"), kind=b.get("kind") or "note", pin=bool(b.get("pin")),

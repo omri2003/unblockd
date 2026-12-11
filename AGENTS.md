@@ -31,6 +31,7 @@ unblockd/secret.py      Secret key + encrypted connector passwords (CORE-41); ev
 unblockd/upgrade.py     Built-in schema upgrades (CORE-38): numbered `STEPS`; NEVER edit a released step, add one.
 unblockd/errors.py      TicketError / NotFound / Conflict, shared by rules and every connector.
 requirements-db.txt     Optional database drivers (psycopg, pymongo); core stays stdlib only.
+requirements-images.txt Optional Pillow (CORE-101: ticket images stored as WebP); extra `[images]`.
 unblockd/boards.py      Several boards: discovery, registered boards, `create()`, the `agents_md` block (AI-55). Every front door: Boards -> Store.
 unblockd/web.py         Stdlib HTTP server + REST API (`Handler._route`); serves static/index.html; `GET /healthz`.
 pyproject.toml          Package; extras `[mcp]` = requirements.txt, `[postgres]` / `[mongo]` / `[db]` = requirements-db.txt (keep them equal).
@@ -44,6 +45,7 @@ unblockd/branches.py    Branch evidence from git (any host), one daemon thread s
 unblockd/notify.py      Webhook notifications (UNBLOCKD_WEBHOOK), one daemon thread started by web.main.
 unblockd/hooks/usage.py Optional Claude Code PreToolUse hook: token usage for complete(usage=) (AI-65); never blocks.
 unblockd/chat.py        Messages API over urllib, read-only tool loop, #ID / @board resolution.
+unblockd/media.py       Images on tickets (CORE-101): review evidence, not attachments; type by magic bytes, caps, WebP with Pillow, served with nosniff + sandbox CSP.
 unblockd/knowledge.py   Docs linked to tickets, attachments, `context()` (bundle a worker reads), knowledge graph, architecture notes + their writes.
 .claude/skills/unblockd-compress/  Skill: shorter agent docs; check.py refuses a rewrite that lost a fact.
 docs/arch/              This repo's own architecture notes, one per component; keep their Connections lines true.

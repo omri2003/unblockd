@@ -268,11 +268,12 @@ class FileBackend:
 		self._patch(t["id"])
 
 	def delete(self, tid: str) -> None:
-		"""The ticket and its attachments."""
+		"""The ticket, its attachments and its images (both media places: the setting may have changed)."""
 		self.path(tid).unlink()
 		self._wrote()
 		self._patch(tid, deleted=True)
-		shutil.rmtree(self.dir / "files" / tid, ignore_errors=True)
+		for d in (self.dir / "files" / tid, self.dir / "media" / tid, self.rt / "media" / tid):
+			shutil.rmtree(d, ignore_errors=True)
 
 	def numbers(self, prefix: str) -> list[int]:
 		"""Numbers already used by ids with this prefix (ART-23a counts as 23)."""
@@ -392,6 +393,36 @@ class FileBackend:
 
 	def delete_attachment(self, tid: str, name: str) -> bool:
 		p = self.dir / "files" / tid / name
+		if not p.is_file():
+			return False
+		p.unlink()
+		return True
+
+	# ---------- images (CORE-101, media.py): runtime folder (git-ignored) by default, tickets/media/<ID>/ with media: "repo" ----------
+	def _media(self, tid: str, repo: bool) -> Path:
+		return (self.dir if repo else self.rt) / "media" / tid
+
+	def media_list(self, tid: str, repo: bool = False) -> list[dict]:
+		d = self._media(tid, repo)
+		return [{"name": p.name, "bytes": p.stat().st_size} for p in sorted(d.iterdir()) if p.is_file() and not p.name.startswith(".")] if d.is_dir() else []
+
+	def media_put(self, tid: str, name: str, data: bytes, repo: bool = False) -> None:
+		if not repo:
+			self.runtime()  # writes the runtime folder's .gitignore (*): images stay out of git
+		d = self._media(tid, repo)
+		d.mkdir(parents=True, exist_ok=True)
+		fd, tmp = tempfile.mkstemp(dir=d, prefix=".up-")
+		with os.fdopen(fd, "wb") as f:
+			f.write(data)
+		os.chmod(tmp, NEW_MODE)
+		replace(tmp, d / name)  # atomic: a reader never gets half an image
+
+	def media_get(self, tid: str, name: str, repo: bool = False) -> bytes | None:
+		p = self._media(tid, repo) / name
+		return p.read_bytes() if p.is_file() else None
+
+	def media_delete(self, tid: str, name: str, repo: bool = False) -> bool:
+		p = self._media(tid, repo) / name
 		if not p.is_file():
 			return False
 		p.unlink()

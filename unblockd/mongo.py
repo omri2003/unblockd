@@ -30,6 +30,8 @@ from urllib.parse import urlsplit
 from . import s3
 from .errors import NotFound, TicketError
 
+MEDIA = "media/"  # ub_files name prefix of a ticket's images (CORE-101)
+_MEDIA_RE = re.compile("^media/")
 FILE_MAX = 15 * 2**20  # bytes of one attachment kept in the database: BSON caps a document at 16 MB
 
 BUSY_S = 10  # how long a write waits for the board lock before "try again"
@@ -353,13 +355,27 @@ class MongoBackend:
 	# ---------- attachments ----------
 	def attachment_names(self) -> dict[str, list[str]]:
 		out: dict[str, list[str]] = {}
-		for d in self.db.ub_files.find({"board": self.board}, {"_id": 0, "id": 1, "name": 1}, session=self._s).sort([("id", 1), ("name", 1)]):
+		for d in self.db.ub_files.find({"board": self.board, "name": {"$not": _MEDIA_RE}}, {"_id": 0, "id": 1, "name": 1}, session=self._s).sort([("id", 1), ("name", 1)]):
 			out.setdefault(d["id"], []).append(d["name"])
 		return out
 
 	def list_attachments(self, tid: str) -> list[dict]:
 		return [{"name": d["name"], "bytes": d["size"]}
-		        for d in self.db.ub_files.find({"board": self.board, "id": tid}, {"_id": 0, "name": 1, "size": 1}, session=self._s).sort("name")]
+		        for d in self.db.ub_files.find({"board": self.board, "id": tid, "name": {"$not": _MEDIA_RE}}, {"_id": 0, "name": 1, "size": 1}, session=self._s).sort("name")]
+
+	# images (CORE-101, media.py): ub_files documents named "media/<name>" (as sql.py does), out of the attachment lists
+	def media_list(self, tid: str, repo: bool = False) -> list[dict]:
+		return [{"name": d["name"][len(MEDIA):], "bytes": d["size"]}
+		        for d in self.db.ub_files.find({"board": self.board, "id": tid, "name": _MEDIA_RE}, {"_id": 0, "name": 1, "size": 1}, session=self._s).sort("name")]
+
+	def media_put(self, tid: str, name: str, data: bytes, repo: bool = False) -> None:
+		self.put_attachment(tid, MEDIA + name, data)
+
+	def media_get(self, tid: str, name: str, repo: bool = False) -> bytes | None:
+		return self.get_attachment(tid, MEDIA + name)
+
+	def media_delete(self, tid: str, name: str, repo: bool = False) -> bool:
+		return self.delete_attachment(tid, MEDIA + name)
 
 	def put_attachment(self, tid: str, name: str, data: bytes) -> None:
 		stored, loc = s3.stash(self, tid, name, data)  # in a bucket first (CORE-35): a failed upload writes nothing
@@ -421,9 +437,11 @@ class MongoBackend:
 			self.db.ub_docs.update_one({"board": self.board, "name": name}, {"$set": {"d": doc}}, upsert=True, session=self._s)
 
 	# ---------- a whole board at once (migrate) ----------
-	def bulk_load(self, cfg: dict | None, tickets: list[dict], files: list[tuple], events: list[dict]) -> None:
+	def bulk_load(self, cfg: dict | None, tickets: list[dict], files: list[tuple], events: list[dict], media: list[tuple] = ()) -> None:
 		"""Write a board into this EMPTY one under the board lock with batched inserts (no transaction: a long copy would pass
-		the server's transaction time limit; migrate checks the result). The lock is renewed between batches."""
+		the server's transaction time limit; migrate checks the result). The lock is renewed between batches. Images go in as
+		ub_files documents named media/<name>, like media_put (CORE-110)."""
+		files = [*files, *((i, MEDIA + n, d) for i, n, d in media)]
 		from pymongo import ReturnDocument  # noqa: PLC0415
 		token = self._acquire()
 
