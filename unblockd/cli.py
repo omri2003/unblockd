@@ -18,6 +18,7 @@
     python -m unblockd.cli context ID              # docs + attached files to read before working ID
     python -m unblockd.cli knowledge               # open tickets with no doc of their own (+ suggested docs) and broken doc refs
     python -m unblockd.cli doc PATH                # one file from the project repo
+    python -m unblockd.cli put-doc PATH --file F|- [--sha SHA]   # write a doc (a database board: stored in its database)
     python -m unblockd.cli attach ID FILE [--name N]   # attach a local text file to a ticket
     python -m unblockd.cli get ID
     python -m unblockd.cli create --prefix BUG --title "..." [--component KEY]... [--guideline TEXT]... [--skill NAME]... [--mcp NAME]... [--json '{"priority": "P1", ...}'] [--agent A]   # --agent: strict schema, may park as a proposal
@@ -33,6 +34,7 @@
     python -m unblockd.cli system info|boards|connectors   # the system database: unblockd's own data (registered boards, connectors)
     python -m unblockd.cli system add-board ID --location FOLDER_OR_URL#BOARD | --connector NAME [--title T]   # listed next to scanned boards
     python -m unblockd.cli system add-connector NAME URL [--password-stdin] | set-password NAME --password-stdin|--clear | remove-board ID | remove-connector NAME   # passwords stored encrypted (UNBLOCKD_SECRET_KEY)
+    python -m unblockd.cli system add-connector NAME "s3://ACCESS_KEY_ID@host/bucket" --password-stdin | check-bucket NAME   # a bucket for a database board's attachments
     python -m unblockd.cli db status|upgrade [--url URL]...   # schema versions of the system database + every database boards live in; upgrade applies missing steps
     python -m unblockd.cli note ID "text" [--by NAME]   # appends a signed, timestamped note to the ticket's notes (by defaults to "human")
 
@@ -180,6 +182,11 @@ class Remote:
 	def roadmap(self): return self._call("GET", "/roadmap")
 	def overlaps(self, reset=False, limit=20): return self._call("DELETE" if reset else "GET", "/overlaps", limit=limit)
 	def update_board(self, changes, by="human", expected=None): return self._call("PATCH", "/config", {"changes": changes, "by": by, **({"expected": expected} if expected else {})})
+	def profile_preview(self, profile=None, name=None): return self._call("POST", "/profiles/preview", {"profile": profile, "name": name}) if profile is not None else self._call("GET", "/profiles")
+	def set_profile(self, profile, name=None, by="human"):
+		return self._call("PUT", "/profiles/" + urllib.parse.quote(name, safe=""), {"profile": profile, "by": by}) if name else self._call("POST", "/profiles", {"profile": profile, "by": by})
+	def delete_profile(self, name, by="human"): return self._call("DELETE", "/profiles/" + urllib.parse.quote(name, safe=""), by=by)
+	def restore_profile(self, profile, by="human"): return self._call("POST", "/profiles/restore", {"profile": profile, "by": by})
 	def work_plan(self, per_agent=3): return self._call("GET", "/plan", per_agent=per_agent)
 	def agents_now(self): return self._call("GET", "/agents")
 	def digest(self, since=None): return self._call("GET", "/digest", since=since)
@@ -203,7 +210,7 @@ class Remote:
 		                  **({"branch": branch} if branch else {}), **({"wait_s": wait_s} if wait_s else {}), **_ses(session)}, timeout=30 + min(float(wait_s or 0), st.WAIT_MAX))
 	def claim_next(self, agent, profile=None, note="", principal=None, branch=None, wait_s=0, session=None):  # the server answers with the reason when empty
 		return self.claim(agent, profile=profile, note=note, principal=principal, branch=branch, wait_s=wait_s, session=session)
-	def heartbeat(self, tid, agent, note="", principal=None, until=None, session=None): return self._call("POST", f"/tickets/{tid}/heartbeat", {"agent": agent, "note": note, "principal": principal, "until": until, **_ses(session)})
+	def heartbeat(self, tid, agent, note="", principal=None, until=None, session=None, step=None): return self._call("POST", f"/tickets/{tid}/heartbeat", {"agent": agent, "note": note, "principal": principal, "until": until, **({"step": step} if step else {}), **_ses(session)})
 	def release(self, tid, agent, reason="", principal=None, missing="", why="", request_id=None, session=None, outcome=None):
 		return self._call("POST", f"/tickets/{tid}/release", {"agent": agent, "reason": reason, "principal": principal, "missing": missing, "why": why, "request_id": request_id, **_ses(session),
 		                                                      **({"outcome": outcome} if outcome else {})})
@@ -295,6 +302,11 @@ def _system(a) -> dict | list:
 		if a.clear == a.password_stdin:
 			raise st.TicketError("pass --password-stdin (and the password on stdin) or --clear")
 		return sysdb.set_password(a.name, None if a.clear else _stdin_password())
+	if a.scmd == "check-bucket":
+		from . import s3  # noqa: PLC0415
+		bk = s3.bucket(a.name)
+		bk.check()
+		return {"connector": a.name, "bucket": bk.bucket, "host": bk.host, "ok": True}
 	return sysdb.remove_connector(a.name)
 
 
@@ -400,6 +412,7 @@ def main(argv: list[str] | None = None) -> int:
 		x.add_argument(extra, required=name in ("ask", "complete"), default="")
 		if name == "heartbeat":
 			x.add_argument("--until", help="UTC ISO time a long run ends: the claim stays alive until then (capped at lease_max_minutes)")
+			x.add_argument("--step", help="short label of the step that starts now (\"unit tests\"): the board times it and, once it knows it, suggests an until (step_hint)")
 		if name == "release":
 			x.add_argument("--missing", default="", help="a tool you need and do not have")
 			x.add_argument("--why", default="", help="with --missing: one line on what you needed it for")
@@ -425,6 +438,11 @@ def main(argv: list[str] | None = None) -> int:
 	sub.add_parser("context").add_argument("id")
 	sub.add_parser("knowledge", help="tickets that would start blind (no doc of their own) and broken doc references")
 	sub.add_parser("doc", help="print a repo doc; several paths = one reply {docs} within the board's context_budget").add_argument("path", nargs="+")
+	pd = sub.add_parser("put-doc", help="write a doc (.md / .txt): into the repo on a folder board, into the database on a database board")
+	pd.add_argument("path")
+	pd.add_argument("--file", required=True, help="the doc's whole new text: a local file, or - for stdin")
+	pd.add_argument("--sha", help="the sha you last read (GET docs/<path>, or the conflict error of an earlier put-doc): needed to change an existing doc; none = create")
+	pd.add_argument("--by", default="human")
 	at = sub.add_parser("attach")
 	at.add_argument("id")
 	at.add_argument("file")
@@ -479,15 +497,17 @@ def main(argv: list[str] | None = None) -> int:
 	ab.add_argument("--title", default="")
 	ss.add_parser("remove-board", help="unregister a board (its tickets stay where they are)").add_argument("id")
 	ss.add_parser("connectors", help="the registered database addresses")
-	ac = ss.add_parser("add-connector", help="register a database address boards can live in")
+	ac = ss.add_parser("add-connector", help="register a database address boards can live in, or a bucket database boards keep attachments in")
 	ac.add_argument("name")
-	ac.add_argument("url", help="sqlite:///path.db, postgres://user@host/db or mongodb://host/db (no #board); a password in it is taken out and stored encrypted")
+	ac.add_argument("url", help="sqlite:///path.db, postgres://user@host/db or mongodb://host/db (no #board), or s3://ACCESS_KEY_ID@host/bucket[/prefix]?region=R "
+	                "(s3+http:// = plain HTTP; the secret access key is the password); a password in it is taken out and stored encrypted")
 	ac.add_argument("--password-stdin", action="store_true", help="read the password from stdin (keeps it out of shell history); stored encrypted, never shown again")
 	sp_ = ss.add_parser("set-password", help="store (encrypted) or clear a connector's password: after a lost secret key, or a new database password")
 	sp_.add_argument("name")
 	sp_.add_argument("--password-stdin", action="store_true", help="read it from stdin")
 	sp_.add_argument("--clear", action="store_true", help="remove the stored password")
 	ss.add_parser("remove-connector", help="refused while a registered board uses it").add_argument("name")
+	ss.add_parser("check-bucket", help="an s3 connector: does the bucket answer with its keys (HEAD bucket)").add_argument("name")
 	dbp = sub.add_parser("db", help="database schema versions: the system database and every database boards live in (built-in upgrades)")
 	dbs = dbp.add_subparsers(dest="dcmd", required=True)
 	for name, what in (("status", "each database's schema version and the one this unblockd needs; changes nothing"),
@@ -579,7 +599,7 @@ def main(argv: list[str] | None = None) -> int:
 			out = with_ctx(got)
 		elif a.cmd == "heartbeat":
 			box = None if url else s.inbox(a.agent, mark=True)  # remote: the server adds it
-			out = s.heartbeat(a.id, a.agent, a.note, a.principal, until=a.until, session=ses)
+			out = s.heartbeat(a.id, a.agent, a.note, a.principal, until=a.until, session=ses, **({"step": a.step} if a.step else {}))
 			if box:
 				out = {**out, "inbox": box}
 		elif a.cmd == "release":
@@ -609,6 +629,9 @@ def main(argv: list[str] | None = None) -> int:
 				out = s.read_docs(a.path) if url else kn.read_docs(s, a.path)
 			else:
 				out = s.read_doc(a.path[0]) if url else kn.read_doc(s, a.path[0])
+		elif a.cmd == "put-doc":
+			text = sys.stdin.read() if a.file == "-" else Path(a.file).read_text(encoding="utf-8")
+			out = (s.write_doc if url else lambda *x, **k: kn.write_doc(s, *x, **k))(a.path, text, expected=a.sha, by=a.by)
 		elif a.cmd == "attach":
 			f = Path(a.file)
 			out = (s.attach if url else lambda *x: kn.attach(s, *x))(a.id, a.name or f.name, f.read_text(encoding="utf-8"))

@@ -113,8 +113,8 @@ class TouchesTest(Base):
 			t = s.create({"title": "Fix src/store.py", "docs": ["docs/guide.md"]}, prefix="A")
 		finally:
 			sql.disconnect()  # before tearDown removes the file (Windows)
-		self.assertNotIn("suggested_touches", t)
-		self.assertEqual([d["kind"] for d in t["docs_checked"]], ["no_repo"])
+		self.assertNotIn("suggested_touches", t)  # no code here to name
+		self.assertEqual([d["kind"] for d in t["docs_checked"]], ["missing"])  # CORE-94: its docs live in the database, and this one isn't there
 
 
 class DocsTest(Base):

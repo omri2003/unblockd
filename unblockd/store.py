@@ -12,6 +12,7 @@ import json
 import math
 import os
 import re
+import statistics
 import sys
 import threading
 import time
@@ -60,6 +61,13 @@ DEFAULT_CONFIG = {
 	"require_evidence": False,  # CORE-23: true (or {"exempt_tags": [...]}, default ["no-evidence"]) = complete() needs tests or images + not_verified
 	"review": False,  # True: complete() lands the ticket in status "review" (still open, blocks dependents) until a human sets done
 	"context_budget": 60_000,  # characters of docs inlined into a ticket's context; the rest is listed
+	"attachment_max_mb": 10,  # CORE-35: the largest file attach_file takes, in MB (1 MB = 2**20 bytes), up to ATTACHMENT_MAX_MB
+	# CORE-35: None = attachments live with the board (a folder board: tickets/files/<ID>/; a database board: in its database).
+	# {"s3": "<connector>"} (database boards only) = new files go to that S3-compatible bucket (a connector in the system database, s3.py)
+	"attachments": None,
+	# CORE-96 (database boards only): an absolute folder on the server holding the project's code. Read only for the form's file and
+	# touches suggestions, the Docs view's suggestions and the Map's dead paths; docs and notes stay in the database, nothing is written there
+	"repo_folder": None,
 	# What a new ticket must look like. None = anything goes. Agents are refused (every problem listed), humans get `warnings`.
 	"schema": None,  # {"prefixes": {"FOG": "fog + explored map"}, "required": ["done_when"], "tags": ["bug"], "body_template": "## Why\n"}
 	# "open" (default): agents create ready tickets; "propose": a ticket created by an agent is a proposal (not claimable) until a human accepts it
@@ -102,6 +110,7 @@ UNREPORTED_SINCE = "2026-11-21"
 CONFIG_DIFF_MAX = 2000  # chars per side of a key in a config event's before / after
 ACTIVITY_MAX = 5_000_000  # bytes; past this the activity log rotates (files: activity.jsonl -> activity.1.jsonl, one old file kept)
 HISTORY_DAYS_MAX = 36_500  # config history_days: 1 .. this (100 years), or None
+ATTACHMENT_MAX_MB = 100  # config attachment_max_mb: more than 0, at most this
 _PRUNED: dict[str, str] = {}  # connector key -> UTC day this process last ran (or skipped) history cleanup: at most once a day (CORE-37)
 # API-7: the digest ("While you were away"): the events it reads, its sections in the order a person acts on them, and how far back
 # it reads (newest first, so a huge window answers with the newest DIGEST_EVENTS events and `truncated`)
@@ -312,7 +321,7 @@ def refuse_open_bind(host: str, token: str | None) -> None:
 	                 "or set UNBLOCKD_ALLOW_OPEN=1 if the port is only reachable by you (e.g. published on 127.0.0.1 by Docker).")
 
 
-AGENT_KEYS = {"name", "tags", "pillars", "model", "instructions", "docs", "skills", "mcp", "tools", "tools_off", "lease_minutes", "color"}
+AGENT_KEYS = {"name", "tags", "pillars", "components", "model", "instructions", "docs", "skills", "mcp", "tools", "tools_off", "lease_minutes", "color"}
 # a profile's badge colour (UI-123), in the order of the UI's --ag0..--ag5 tokens (static/index.html AGC; tests/test_tools.py checks they match);
 # none set = picked from a hash of the profile name
 AGENT_COLORS = ("blue", "violet", "teal", "orange", "rose", "olive")
@@ -332,6 +341,13 @@ UPDATE_MAX = 200  # tickets per update_many (the UI's bulk bar sends its whole s
 NEEDS_BODY = 6000  # Store.needs: chars of body (the description) sent per item
 NEEDS_NOTES = 10  # Store.needs: the newest notes sent per item (the panel shows the last 3 that are not the question itself)
 SKILL_KEYS, MCP_KEYS = {"path", "description"}, {"hint", "doc", "required"}
+PROFILE_KEYS = {"name", "pillars", "tags", "components", "model", "instructions", "docs", "skills", "mcp"}  # what the Agents panel edits (AI-51)
+PROFILE_TEXT_MAX = 4000  # a profile's instructions, chars
+PREVIEW_MAX = 50  # tickets listed per group by profile_preview
+STEP_KEEP = 30  # AI-62: durations kept per step label (newest), in the runtime doc `steps`
+STEP_MIN_RUNS = 3  # runs of a label before the board suggests an until for it
+STEP_FACTOR = 1.5  # suggested until = median x this (capped by lease_max_minutes)
+STEP_LIST = 10  # labels a claim reply lists in step_times
 
 
 def load_config(tickets_dir: Path) -> dict:
@@ -366,6 +382,25 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 		raise TicketError(f"{CONFIG_FILE}: done_window_days must be a positive number of days")
 	if cfg["history_days"] is not None and not (type(cfg["history_days"]) is int and 0 < cfg["history_days"] <= HISTORY_DAYS_MAX):
 		raise TicketError(f"{CONFIG_FILE}: history_days must be a number of days from 1 to {HISTORY_DAYS_MAX} (activity older than that is deleted on database boards), or null to keep it forever")
+	mb = cfg["attachment_max_mb"]
+	if not (type(mb) in (int, float) and 0 < mb <= ATTACHMENT_MAX_MB):
+		raise TicketError(f"{CONFIG_FILE}: attachment_max_mb must be a number of MB above 0, at most {ATTACHMENT_MAX_MB} (the largest file attach_file takes; default 10)")
+	at = cfg["attachments"]
+	if at is not None:
+		if not (isinstance(at, dict) and set(at) == {"s3"} and isinstance(at["s3"], str) and NAME_RE.match(at["s3"])):
+			raise TicketError(f"{CONFIG_FILE}: attachments must be null (files live with the board) or {{\"s3\": \"<connector>\"}}: "
+			                  "an S3-compatible bucket added with system add-connector")
+		if tickets_dir is not None:
+			raise TicketError(f"{CONFIG_FILE}: attachments: a folder board keeps its files in tickets/files/<ID>/ (committed with the code); "
+			                  "a bucket is for boards in a database")
+	rf = cfg["repo_folder"]
+	if rf is not None:
+		if not (isinstance(rf, str) and rf.strip() and "\x00" not in rf and (rf.startswith("/") or os.path.isabs(rf))):
+			raise TicketError(f"{CONFIG_FILE}: repo_folder must be null or an absolute folder on the server, like \"/projects/pay\" "
+			                  "(the project's code: used for file and touches suggestions only)")
+		if tickets_dir is not None:
+			raise TicketError(f"{CONFIG_FILE}: repo_folder: a folder board already reads its own repo (the folder holding tickets/); "
+			                  "repo_folder is for boards in a database")
 	if not cfg["owners"] or not all(isinstance(o, dict) and o.get("name") for o in cfg["owners"]):
 		raise TicketError(f"{CONFIG_FILE}: owners must be a non-empty list of {{\"name\", \"kind\"}}")
 	for pl in cfg["pillars"]:
@@ -374,8 +409,9 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 	for ag in cfg["agents"]:
 		if not (isinstance(ag, dict) and NAME_RE.match(str(ag.get("name", "")))):
 			raise TicketError(f"{CONFIG_FILE}: each agent needs a name like backend (a-z, 0-9, - _)")
-		if not all(isinstance(x, str) for x in ag.get("tags", []) + ag.get("pillars", []) + ag.get("docs", []) + ag.get("skills", []) + ag.get("mcp", [])):
-			raise TicketError(f"{CONFIG_FILE}: agent {ag['name']}: tags, pillars, docs, skills and mcp are lists of strings")
+		if not all(isinstance(ag.get(k, []), list) for k in ("tags", "pillars", "components", "docs", "skills", "mcp")) or not all(
+				isinstance(x, str) for x in ag.get("tags", []) + ag.get("pillars", []) + ag.get("components", []) + ag.get("docs", []) + ag.get("skills", []) + ag.get("mcp", [])):
+			raise TicketError(f"{CONFIG_FILE}: agent {ag['name']}: tags, pillars, components, docs, skills and mcp are lists of strings")
 		if set(ag) - AGENT_KEYS:
 			raise TicketError(f"{CONFIG_FILE}: agent {ag['name']}: unknown key(s) {', '.join(sorted(set(ag) - AGENT_KEYS))}. Allowed: {', '.join(sorted(AGENT_KEYS))}")
 		if ag.get("color") is not None and ag["color"] not in AGENT_COLORS:
@@ -685,7 +721,7 @@ class Store:
 		keys = [c["key"] for c in components(self)["components"]]
 		bad = [k for k in bad if k not in keys]
 		if bad and not keys:
-			if self.dir is None:
+			if self.backend.project_root() is None:
 				raise TicketError(f"components {', '.join(bad)}: this board has no architecture notes (it has no repo linked), so leave components empty")
 			if not self.config.get("architecture"):
 				raise TicketError(f"components {', '.join(bad)}: this board has no architecture. Set \"architecture\" in {CONFIG_FILE} to a repo folder "
@@ -805,6 +841,178 @@ class Store:
 		self._locked(run)
 		return self.tools_view()
 
+	def profile_preview(self, profile: dict | None = None, name: str | None = None) -> dict:
+		"""AI-51: what routing would be with `profile` saved (replacing profile `name`, or added last; no profile = the board as it is):
+		{profile, gets: {count, tickets}, double: [{id, title, profiles, to}], double_count, unrouted: {count, tickets}} over open
+		tickets (not done) not owned by a person (claim_next never offers those). double = tickets two or more profiles match with
+		nothing pinning them (with a profile: only those it is one of). Nothing is written; tickets = [{id, title}], PREVIEW_MAX each."""
+		agents = [dict(a) for a in self.config["agents"]]
+		p = None
+		if profile is not None:
+			p = self._profile_clean(profile, name, check_refs=False)
+			i = next((k for k, a in enumerate(agents) if a["name"] == (name or p["name"])), None)
+			if i is None:
+				agents.append(p)
+			else:
+				agents[i] = {**agents[i], **{k: p.get(k, []) for k in ("pillars", "tags", "components")}, "name": p["name"]}
+		humans = {o["name"] for o in self.config["owners"] if o.get("kind") == "human"}
+		ts = [t for t in self.list() if t["status"] != "done" and t.get("owner") not in humans]
+		short = lambda t: {"id": t["id"], "title": t["title"]}
+		gets, double, unrouted = [], [], []
+		for t in ts:
+			to = self.route(t, agents)
+			if p and to == p["name"]:
+				gets.append(short(t))
+			m = self.matches(t, agents)
+			if len(m) > 1 and not any(x.startswith("agent:") for x in t.get("tags", [])) and (not p or p["name"] in m):
+				double.append({**short(t), "profiles": m, "to": to})
+			if agents and not to:
+				unrouted.append(short(t))
+		return {"profile": p["name"] if p else None, "gets": {"count": len(gets), "tickets": gets[:PREVIEW_MAX]},
+		        "double": double[:PREVIEW_MAX], "double_count": len(double),
+		        "unrouted": {"count": len(unrouted), "tickets": unrouted[:PREVIEW_MAX]}}
+
+	def _profile_clean(self, profile: dict, name: str | None, check_refs: bool = True) -> dict:
+		"""Check one profile as the Agents panel edits it (PROFILE_KEYS; tools / tools_off / lease_minutes stay as stored) and return
+		it with empty keys dropped. Every problem in one error. check_refs = also refuse component keys the board has no note for."""
+		if not isinstance(profile, dict):
+			raise TicketError('profile must be an object like {"name": "researcher", "tags": ["research"], "instructions": "..."}')
+		unknown = sorted(set(profile) - PROFILE_KEYS)
+		problems = [f"unknown key(s) {', '.join(unknown)}: a profile has {', '.join(sorted(PROFILE_KEYS))}"] if unknown else []
+		out = {"name": str(profile.get("name") or name or "").strip()}
+		if not NAME_RE.match(out["name"]):
+			problems.append("name: like researcher or game-developer (a-z, 0-9, - _); its workers are then researcher-1, researcher-2")
+
+		def strs(k, ok=lambda x: True, how=""):
+			v = profile.get(k) or []
+			if isinstance(v, str):
+				v = [x for x in re.split(r"[\s,]+", v) if x]
+			if not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
+				problems.append(f"{k}: a list of names")
+				return []
+			v = list(dict.fromkeys(x.strip() for x in v if x.strip()))
+			if (bad := [x for x in v if not ok(x)]):
+				problems.append(f"{k}: {', '.join(bad)}: {how}")
+			return v
+		pil = [p["key"] for p in self.config["pillars"]]
+		out["pillars"] = strs("pillars", lambda x: x in pil, f"not a {self.config.get('pillar_label') or 'pillar'} of this board ({', '.join(pil) or 'none'})")
+		out["tags"] = [x.lower() for x in strs("tags", lambda x: bool(TAG_RE.match(x.lower())) and not x.lower().startswith("agent:"),
+		                                       "tags are lowercase a-z 0-9 : . _ - (an agent:<name> tag pins one ticket; it is not a rule)")]
+		out["components"] = strs("components")
+		out["docs"] = strs("docs", lambda x: len(x) <= 200 and ".." not in x, "repo paths (no ..), up to 200 characters")
+		out["skills"] = strs("skills", lambda x: x in self.config["skills"], f"not in the skills registry ({', '.join(self.config['skills']) or 'empty'})")
+		out["mcp"] = strs("mcp", lambda x: x in self.config["mcp"], f"not in the mcp registry ({', '.join(self.config['mcp']) or 'empty'})")
+		for k, cap in (("model", 80), ("instructions", PROFILE_TEXT_MAX)):
+			v = profile.get(k) or ""
+			if not isinstance(v, str) or len(v) > cap or (k == "model" and "\n" in v):
+				problems.append(f"{k}: {'one line of ' if k == 'model' else ''}up to {cap} characters")
+			out[k] = v.strip() if isinstance(v, str) else ""
+		if len(out["docs"]) > 20:
+			problems.append("docs: up to 20 paths")
+		if check_refs and out["components"] and not problems:
+			old = next((a.get("components", []) for a in self.config["agents"] if a["name"] == (name or out["name"])), [])
+			try:
+				self._check_components(out["components"], old)
+			except TicketError as e:
+				problems.append(str(e))
+		if problems:
+			raise TicketError(problems[0] if len(problems) == 1 else f"{len(problems)} problems, nothing saved: " + "; ".join(problems))
+		return {k: v for k, v in out.items() if v}
+
+	def set_profile(self, profile: dict, name: str | None = None, by: str = "human") -> dict:
+		"""AI-51: create (name None) or edit (name = the profile to change) one agent profile in unblockd.json, from the Agents panel.
+		A profile keeps its name (agent:<name> tags and worker names point at it): a different one is refused. Only that entry
+		changes; its tools / tools_off / lease_minutes stay. A worker is refused (settings are the owner's). Returns
+		profile_preview of the saved profile plus `config` (the board's settings now) and, for a board's first profile, `warnings`."""
+		by = str(by or "human").strip()[:40] or "human"
+		if self.profile_of(by):
+			raise TicketError(f"agent profiles are the owner's to change, and {by!r} is a worker: tell the human what to change (ask_human)")
+		p = self._profile_clean(profile, name)
+		if name and p["name"] != name:
+			raise TicketError(f"a profile keeps its name ({name}): agent:{name} tags and worker names like {name}-1 point at it. "
+			                  "Make a new profile and delete this one instead")
+		names = [a["name"] for a in self.config["agents"]]
+		if not name and p["name"] in names:
+			raise TicketError(f"there is already a profile called {p['name']}: edit that one, or pick another name")
+		if name and name not in names:
+			raise NotFound(f"no profile {name}: profiles are {', '.join(names) or 'none'}")
+		if not name and (clash := [n for n in names if n.startswith(p["name"] + "-") or p["name"].startswith(n + "-")]):
+			raise TicketError(f"{p['name']} and {clash[0]} would share worker names ({max(p['name'], clash[0], key=len)}-1 could belong to "
+			                  "either): pick a name that does not start with the other's")
+
+		def run():
+			raw, where = self.backend.read_config()
+			raw = dict(raw or {})
+			old = json.loads(json.dumps(raw))  # for the config event's before / after
+			ags = [dict(a) for a in raw.get("agents", [])]
+			i = next((k for k, a in enumerate(ags) if a.get("name") == p["name"]), None)
+			if (i is None) != (name is None):
+				raise TicketError(f"profile {p['name']} {'was deleted' if name else 'was just made'} by someone else: reopen the panel")
+			keep = {k: v for k, v in (ags[i] if i is not None else {}).items() if k not in PROFILE_KEYS}
+			if i is None:
+				ags.append(p)
+			else:
+				ags[i] = {**p, **keep}
+			raw["agents"] = ags
+			config_from(raw, where, self.dir)  # the whole board must still load (registries, ...) before anything is written
+			self._save_config(raw, by, f"{'edit' if name else 'new'} profile {p['name']}", before=old)
+		self._locked(run)
+		out = self.profile_preview(p, p["name"])
+		out["config"] = self.config
+		if not names and not name:
+			out["warnings"] = [f"this board now has an agent profile: a worker's name must start with a profile's ({p['name']}-1, "
+			                   f"{p['name']}-2), and claim refuses a name that matches none"]
+		return out
+
+	def delete_profile(self, name: str, by: str = "human") -> dict:
+		"""AI-51: remove one agent profile from unblockd.json. Refused while an open ticket pins it with agent:<name> (that tag
+		would be refused on the ticket's next edit): the error names them. Returns {deleted, profile (the entry as stored, for
+		Undo), config}."""
+		by = str(by or "human").strip()[:40] or "human"
+		if self.profile_of(by):
+			raise TicketError(f"agent profiles are the owner's to change, and {by!r} is a worker: tell the human what to change (ask_human)")
+		pinned = [t["id"] for t in self.list() if t["status"] != "done" and f"agent:{name}" in t.get("tags", [])]
+		if pinned:
+			raise TicketError(f"{len(pinned)} open ticket{'s' if len(pinned) > 1 else ''} pin {name} with the tag agent:{name} "
+			                  f"({', '.join(pinned[:10])}{'...' if len(pinned) > 10 else ''}): remove that tag first, then delete the profile")
+
+		def run():
+			raw, where = self.backend.read_config()
+			raw = dict(raw or {})
+			old = json.loads(json.dumps(raw))  # for the config event's before / after
+			ags = list(raw.get("agents", []))
+			gone = next((a for a in ags if a.get("name") == name), None)
+			if gone is None:
+				raise NotFound(f"no profile {name}: profiles are {', '.join(a.get('name', '') for a in ags) or 'none'}")
+			raw["agents"] = [a for a in ags if a is not gone]
+			if not raw["agents"]:
+				raw.pop("agents")
+			self._save_config(raw, by, f"delete profile {name}", before=old)
+			return gone
+		gone = self._locked(run)
+		return {"deleted": name, "profile": gone, "config": self.config}
+
+	def restore_profile(self, profile: dict, by: str = "human") -> dict:
+		"""Undo of delete_profile: put the stored entry back whole (tools, lease and all), last in the list."""
+		by = str(by or "human").strip()[:40] or "human"
+		if self.profile_of(by):
+			raise TicketError(f"agent profiles are the owner's to change, and {by!r} is a worker: tell the human what to change (ask_human)")
+		if not (isinstance(profile, dict) and isinstance(profile.get("name"), str)):
+			raise TicketError("profile must be the entry delete_profile returned")
+
+		def run():
+			raw, where = self.backend.read_config()
+			raw = dict(raw or {})
+			old = json.loads(json.dumps(raw))  # for the config event's before / after
+			ags = list(raw.get("agents", []))
+			if any(a.get("name") == profile["name"] for a in ags):
+				raise TicketError(f"there is already a profile called {profile['name']}")
+			raw["agents"] = ags + [profile]
+			config_from(raw, where, self.dir)
+			self._save_config(raw, by, f"restore profile {profile['name']}", before=old)
+		self._locked(run)
+		return {"restored": profile["name"], "config": self.config}
+
 	def _save_config(self, raw: dict, by: str, note: str, before: dict | None = None) -> None:
 		"""Write the board's own settings (caller holds the lock; files: unblockd.json re-indented, other keys kept), reload them, log one
 		`config` event carrying `changes` = {key: {before, after}} for every top-level key that differs from `before` (each side as JSON
@@ -837,6 +1045,14 @@ class Store:
 			raise TicketError(f"board settings are the owner's to change, and {by!r} is a worker: tell the human what to change (ask_human) or add_note")
 		if not isinstance(changes, dict) or not changes:
 			raise TicketError('changes must be an object of settings, e.g. {"wip_limit": 3} (null drops a key, back to its default); board_info shows the current ones')
+		at = changes.get("attachments")
+		if isinstance(at, dict) and isinstance(at.get("s3"), str) and self.dir is None:  # the bucket connector must exist (CORE-35)
+			from . import s3  # noqa: PLC0415
+			s3.bucket(at["s3"])
+		rf = changes.get("repo_folder")
+		if isinstance(rf, str) and self.dir is None and (rf.startswith("/") or os.path.isabs(rf)) and not os.path.isdir(rf):  # CORE-96: checked when set, not on every read
+			raise TicketError(f"repo_folder {rf!r} is not a folder on the server (in Docker: a mounted volume, e.g. /projects/<name>): "
+			                  "nothing was changed")
 		def put(base: dict, keys) -> dict:
 			out = dict(base)
 			for k in keys:
@@ -1027,7 +1243,7 @@ class Store:
 		        "effective_status": eff, "open_blockers": open_b, "blocks": list(rev.get(i, [])),
 		        "unblocks": n, "missing_blockers": [b for b in t.get("blocked_by", []) if b not in raw],
 		        "stale_days": stale, "score": PRIO_WEIGHT.get(t.get("priority"), 1) * (1 + n),
-		        "tags": t.get("tags", []), "touches": t.get("touches", []), "agent": self.route(t),
+		        "tags": t.get("tags", []), "touches": t.get("touches", []), "agent": self.route(t), **self._also(t),
 		        # timestamps only (no ages), so a ticket's JSON doesn't change while nothing happens
 		        "docs": t.get("docs", []), "notes": t.get("notes", []), "needs": t.get("needs", []), "files": ctx["attached"].get(i, []), "branches": br,
 		        "claim": ctx["claims"].get(i), **({"unreported": True} if _unreported(t) else {})}
@@ -1160,16 +1376,32 @@ class Store:
 		self._rt()
 		p.write_text(json.dumps(ign, indent=1), encoding="utf-8")
 
-	def route(self, t: dict) -> str | None:
-		"""The agent profile that should work this ticket, or None."""
-		tags = t.get("tags", [])
-		for x in tags:
+	@staticmethod
+	def _fits(ag: dict, t: dict) -> bool:
+		"""Does profile `ag` match ticket t by its rules: a shared tag, its pillar, or a shared component (the ticket's own
+		`components` field: derived-by-touches ones would need the notes read for every ticket on every board read)."""
+		return bool(set(t.get("tags", [])) & set(ag.get("tags", [])) or (t.get("pillar") and t["pillar"] in ag.get("pillars", []))
+		            or set(t.get("components") or []) & set(ag.get("components", [])))
+
+	def matches(self, t: dict, agents: list[dict] | None = None) -> list[str]:
+		"""Every profile whose rules match t, in config order (the first one gets it unless an agent:<name> tag pins it)."""
+		return [ag["name"] for ag in (self.config["agents"] if agents is None else agents) if self._fits(ag, t)]
+
+	def route(self, t: dict, agents: list[dict] | None = None) -> str | None:
+		"""The agent profile that should work this ticket, or None: its agent:<name> tag, else the first profile that matches.
+		agents = a profile list to route with instead of the board's (profile_preview)."""
+		for x in t.get("tags", []):
 			if x.startswith("agent:"):
 				return x[6:]
-		for ag in self.config["agents"]:
-			if set(tags) & set(ag.get("tags", [])) or (t.get("pillar") and t["pillar"] in ag.get("pillars", [])):
-				return ag["name"]
-		return None
+		return next(iter(self.matches(t, agents)), None)
+
+	def _also(self, t: dict) -> dict:
+		"""AI-51: {"also_matches": [names]} when more than one profile matches a ticket nothing pins: the others, which the
+		first-match rule passes over without saying so (the drawer says it and offers to pin one). {} otherwise (most tickets)."""
+		if any(x.startswith("agent:") for x in t.get("tags", [])):
+			return {}
+		m = self.matches(t)
+		return {"also_matches": m[1:]} if len(m) > 1 else {}
 
 	def unroutable(self, t: dict) -> list[str]:
 		"""CORE-82: a warning when no agent profile will take this open ticket (board with profiles, not owned by a person):
@@ -1180,9 +1412,26 @@ class Store:
 			return []
 		pil = list(dict.fromkeys(p for a in ags for p in a.get("pillars", [])))
 		tags = list(dict.fromkeys(x for a in ags for x in a.get("tags", [])))
+		comps = list(dict.fromkeys(x for a in ags for x in a.get("components", [])))
 		how = ", ".join(x for x in (f"set pillar {'/'.join(pil)}" if pil else "", f"a tag {'/'.join(tags)}" if tags else "",
+		                                f"component {'/'.join(comps)}" if comps else "",
 		                                f"tag agent:<{'|'.join(a['name'] for a in ags)}>") if x)
 		return [f"no agent profile takes {t.get('id')}: {how}, or owner a person (claim_next never offers it)"]
+
+	def unmapped(self, t: dict, arch: dict | None = None) -> list[str]:
+		"""CORE-93: a warning when the board has architecture notes and this open ticket maps to none of them (no existing key in
+		`components`, no `touches` inside a component's `paths`): the Map can't show where it works (7 tickets in progress once sat on
+		no component). [] otherwise: boards without architecture (or with no notes yet) never warn. arch = knowledge.components(self),
+		passed by a caller warning on several tickets."""
+		if t.get("status") == "done":
+			return []
+		from . import knowledge  # lazy: knowledge imports store
+		arch = arch if arch is not None else knowledge.components(self)
+		if not arch["components"] or knowledge.ticket_components(t, arch):
+			return []
+		keys = [c["key"] for c in arch["components"]]
+		some = ", ".join(keys[:8]) + (", ..." if len(keys) > 8 else "")
+		return [f"{t.get('id')} is on no Map component: set components ({some}) or touches inside a component's paths, so the Map shows where it works"]
 
 	def is_agent(self, name: str, tid: str | None = None) -> bool:
 		"""Is this author a worker rather than a person? A name that resolves to a profile, an agent owner, the holder of
@@ -1393,7 +1642,7 @@ class Store:
 				raise TicketError(self._schema_refusal(problems))
 			t = self._create(data, tid, pre, proposed_by=agent if strict and self.config["agent_tickets"] == "propose" else "", agent=agent)
 			self._record_request(agent, request_id, "create", t["id"])
-			problems = problems + ([_NO_REPORT.format(id=t["id"])] if t["status"] == "done" else []) + self.unroutable(t)  # a new ticket never has a result
+			problems = problems + ([_NO_REPORT.format(id=t["id"])] if t["status"] == "done" else []) + self.unroutable(t) + self.unmapped(t)  # a new ticket never has a result
 			return {**t, "warnings": problems} if problems else t
 		got = self._locked(run)
 		return self._already(got) if "already" in got else self._with_help(got, new=True)
@@ -1403,22 +1652,40 @@ class Store:
 
 	def hints(self, data: dict, tid: str | None = None) -> dict:
 		"""What create() / update() would add to their reply, for a ticket not saved yet (the New ticket / edit form asks while you type):
-		{similar: [{id, title, status, words, touches}], suggested_touches: [paths], docs_checked: [{path, kind, error?}]}.
+		{similar: [{id, title, status, words, touches}], suggested_touches: [paths], docs_checked: [{path, kind, error?}],
+		suggested_components: [keys]}. data may add components, pillar and prefix (for suggested_components, CORE-93).
 		tid = the ticket being edited (left out of similar). Reads only: the board (cached) and repo_index() (one walk per REPO_TTL)."""
 		if not isinstance(data, dict):
 			raise TicketError("give the ticket fields as an object: {title, body, done_when, docs, touches}")
 		t = {"id": tid or "", **{k: data.get(k) for k in self.HELP_FIELDS}}
 		t["touches"], t["docs"] = [x for x in t["touches"] or [] if isinstance(x, str)], [x for x in t["docs"] or [] if isinstance(x, str)]
-		return self._help(t, similar=True, full=True)
+		t["components"] = [x for x in data.get("components") or [] if isinstance(x, str)]
+		t["pillar"], t["prefix"] = (v if isinstance(v := data.get("pillar"), str) else None), (v if isinstance(v := data.get("prefix"), str) else None)
+		got = self._help(t, similar=True, full=True)
+		return {**got, **({"suggested_components": cs} if (cs := self._comp_help(t, got.get("suggested_touches", []))) else {})}
 
 	def _with_help(self, t: dict, new: bool = False, changed: set | frozenset = frozenset(HELP_FIELDS)) -> dict:
-		"""t (a create / update reply) plus similar (new tickets only: ids), suggested_touches and docs_checked, each only when not empty;
-		a doc agents can't read adds a `warnings` line (an image is listed, not warned)."""
-		if not changed & set(self.HELP_FIELDS):
+		"""t (a create / update reply) plus similar (new tickets only: ids), suggested_touches, docs_checked and suggested_components
+		(an unmapped open ticket on a board with components, CORE-93), each only when not empty; a doc agents can't read adds a
+		`warnings` line (an image is listed, not warned). Nothing here is written to the ticket."""
+		got = self._help(t, similar=new, docs="docs" in changed) if changed & set(self.HELP_FIELDS) else {}
+		if (cs := self._comp_help(t, got.get("suggested_touches", []))):
+			got["suggested_components"] = cs
+		if not got:
 			return t
-		got = self._help(t, similar=new, docs="docs" in changed)
 		warn = [f"docs {d['path']}: {d['error']}" for d in got.get("docs_checked", []) if d.get("error")]
 		return {**t, **got, **({"warnings": t.get("warnings", []) + warn} if warn else {})}
+
+	def _comp_help(self, t: dict, named: list[str]) -> list[str]:
+		"""Component keys to offer an unmapped open ticket (CORE-93): knowledge.component_suggestions over its touches plus the repo
+		paths its text names (`named` = suggested_touches), its pillar and its id prefix. Advice only: never written."""
+		if t.get("status") == "done":
+			return []
+		from . import knowledge  # lazy: knowledge imports store
+		arch = knowledge.components(self)
+		if not arch["components"]:
+			return []
+		return knowledge.component_suggestions(arch, t, [*(t.get("touches") or []), *named])
 
 	def _help(self, t: dict, similar: bool, docs: bool = True, full: bool = False) -> dict:
 		from . import knowledge  # lazy: knowledge imports store
@@ -1640,8 +1907,10 @@ class Store:
 				if proposed:
 					self._log("proposed", t["id"], proposed, t["title"])
 			out = {"tickets": [self.get(x) for x in done], "ids": {f"#{i + 1}": x for i, x in enumerate(done)}}
+			from . import knowledge  # lazy: knowledge imports store
+			arch = knowledge.components(self)  # read once for the batch (CORE-93)
 			for i, t in enumerate(out["tickets"]):
-				if (w := ([_NO_REPORT.format(id=t["id"])] if t["status"] == "done" else []) + self.unroutable(t)):  # done = no summary, as in create() (CORE-83)
+				if (w := ([_NO_REPORT.format(id=t["id"])] if t["status"] == "done" else []) + self.unroutable(t) + self.unmapped(t, arch)):  # done = no summary, as in create() (CORE-83)
 					warns.setdefault(f"#{i + 1}", []).extend(w)
 			return {**out, "warnings": warns} if warns else out
 		return self._locked(run)
@@ -1787,7 +2056,7 @@ class Store:
 			if not (t.get("result") or {}).get("summary"):
 				return {**self.get(t["id"]), "warnings": [_NO_REPORT.format(id=t["id"])]}
 		got = self.get(t["id"])
-		return {**got, "warnings": w} if (w := self.unroutable(got)) else got
+		return {**got, "warnings": w} if (w := self.unroutable(got) + self.unmapped(got)) else got
 
 	def update_many(self, items: list, agent: str | None = None, by: str | None = None) -> dict:
 		"""Change several tickets in ONE locked, all-or-nothing step (re-prioritise, retag, set milestone / parent / components on a
@@ -2110,13 +2379,15 @@ class Store:
 						continue
 					t = self.backend.read(tid)
 					mins = _fmt_min(self.lease_minutes(c.get("profile")))
+					last = " ".join((c.get("note") or "").split())  # AI-22: what the silent worker last said it was doing, for the next one
+					said = f"; its last heartbeat said: {last}" if last else ""
 					if t is not None:
 						if t.get("status") == "doing":
 							t["status"] = "todo"
 							t["updated"] = date.today().isoformat()
-							_append_note(t, c["agent"], f"claim by {c['agent']} expired (no heartbeat for {mins} min)", strict=False, kind="expired")
+							_append_note(t, c["agent"], f"claim by {c['agent']} expired (no heartbeat for {mins} min){said}", strict=False, kind="expired")
 							self._write(t)
-					self._log("expired", tid, c["agent"], f"no heartbeat for {mins} min; back to todo")
+					self._log("expired", tid, c["agent"], f"no heartbeat for {mins} min; back to todo{said}")
 				self._save_claims(cur)
 			self._locked(sweep)
 			claims = self._claims()
@@ -2412,8 +2683,10 @@ class Store:
 		if not principal and len(humans) > 1:
 			warn.append("no principal: this board has several human owners; pass principal=<the human you work for> so the result says who answers for it")
 		near = self._doing_overlaps(t, board)
+		steps = self.step_times()  # AI-62: how long this board's usual steps take, for heartbeat(until=)
 		return {**t, "lease_minutes": lease, "lease_left_s": int(lease * 60), "expires_at": _iso(exp),
-		        "previous_attempts": self.attempts(got, 5), **({"overlapping": near} if near else {}), **({"warnings": warn} if warn else {})}, board
+		        "previous_attempts": self.attempts(got, 5), **({"overlapping": near} if near else {}), **({"step_times": steps} if steps else {}),
+		        **({"warnings": warn} if warn else {})}, board
 
 	def _doing_overlaps(self, t: dict, board: dict) -> list[dict]:
 		"""CORE-47: the OTHER doing tickets (claimed, orphaned, or work on a branch) whose touches meet t's:
@@ -2724,6 +2997,18 @@ class Store:
 				return None
 		return None
 
+	def _lost_to(self, tid: str, agent: str, c: dict) -> str | None:
+		"""AI-22: when `agent`'s own claim on tid expired and the live claim `c` of another worker came after it, the message that says
+		so (WORK_LOOP: `you no longer hold` = stop); else None. Newest first, the first event of `agent` that starts or ends its claim."""
+		for e in self.activity(tid, limit=1_000_000):
+			if e["agent"] == agent and e["event"] in ("expired", "claim", "release", "complete", "question", "dropped", "rejected"):
+				if e["event"] != "expired":
+					return None
+				return (f"you no longer hold {tid}: your claim expired (no heartbeat for {_fmt_min(self.lease_minutes(self.profile_of(agent)))} min) "
+				        f"and {c['agent']} has claimed it since. Stop working on it: add_note({tid}) what you found so {c['agent']} gets it, "
+				        "then claim_next")
+		return None
+
 	def lease_status(self, tid: str, agent: str | None) -> dict:
 		"""What a reply to `agent` about tid adds: {lease_left_s} while it holds the live claim (plus a warning under LEASE_WARN_S),
 		a warning when its claim lapsed or someone else holds it, nothing for a caller with no claim history (a human)."""
@@ -2736,7 +3021,7 @@ class Store:
 			warn = [f"your lease on {tid} ends in {left} s: call heartbeat now, or the ticket goes back to todo"] if left < LEASE_WARN_S else []
 			return {"lease_left_s": left, "expires_at": _iso(exp), **({"warnings": warn} if warn else {})}
 		if c:
-			return {"warnings": [f"you don't hold {tid}: {c['agent']} does"]}
+			return {"warnings": [self._lost_to(tid, agent, c) or f"you don't hold {tid}: {c['agent']} does"]}
 		if self._lapsed(tid, agent):
 			return {"warnings": [f"you no longer hold {tid}: your claim expired (no heartbeat for {_fmt_min(self.lease_minutes(self.profile_of(agent)))} min). "
 			                     "heartbeat or complete takes it back while nobody else has claimed it"]}
@@ -2780,7 +3065,7 @@ class Store:
 				                  f"and it can't be taken back: {why}")
 			raise TicketError(f"{tid} isn't claimed (or the claim expired): claim it again")
 		if c["agent"] != agent:
-			raise TicketError(f"{tid} is claimed by {c['agent']}, not {agent}")
+			raise TicketError(self._lost_to(tid, agent, c) or f"{tid} is claimed by {c['agent']}, not {agent}")
 		if principal and c.get("principal") and c["principal"] != principal:  # same worker name, another human's worker
 			raise TicketError(f"{tid} is claimed by {agent} for {c['principal']}, not for {principal}")
 		if session and c.get("session") and c["session"] != session:  # both sides named one, and they differ: two live workers, one name
@@ -2805,9 +3090,13 @@ class Store:
 		        f"other's claim alive and either can finish it. Stop and pick another name ({name}) unless you are that worker, restarted")
 
 	def heartbeat(self, tid: str, agent: str, note: str = "", principal: str | None = None, until: str | None = None,
-	              session: str | None = None) -> dict:
+	              session: str | None = None, step: str | None = None) -> dict:
 		"""Keep a claim alive and say what you're doing now (shown live on the board). until = an ISO time: the claim stays
-		alive until then even without another heartbeat (a long build or render), capped at lease_max_minutes from now (AI-58)."""
+		alive until then even without another heartbeat (a long build or render), capped at lease_max_minutes from now (AI-58).
+		step = a short label of the step that starts now ("unit tests", "ui smoke"): the board times it until this worker's next
+		heartbeat with another (or no) step, note, complete or release, and once it has STEP_MIN_RUNS runs of that label the reply
+		carries `step_hint` {step, runs, median_minutes, suggest_minutes, until} (AI-62). Runtime only, never in ticket JSON."""
+		label = _step_label(step)
 		cap_warn = []
 		end = None
 		if until:
@@ -2835,10 +3124,66 @@ class Store:
 				claims[tid]["note"] = note[:300]
 			self._save_claims(claims)
 			self._log("heartbeat", tid, agent, note)
+			self._step_mark(agent, tid, label)
 			return c.get("retaken")
 		retaken = self._locked(beat)
 		out = self._with_lease(self.get(tid), agent, retaken)
+		hint = self.step_hint(label) if label else None
+		if hint:
+			out = {**out, "step_hint": hint}
 		return {**out, "warnings": out.get("warnings", []) + cap_warn} if cap_warn else out
+
+	def _step_mark(self, agent: str, tid: str | None, label: str | None = None) -> None:
+		"""AI-62 (caller holds the lock): end `agent`'s open step, if any, recording its minutes under its label, unless `label`
+		is that same step (a repeated heartbeat: still running); then open `label` (None = just end). Runtime doc `steps`:
+		{open: {agent: {step, at, ticket}}, runs: {step: [minutes, ...newest last]}}. A step longer than lease_max_minutes is
+		dropped (the worker went quiet or forgot to say it ended): it would only teach the board a wrong time."""
+		doc = self.backend.get_doc("steps") or {}
+		op, runs = doc.setdefault("open", {}), doc.setdefault("runs", {})
+		cur = op.get(agent)
+		if not cur and not label:
+			return
+		if cur and cur.get("step") == label:
+			return
+		now = time.time()
+		if cur:
+			try:
+				m = (now - _ts(cur["at"])) / 60
+			except (KeyError, TypeError, ValueError):
+				m = -1
+			if 0 < m <= float(self.config["lease_max_minutes"]):
+				runs[cur["step"]] = (runs.get(cur["step"], []) + [round(m, 1)])[-STEP_KEEP:]
+			op.pop(agent, None)
+		if label:
+			op[agent] = {"step": label, "at": _iso(now), "ticket": tid}
+		self.backend.put_doc("steps", doc)
+
+	def _step_end(self, agent: str | None) -> None:
+		"""A note, complete or release by `agent` ends its open step (AI-62)."""
+		if agent:
+			try:
+				self._locked(lambda: self._step_mark(agent, None))
+			except (OSError, TicketError):  # timing is a hint: never fail the write it follows
+				pass
+
+	def step_hint(self, step: str) -> dict | None:
+		"""AI-62: how long `step` usually takes on this board: {step, runs, median_minutes, suggest_minutes, until} once it has
+		STEP_MIN_RUNS recorded runs (median x STEP_FACTOR, at least 1 minute, at most lease_max_minutes; until = now + that,
+		UTC ISO, for heartbeat(until=)). None with less history: the worker's own guess stands."""
+		label = _step_label(step)
+		ms = (self.backend.get_doc("steps") or {}).get("runs", {}).get(label) or []
+		if not label or len(ms) < STEP_MIN_RUNS:
+			return None
+		med = statistics.median(ms)
+		sug = min(max(1.0, med * STEP_FACTOR), float(self.config["lease_max_minutes"]))
+		return {"step": label, "runs": len(ms), "median_minutes": round(med, 1), "suggest_minutes": round(sug, 1),
+		        "until": _iso(time.time() + sug * 60)}
+
+	def step_times(self) -> list[dict]:
+		"""AI-62: the step labels with enough history, most runs first (STEP_LIST): [{step, runs, median_minutes, suggest_minutes}]."""
+		runs = (self.backend.get_doc("steps") or {}).get("runs", {})
+		out = [{k: v for k, v in self.step_hint(k).items() if k != "until"} for k, ms in runs.items() if len(ms) >= STEP_MIN_RUNS]
+		return sorted(out, key=lambda h: (-h["runs"], h["step"]))[:STEP_LIST]
 
 	def _with_lease(self, t: dict, agent: str | None, retaken: bool = False) -> dict:
 		"""t plus lease_status(t, agent), and a warning when the claim was just taken back."""
@@ -2886,6 +3231,7 @@ class Store:
 		late: list[dict] = []
 		clash: list[str] = []
 		seen = self._locked(rel)
+		self._step_end(agent)  # AI-62: ends this worker's timed step
 		if seen:
 			return self._already(seen)
 		out = self._with_unread(self.get(tid), late, "release")
@@ -2945,6 +3291,7 @@ class Store:
 			self._record_request(agent, request_id, "ask", tid)
 		late: list[dict] = []
 		seen = self._locked(run)
+		self._step_end(agent)  # AI-62: ends this worker's timed step
 		return self._already(seen) if seen else self._with_unread(self.get(tid), late, "ask")
 
 	def add_note(self, tid: str, by: str, text: str, kind: str = "note", pin: bool = False, reply_to: int | None = None,
@@ -2983,6 +3330,7 @@ class Store:
 			self._log("note", tid, by.strip(), text.strip())
 			self._record_request(by.strip(), request_id, "note", tid)
 		seen = self._locked(run)
+		self._step_end(by.strip())  # AI-62: ends this worker's timed step
 		return self._with_lease(self._already(seen) if seen else self.get(tid), by.strip())
 
 	def answer(self, tid: str, by: str, text: str) -> dict:
@@ -3171,6 +3519,7 @@ class Store:
 		late: list[dict] = []
 		clash: list[str] = []
 		retaken = self._locked(done)
+		self._step_end(agent)  # AI-62: ends this worker's timed step
 		if isinstance(retaken, dict):  # a repeat: nothing changed
 			return self._already(retaken)
 		out = self._with_unread(self._with_lease(self.get(tid), None, retaken), late, "complete")
@@ -3541,6 +3890,8 @@ def _parse(t: dict) -> dict:
 		t["body"], t["notes"] = split_notes(t.get("body", ""))
 	for i, n in enumerate(t["notes"], 1):  # notes written before they were numbered
 		n.setdefault("n", i)
+	if (r := t.get("result")) is not None and not isinstance(r, dict):  # CORE-99: a result written by hand as text broke every reader
+		t["result"] = {"summary": r.strip()} if isinstance(r, str) and r.strip() else None  # (list_boards); saved on the next write
 	return t
 
 
@@ -3548,6 +3899,13 @@ def _copy(t: dict) -> dict:
 	"""A copy of a cached ticket that a caller may change freely (lists and dicts copied two levels deep: result.files, claim)."""
 	return {k: v[:] if isinstance(v, list) else {a: b[:] if isinstance(b, list) else dict(b) if isinstance(b, dict) else b for a, b in v.items()} if isinstance(v, dict) else v
 	        for k, v in t.items()}
+
+
+def _step_label(step) -> str | None:
+	"""AI-62: one label per step however it is typed: lowercase, words only, single spaces, 40 chars ("UI-smoke!" = "ui smoke")."""
+	if not isinstance(step, str):
+		return None
+	return " ".join(re.sub(r"[^a-z0-9]+", " ", step.lower()).split())[:40].strip() or None
 
 
 def _now() -> str:

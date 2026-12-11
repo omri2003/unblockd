@@ -154,7 +154,8 @@ def migrate(src: str, dst: str, force: bool = False) -> dict:
 		                  "fix the problem and run again with --force")
 	docs = [d for d in (cfg or {}).get("docs", [])] if b.dir is None else []
 	if docs:
-		warn.append(f"the board's docs ({', '.join(docs[:5])}) are repo paths, and {describe(dst)} has no repo: agents get a 'no repo linked' note for them")
+		warn.append(f"the board's docs ({', '.join(docs[:5])}) are repo paths, and {describe(dst)} keeps docs in its database: migrate does not copy "
+		            "them, so agents get 'missing' for them until each is written there (PUT docs/<path>, CLI put-doc)")
 	return {"from": describe(src), "to": describe(dst), "tickets": len(ids), "attachments": sum(len(v) for v in files.values()),
 	        "events": got, "claims_copied": 0, "warnings": warn}
 

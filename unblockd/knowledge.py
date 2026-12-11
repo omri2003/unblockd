@@ -28,7 +28,7 @@ TEXT_EXT = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".
             ".js", ".ts", ".html", ".css", ".sh", ".ps1", ".xml", ".tscn", ".tres", ".gdshader", ""}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp"}  # sent as a path (agents open them with their own tools), never inlined
 IMAGE = "image"  # expand()'s marker for an image entry: not an error, not text
-MAX_FILE = 300_000      # bytes: bigger files are listed, never inlined or uploaded
+MAX_FILE = 300_000      # bytes: bigger repo files are listed, never inlined (attachments: board setting attachment_max_mb, CORE-35)
 MAX_FOLDER = 40         # files taken from one folder/glob entry
 BUDGET = 60_000         # characters inlined per context bundle; the rest is listed for read_doc
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
@@ -43,8 +43,34 @@ NO_REPO = "this board has no repo linked, so repo paths can't be read (attach th
 
 
 def root(store) -> Path | None:
-	"""The project folder repo paths are read from; None for a board with no repo (a database board, until CORE-36)."""
+	"""The project folder repo paths are read from: a folder board's repo, or a database board's mirror of the docs and
+	architecture notes stored in its database (mirror.py, CORE-94). None = a connector with neither."""
 	return store.backend.project_root()
+
+
+def _mirrored(store) -> bool:
+	"""A database board: its docs live in its database, and root() is a local mirror of them (mirror.py)."""
+	return hasattr(store.backend, "repo_write")
+
+
+def _write_locked(store, run):
+	"""store._locked(run) for a knowledge write. A database board re-reads its docs under the lock first (another process may
+	have written since), then saves what run() changed in the mirror into the database in the same locked step; a write that
+	fails drops the mirror (it may be ahead of the database), rebuilt on the next read."""
+	if not _mirrored(store):
+		return store._locked(run)
+	from . import mirror  # noqa: PLC0415
+
+	def go():
+		root(store)
+		out = run()
+		mirror.push(store.backend)
+		return out
+	try:
+		return store._locked(go)
+	except BaseException:
+		mirror.forget(store.backend)
+		raise
 
 
 def _inside(base: Path | None, rel: str) -> Path:
@@ -62,16 +88,25 @@ SKIP_DIRS = {"node_modules", "__pycache__"}  # plus every dot-folder (.git, .ven
 LIST_MAX = 3000  # repo_files cap
 
 
-def repo_files(store) -> dict:
-	"""{files: [project-relative paths], truncated}: what the ticket form suggests for `docs` / `touches`.
-	Never leaves the project root (symlinks and junctions are not followed or listed); skips dot-folders, node_modules and the tickets folder.
-	One os.scandir per folder and DirEntry's own type bits, no stat or resolve() per entry (CORE-62: 2-4 s on a bind mount)."""
-	if root(store) is None:
-		return {"files": [], "truncated": False}
-	base, out = root(store), []
-	skip = os.path.normcase(str(store.dir.resolve()))
+def linked(store) -> Path | None:
+	"""A database board's linked repo folder (board setting repo_folder, CORE-96): the project's code on the server, read ONLY for
+	file and touches suggestions, the Docs view's suggestions and the Map's dead paths. Docs and architecture notes stay in the
+	database (root() is their mirror) and nothing is ever written here. None = no link (or the folder is gone now: nothing to read)."""
+	f = store.config.get("repo_folder")
+	if not f or not _mirrored(store):
+		return None
+	p = Path(f)
+	return p.resolve() if p.is_dir() else None
 
-	def walk(d: str, rel: str) -> bool:  # files of d, then each sub-folder, both sorted (the order os.walk gave); True = cap reached
+
+def _walk(base: Path, skip: str | None) -> tuple[list[str], bool]:
+	"""The files under base, project-relative, and whether LIST_MAX cut them. Files of a folder, then each sub-folder, both sorted
+	(the order os.walk gave). Never leaves base (symlinks and junctions are not followed or listed); skips dot-folders, SKIP_DIRS and
+	`skip` (the board's own tickets folder). One os.scandir per folder and DirEntry's own type bits, no stat or resolve() per entry
+	(CORE-62: 2-4 s on a bind mount)."""
+	out: list[str] = []
+
+	def walk(d: str, rel: str) -> bool:  # True = cap reached
 		try:
 			with os.scandir(d) as it:
 				entries = sorted(it, key=lambda e: e.name)
@@ -93,26 +128,46 @@ def repo_files(store) -> dict:
 			return True
 		return any(walk(e.path, rel + e.name + "/") for e in dirs)
 
-	if walk(str(base), ""):
-		return {"files": out[:LIST_MAX], "truncated": True}
-	return {"files": out, "truncated": False}
+	cut = walk(str(base), "")
+	return out[:LIST_MAX], cut
+
+
+def repo_files(store, docs_only: bool = False) -> dict:
+	"""{files: [project-relative paths], truncated}: what the ticket form suggests for `docs` / `touches`.
+	Never leaves the project root; skips dot-folders, node_modules and the tickets folder (_walk).
+	A database board with a linked repo folder (CORE-96): `files` = its stored docs and the linked folder's files together (sorted),
+	plus `docs` = the stored docs alone (what a ticket's `docs` can name: context() reads only those) and `linked: true`.
+	docs_only = the stored docs alone (check_docs: a docs entry must match a doc, not code)."""
+	base = root(store)
+	if base is None:
+		return {"files": [], "truncated": False}
+	skip = os.path.normcase(str(store.dir.resolve())) if store.dir is not None else None
+	files, cut = _walk(base, skip)
+	link = None if docs_only else linked(store)
+	if link is None:
+		return {"files": files, "truncated": cut}
+	code, cut2 = _walk(link, None)
+	both = sorted(set(files) | set(code))
+	return {"files": both[:LIST_MAX], "truncated": cut or cut2 or len(both) > LIST_MAX, "docs": files, "linked": True}
 
 
 REPO_TTL = 30.0  # seconds repo_index() reuses one repo_files() walk (CORE-78: create / update read it on every call)
-_REPO: dict[str, tuple[float, dict]] = {}  # project root -> (when walked, index)
+_REPO: dict[tuple, tuple[float, dict]] = {}  # (project root, linked folder or None) -> (when walked, index)
 
 
-def repo_index(store) -> dict | None:
+def repo_index(store, docs_only: bool = False) -> dict | None:
 	"""{files: set, names: {file name: [paths]}, dirs: set ("a/b/"), truncated} from repo_files(), reused for REPO_TTL seconds per
-	project (a file added since may not be named yet: a suggestion lags, nothing breaks). None = no repo (a database board)."""
+	project (a file added since may not be named yet: a suggestion lags, nothing breaks). None = no repo. A database board's linked
+	repo folder counts (touches name code), unless docs_only (check_docs: docs come from the database alone)."""
 	base = root(store)
 	if base is None:
 		return None
-	key, now = str(base), time.monotonic()
+	link = None if docs_only else linked(store)
+	key, now = (str(base), str(link) if link else None), time.monotonic()
 	hit = _REPO.get(key)
 	if hit and now - hit[0] < REPO_TTL:
 		return hit[1]
-	got = repo_files(store)
+	got = repo_files(store, docs_only)
 	names: dict[str, list[str]] = {}
 	for f in got["files"]:
 		names.setdefault(f.rsplit("/", 1)[-1], []).append(f)
@@ -177,7 +232,7 @@ def check_docs(store, docs: list[str]) -> list[dict]:
 			out.append({"path": d, "kind": "outside", "error": str(e)})
 			continue
 		if glob or p.is_dir():
-			idx = repo_index(store)
+			idx = repo_index(store, docs_only=True)
 			if glob:
 				pat = entry.strip().replace("\\", "/").lstrip("/")
 				hits = [f for f in idx["files"] if fnmatch.fnmatch(f, pat) or fnmatch.fnmatch(f, pat.replace("**/", ""))]
@@ -371,6 +426,11 @@ def list_files(store, tid: str) -> list[dict]:
 	return store.backend.list_attachments(store._valid(tid))
 
 
+def attach_limit(store) -> int:
+	"""The largest attachment this board takes, in bytes (board setting attachment_max_mb, CORE-35)."""
+	return int(store.config["attachment_max_mb"] * 2**20)
+
+
 def attach(store, tid: str, name: str, content: str) -> dict:
 	if not NAME_RE.match(name or ""):
 		raise TicketError(f"bad file name {name!r}: letters, digits, . _ - (max 100)")
@@ -379,8 +439,10 @@ def attach(store, tid: str, name: str, content: str) -> dict:
 	if not isinstance(content, str):
 		raise TicketError("content must be text")
 	data = content.encode("utf-8")
-	if len(data) > MAX_FILE:
-		raise TicketError(f"{name} is {len(data)} bytes; the limit is {MAX_FILE}. Link it with docs instead.")
+	if len(data) > attach_limit(store):
+		mb = store.config["attachment_max_mb"]
+		raise TicketError(f"{name} is {len(data) / 2**20:.1f} MB; this board takes files up to {mb:g} MB (board setting attachment_max_mb). "
+		                  "Split it, or link it with docs instead.")
 	store.get(tid)  # must exist
 	store.backend.put_attachment(tid, name, data)
 	store._log("attach", tid, None, name)
@@ -450,16 +512,21 @@ def _doc_path(store, path: str) -> tuple[Path, str]:
 	parts = [x.lower() for x in p.relative_to(base).parts] if p != base else []
 	if ".git" in parts:
 		raise TicketError(f"{rel}: files under .git can't be written")
-	tdir = Path(store.backend.dir).resolve()
-	if p == tdir or tdir in p.parents:
+	tdir = Path(store.backend.dir).resolve() if store.backend.dir is not None else None
+	if tdir is not None and (p == tdir or tdir in p.parents):
 		raise TicketError(f"{rel}: the tickets folder is the board's own data; change tickets with the ticket tools, attach files with attach_file")
 	if p.suffix.lower() not in DOC_EXT:
 		raise TicketError(f"{rel}: only {' and '.join(sorted(DOC_EXT))} docs can be written here")
 	return p, p.relative_to(base).as_posix()
 
 
+def _stored(store) -> str:
+	return "database" if _mirrored(store) else "repo"
+
+
 def get_doc(store, path: str) -> dict:
-	"""A doc to edit: {path, content, sha, size} (GET docs/<path>). Same rules as write_doc, so what you can open you can save."""
+	"""A doc to edit: {path, content, sha, size, stored} (GET docs/<path>). Same rules as write_doc, so what you can open you can save.
+	stored = "repo" (a file in the project, edits stay uncommitted) | "database" (a database board, CORE-94): the editor says which (CORE-95)."""
 	p, rel = _doc_path(store, path)
 	if not p.is_file():
 		raise TicketError(f"no file {rel} in the project (PUT docs/{rel} without If-Match creates it)")
@@ -470,7 +537,7 @@ def get_doc(store, path: str) -> dict:
 		text = data.decode("utf-8")
 	except UnicodeDecodeError as e:
 		raise TicketError(f"{rel} is not valid UTF-8 (first bad byte at offset {e.start}): re-save it as UTF-8 before editing it here")
-	return {"path": rel, "content": text, "sha": doc_sha(data), "size": len(data)}
+	return {"path": rel, "content": text, "sha": doc_sha(data), "size": len(data), "stored": _stored(store)}
 
 
 def _same_endings(text: str, old: bytes) -> str:
@@ -488,7 +555,7 @@ def write_doc(store, path: str, text: str, expected: str | None = None, by: str 
 	(GET docs/<path>): a different one = Conflict carrying the current text and sha (REST 409). No `expected` = create: the file must
 	not exist and its folder must. Under the board lock, so of two writes from the same sha one wins. Line endings and a final newline
 	are kept (_same_endings); an unchanged doc is not written. Logs one `doc` event. Edits stay uncommitted (review them in git).
-	Returns {path, sha, size, created, unchanged?}."""
+	Returns {path, sha, size, created, stored (see get_doc), unchanged?}."""
 	p, rel = _doc_path(store, path)
 	if not isinstance(text, str):
 		raise TicketError("text must be the doc's whole content as a string")
@@ -505,7 +572,9 @@ def write_doc(store, path: str, text: str, expected: str | None = None, by: str 
 			if expected:
 				raise Conflict(f"{rel} no longer exists (deleted since you read it): send it again without If-Match to create it",
 				               extra={"path": rel, "content": None, "sha": None})
-			if not p.parent.is_dir():
+			if _mirrored(store):  # no repo: a folder is only part of a doc's path
+				p.parent.mkdir(parents=True, exist_ok=True)
+			elif not p.parent.is_dir():
 				raise TicketError(f"folder {p.parent.relative_to(root(store)).as_posix() or '.'} does not exist: docs are created in an existing folder")
 		else:
 			cur = doc_sha(old)
@@ -518,7 +587,7 @@ def write_doc(store, path: str, text: str, expected: str | None = None, by: str 
 		if len(data) > MAX_FILE:
 			raise TicketError(f"{rel} would be {len(data)} bytes; docs up to {MAX_FILE} can be written here")
 		if data == old:
-			return {"path": rel, "sha": doc_sha(data), "size": len(data), "created": False, "unchanged": True}
+			return {"path": rel, "sha": doc_sha(data), "size": len(data), "created": False, "stored": _stored(store), "unchanged": True}
 		tmp = p.with_name(f".{p.name}.unblockd-tmp")
 		try:
 			tmp.write_bytes(data)
@@ -531,8 +600,8 @@ def write_doc(store, path: str, text: str, expected: str | None = None, by: str 
 		_COMPS.clear()  # an architecture note written this way shows on the Map at once
 		_HAS.clear()
 		store._log("doc", None, by, f"{'create' if old is None else 'edit'} {rel}")
-		return {"path": rel, "sha": doc_sha(data), "size": len(data), "created": old is None}
-	return store._locked(run)
+		return {"path": rel, "sha": doc_sha(data), "size": len(data), "created": old is None, "stored": _stored(store)}
+	return _write_locked(store, run)
 
 
 READ_MAX = 50  # paths per read_docs call
@@ -864,7 +933,7 @@ def components(store) -> dict:
 	edges: [{from, to, text}], broken_links: [{from, target}], error?}. folder None = feature off; a folder that does not exist yet = no
 	components, no error (the first add_component creates it). Format: docs/reference.md."""
 	folder = store.config.get("architecture") or None
-	if root(store) is None:  # no repo, so no notes to read: the feature is off (architecture in the database: CORE-36)
+	if root(store) is None:  # no repo and no stored notes (a connector without either): the feature is off
 		folder = None
 	out = {"folder": folder, "components": [], "edges": [], "broken_links": []}
 	if not folder:
@@ -923,6 +992,23 @@ def ticket_components(t: dict, arch: dict) -> list[str]:
 	return keys
 
 
+COMP_SUG_MAX = 3  # suggested_components per reply (CORE-93)
+
+
+def component_suggestions(arch: dict, t: dict, paths: list[str] = ()) -> list[str]:
+	"""Component keys to offer a ticket that maps to none (CORE-93), at most COMP_SUG_MAX: first those whose `paths` overlap `paths`
+	(its touches plus the repo paths its text names), then a key equal to its pillar or id prefix (lowercase: pillar UI -> `ui`).
+	[] when it already maps to one. Chips a person (or agent) accepts: never written to the ticket, because a wrong component is
+	worse than none (one pillar can span several components)."""
+	if not arch["components"] or ticket_components(t, arch):
+		return []
+	out = [c["key"] for c in arch["components"] if any(_overlap(p, g) for p in paths if isinstance(p, str) for g in c["paths"])]
+	tid = t.get("id") or ""
+	names = {x.lower() for x in (t.get("pillar"), tid.split("-")[0] if "-" in tid else "", t.get("prefix")) if isinstance(x, str) and x}
+	out += [c["key"] for c in arch["components"] if c["key"] in names and c["key"] not in out]
+	return out[:COMP_SUG_MAX]
+
+
 DEAD_TTL = 60.0  # seconds a dead_paths answer is reused (CORE-59: it globbed the project on every GET architecture; a warning chip can lag a minute)
 _HAS: dict[tuple[str, str], tuple[float, bool]] = {}  # (project root, glob) -> (when, matches a file)
 
@@ -955,23 +1041,30 @@ def architecture(store) -> dict:
 	"""What the UI and tools show: components() with, per component, its open `tickets` and `counts`
 	{todo, pending, doing, review} (effective status); plus `ticket_map` {open id: [keys]} and `problems`:
 	no_contract [{from, to}] (edge with no text), dead_paths [{key, glob}] (matches no file), broken_links,
-	cross [{ticket, components}] (open tickets on >= 2 components: blast radius)."""
-	arch, base = components(store), root(store)
+	cross [{ticket, components}] (open tickets on >= 2 components: blast radius); `unmapped` {ids, doing} = open tickets on no
+	component, and those of them in progress (CORE-93: the Map's Unmapped count; empty when there are no components)."""
+	arch = components(store)
+	code = linked(store) if _mirrored(store) else root(store)  # a database board's code = its linked repo folder, if any (CORE-94, CORE-96)
 	comps = {c["key"]: c | {"tickets": [], "counts": dict.fromkeys(("todo", "pending", "doing", "review"), 0)} for c in arch["components"]}
-	tmap, cross = {}, []
+	tmap, cross, unmapped = {}, [], {"ids": [], "doing": []}
 	for t in store.list() if arch["components"] else []:
 		if t["status"] == "done":
 			continue
-		if keys := ticket_components(t, arch):
+		if not (keys := ticket_components(t, arch)):  # on no component: the Map's Unmapped count (CORE-93)
+			unmapped["ids"].append(t["id"])
+			if t["effective_status"] == "doing":
+				unmapped["doing"].append(t["id"])
+		else:
 			tmap[t["id"]] = keys
 			if len(keys) > 1:
 				cross.append({"ticket": t["id"], "components": keys})
 			for k in keys:
 				comps[k]["tickets"].append(t["id"])
 				comps[k]["counts"][t["effective_status"]] += 1
-	return {**arch, "components": list(comps.values()), "ticket_map": tmap,
+	return {**arch, "components": list(comps.values()), "ticket_map": tmap, "unmapped": unmapped,
 	        "problems": {"no_contract": [{"from": e["from"], "to": e["to"]} for e in arch["edges"] if not e["text"]],
-	                     "dead_paths": [{"key": c["key"], "glob": g} for c in arch["components"] for g in c["paths"] if not _has_file(base, g)],
+	                     "dead_paths": [{"key": c["key"], "glob": g} for c in arch["components"] for g in c["paths"]
+	                               if code is not None and not _has_file(code, g)],
 	                     "broken_links": arch["broken_links"], "cross": cross}}
 
 
@@ -1160,7 +1253,7 @@ def _arch_write(store, by, note: str, fn) -> dict:
 		_HAS.clear()  # and its new paths are checked now, not in DEAD_TTL
 		store._log("arch", None, str(by or "human")[:40], note)
 		return architecture(store)
-	return store._locked(run)
+	return _write_locked(store, run)
 
 
 def _known(notes: dict, *keys: str) -> None:
@@ -1434,12 +1527,14 @@ def suggest(store, no_docs: list[str], tickets: list[dict], rules: list[dict], b
 	heading, would only ever send a path: never offered. A ticket with no such doc gets at most WEAK_MAX `weak: true` matches
 	instead (a doc that fits, scoring > 0 but under SUGGEST_MIN, folders-only docs included), best first, so the human sees the
 	closest thing and why it is weak. Never a doc the board sends to everyone, one over MAX_FILE bytes or one in the tickets
-	folder; looks at <= SUGGEST_FILES docs, reading one only when its stamp changed (_IDX, CORE-67). No repo (a database board): {}.
+	folder; looks at <= SUGGEST_FILES docs, reading one only when its stamp changed (_IDX, CORE-67). A database board offers its stored docs,
+	matched against its stored docs and its linked repo folder's files (CORE-96). No repo: {}.
 	{ticket: [{path, size, score, why: [{touch, kind, name, where, count}], too_big?, outline?, sections?, weak?}]}. Read-only;
 	the UI adds one with a PATCH of `docs`."""
 	if root(store) is None:
 		return {}
-	files = repo_files(store)["files"]
+	got = repo_files(store)
+	files = got["files"]  # a database board's linked repo folder (CORE-96) names the code its touches point at
 	unique = {}
 	for rel in files:
 		n = rel.rpartition("/")[2]
@@ -1453,7 +1548,7 @@ def suggest(store, no_docs: list[str], tickets: list[dict], rules: list[dict], b
 		return {}
 	board = set(next((r["docs"] for r in rules if r["via"] == "board"), []))
 	base, texts = root(store), {}
-	for rel in files:
+	for rel in got.get("docs", files):  # only a doc the ticket's `docs` can name: on a database board, a stored one
 		if len(texts) >= SUGGEST_FILES:
 			break
 		if rel in board or Path(rel).suffix.lower() not in (".md", ".txt") or rel.startswith("tickets/"):

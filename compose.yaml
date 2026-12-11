@@ -91,6 +91,8 @@ services:
       interval: 5s
       retries: 30
     restart: unless-stopped
+  # No MinIO service: attachments in an S3-compatible bucket (CORE-35) need only an s3:// connector (docs/reference.md
+  # "Attachments"); CI starts quay.io/minio/minio for its test (minio/minio is no longer pullable anonymously from Docker Hub).
 
 volumes:
   unblockd-data:

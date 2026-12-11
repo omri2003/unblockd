@@ -79,11 +79,25 @@ class LeaseTest(unittest.TestCase):
 		self.s.claim("backend-1", tid="CMB-1")
 		self.quiet(20)
 		self.s.claim("backend-2", tid="CMB-1")
-		with self.assertRaisesRegex(TicketError, "claimed by backend-2"):
+		with self.assertRaisesRegex(TicketError, "you no longer hold CMB-1: your claim expired .* backend-2 has claimed it since. Stop"):
 			self.s.complete("CMB-1", "backend-1", "done")
+		self.assertIn("backend-2 has claimed it since", self.s.add_note("CMB-1", "backend-1", "found X")["warnings"][0])
+		with self.assertRaisesRegex(TicketError, "^CMB-1 is claimed by backend-2, not backend-3$"):  # never held it: the plain refusal
+			self.s.heartbeat("CMB-1", "backend-3")
 		self.s.release("CMB-1", "backend-2", "not mine")
 		with self.assertRaisesRegex(TicketError, "isn't claimed"):  # backend-2's claim ended it, not a lapse of backend-1
 			self.s.heartbeat("CMB-1", "backend-1")
+
+	def test_expiry_note_carries_the_last_heartbeat(self):
+		"""AI-22: the next worker reads what the silent one was doing (previous_attempts and the expired note), not just 'no heartbeat'."""
+		self.s.claim("backend-1", tid="CMB-1")
+		self.s.heartbeat("CMB-1", "backend-1", "schema migrated;\n  running the integration suite next")  # whitespace folded
+		self.quiet(20)
+		got = self.s.claim("backend-2", tid="CMB-1")
+		said = "its last heartbeat said: schema migrated; running the integration suite next"
+		self.assertIn(said, got["previous_attempts"][0]["note"])
+		self.assertEqual(got["notes"][-1]["kind"], "expired")
+		self.assertIn(said, got["notes"][-1]["text"])
 
 	def test_no_retake_when_the_ticket_is_no_longer_claimable(self):
 		self.s.claim("backend-1", tid="CMB-1")

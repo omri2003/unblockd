@@ -15,8 +15,9 @@ GET    next?owner=&pillar=&agent=&tag=&limit=   ready tickets ranked by priority
 GET    plan?per_agent=                   ready tickets grouped by agent profile (work_plan)
 GET    tickets/<id>
 POST   tickets                           {"prefix": "BUG", ...fields}  or  {"id": "BUG-13", ...}; "agent"? = the creating worker (strict schema, proposal gate); a human's ticket may come back with "warnings";
-                                         reply may add "similar" (ids of open look-alikes), "suggested_touches", "docs_checked" (not stored; PATCH adds the last two)
-POST   tickets/hints                     {title?, body?, done_when?, docs?, touches?, id?}  nothing written: what create / update would add -> {"similar"?: [{id, title, status, words, touches}], "suggested_touches"?: [paths], "docs_checked"?: [{path, kind, error?}]}
+                                         reply may add "similar" (ids of open look-alikes), "suggested_touches", "docs_checked" (not stored; PATCH adds the last two),
+                                         "suggested_components" (unmapped open ticket on a board with components, CORE-93; PATCH too; never set by itself)
+POST   tickets/hints                     {title?, body?, done_when?, docs?, touches?, components?, pillar?, prefix?, id?}  nothing written: what create / update would add -> {"similar"?: [{id, title, status, words, touches}], "suggested_touches"?: [paths], "docs_checked"?: [{path, kind, error?}], "suggested_components"?: [keys]}
 POST   tickets/batch                     {"tickets": [{prefix|id, ...fields}, ...], "agent"?}  up to 50, all or nothing; blocked_by / parent may say "#N" (the Nth item) -> {"tickets", "ids": {"#1": id}, "warnings"?}
 POST   tickets/<id>/accept               {"by"?}  accept an agent's proposal (400 unless proposed_by is set)
 POST   tickets/<id>/approve              {"by"?}  review -> done, recording result.approved_by / approved_at (400 unless status is review; not the completer, not a worker)
@@ -48,12 +49,18 @@ GET    knowledge                         who reads what: tickets, docs, ticket->
 GET    files                             project file paths (no .git / node_modules / tickets/, capped at 3000): what the form suggests for docs and touches
 GET    tools                             worker tool sets: {all, default, base, colors, profiles: [{name, tools, tools_off, color, effective}]}
 PUT    tools                             {"base": [...], "profiles": {name: {"tools", "tools_off", "color"?}}, "by"?}  save them (and badge colours) to unblockd.json -> the same
+GET    profiles                          routing as it is: {gets, double: [{id, title, profiles, to}], double_count, unrouted: {count, tickets}} (open tickets not owned by a person)
+POST   profiles/preview                  {"profile": {name, pillars, tags, components, ...}, "name"?}  the same if it were saved (replacing profile `name`): gets = what it would take; nothing written
+POST   profiles                          {"profile": {name, pillars?, tags?, components?, model?, instructions?, docs?, skills?, mcp?}, "by"?}  new agent profile in unblockd.json -> 201 preview + config (+ warnings)
+PUT    profiles/<name>                   {"profile": {...}, "by"?}  edit it (the name stays; tools / tools_off / lease_minutes kept) -> preview + config
+DELETE profiles/<name>?by=               400 while an open ticket pins it (agent:<name>) -> {deleted, profile (for Undo), config}
+POST   profiles/restore                  {"profile": <the deleted entry>, "by"?}  Undo of a delete -> {restored, config}
 PATCH  config                            {"changes": {key: value | null}, "by"?, "expected"?}  change the board's settings (update_board): each key replaced whole, null = back to the default;
                                          every problem in one 400, nothing written; 400 for a worker -> {changed, settings, warnings?}
 GET    roadmap                           the milestones in order with progress counts, the next one, and the unscheduled counts
 GET    overlaps[?limit=]                 claims refused for overlapping touches: {pairs: [{ticket, holder, agent, files, count, first, last}], pairs_total, refusals, since}
 DELETE overlaps                          the same, then empties the counts
-GET    architecture                      the architecture folder: components (+ open tickets, counts), edges with their contracts, ticket_map, problems
+GET    architecture                      the architecture folder: components (+ open tickets, counts), edges with their contracts, ticket_map, unmapped {ids, doing} (open tickets on no component, CORE-93), problems
 POST   architecture/components           {"key", "title", "summary"?, "paths"?: [globs], "by"?}  new note <folder>/<key>.md (the folder is created) -> the architecture payload
 PATCH  architecture/components/<key>     {"title"?, "summary"?, "paths"?, "by"?}  only the managed parts of the note change
 DELETE architecture/components/<key>?by= 400 while an open ticket lists it in `components`; else deletes the note and the lines in other notes that link to it
@@ -207,14 +214,14 @@ class Handler(BaseHTTPRequestHandler):
 		cookie = SimpleCookie(self.headers.get("Cookie") or "").get("unblockd_token")
 		return any(c and hmac.compare_digest(c.encode(), token.encode()) for c in (bearer, cookie and cookie.value))
 
-	def _body(self) -> dict:
+	def _body(self, limit: int = MAX_BODY) -> dict:
 		try:
 			n = int(self.headers.get("Content-Length") or 0)
 		except ValueError:
 			n = -1
 		if n < 0:
 			raise st.TicketError("bad Content-Length")
-		if n > MAX_BODY:
+		if n > limit:
 			raise st.TicketError("request too large")
 		try:
 			return json.loads(self.rfile.read(n) or b"{}")
@@ -340,6 +347,21 @@ class Handler(BaseHTTPRequestHandler):
 			if method == "PUT" and rest == ["tools"]:
 				b = self._body()
 				return self._send(200, store.set_tools(b.get("base"), b.get("profiles") or {}, str(b.get("by") or "human")))
+			if rest[:1] == ["profiles"] and len(rest) <= 2:  # AI-51: agent profiles from the Agents panel
+				name = unquote(rest[1]) if len(rest) == 2 else None
+				if method == "GET" and not name:
+					return self._send(200, store.profile_preview())
+				if method == "DELETE" and name:
+					return self._send(200, store.delete_profile(name, str(q.get("by") or "human")))
+				b = self._body() if method in ("POST", "PUT") else {}
+				if method == "POST" and name == "preview":
+					return self._send(200, store.profile_preview(b.get("profile"), b.get("name") or None))
+				if method == "POST" and name == "restore":
+					return self._send(200, store.restore_profile(b.get("profile"), str(b.get("by") or "human")))
+				if method == "POST" and not name:
+					return self._send(201, store.set_profile(b.get("profile"), None, str(b.get("by") or "human")))
+				if method == "PUT" and name:
+					return self._send(200, store.set_profile(b.get("profile"), name, str(b.get("by") or "human")))
 			if method == "PATCH" and rest == ["config"]:  # update_board (API-16)
 				b = self._body()
 				return self._send(200, store.update_board(b.get("changes"), str(b.get("by") or "human"),  # expected: body key or If-Match
@@ -377,7 +399,7 @@ class Handler(BaseHTTPRequestHandler):
 			if rest[:1] == ["tickets"] and len(rest) in (3, 4) and rest[2] == "files":
 				tid = rest[1]
 				if method == "POST" and len(rest) == 3:
-					b = self._body()
+					b = self._body(max(MAX_BODY, 6 * kn.attach_limit(store) + 65536))  # JSON may spell a character as \uXXXX; attach checks the bytes
 					return self._send(201, kn.attach(store, tid, str(b.get("name", "")), b.get("content")))
 				if method == "GET" and len(rest) == 4:
 					return self._send(200, {"name": rest[3], "content": kn.read_file(store, tid, rest[3])})
@@ -392,7 +414,8 @@ class Handler(BaseHTTPRequestHandler):
 					                                   wait_s=b.get("wait_s") or 0, session=self._session(b)))
 				if act == "heartbeat":
 					box = store.inbox(agent, mark=True)
-					t = store.heartbeat(tid, agent, str(b.get("note", "")), b.get("principal"), until=b.get("until") or None, session=self._session(b))
+					t = store.heartbeat(tid, agent, str(b.get("note", "")), b.get("principal"), until=b.get("until") or None, session=self._session(b),
+					                    step=b.get("step") or None)
 					return self._send(200, {**t, **({"inbox": box} if box else {})})
 				if act == "release":
 					return self._send(200, store.release(tid, agent, str(b.get("reason", "")), b.get("principal"), missing=str(b.get("missing") or ""), why=str(b.get("why") or ""), request_id=b.get("request_id"), session=self._session(b), outcome=b.get("outcome") or None))

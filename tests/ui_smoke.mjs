@@ -684,6 +684,24 @@ try {
 				ok((await page.locator('#dT .dctx .dskh').innerText()).startsWith('Skills') && (await page.locator('#dT .dsk .dcard').innerText()).includes('skills/review/SKILL.md') && !(await page.locator('#dT .cbar i').evaluateAll((xs) => xs.some((x) => (x.title || '').includes('SKILL')))), `[${tag}] docs: API-2's preview lists its skill under Skills, outside the budget bar`);
 				await noOverflow('docs preview with skills');
 			}
+			{ // CORE-95: + New doc writes a doc; the viewer's Edit saves it with If-Match; a save that lost a race (409) keeps the draft, shows the text saved since, and the next Save goes through
+				const p = `docs/smoke-${w}.md`, f = join(root, 'example', p);
+				await page.click('[data-docnew]'); await page.waitForSelector('#docPath');
+				await page.fill('#docPath', p); await page.fill('#docTa', '# Smoke\n\none\n');
+				await page.keyboard.press('Control+Enter'); await page.waitForSelector('#docv:not([hidden]) .body');
+				ok((await readFile(f, 'utf8')) === '# Smoke\n\none\n', `[${tag}] docs: + New doc created ${p}`);
+				await page.click('#docv [data-docedit]'); await page.waitForSelector('#docTa');
+				ok((await page.inputValue('#docTa')) === '# Smoke\n\none\n', `[${tag}] docs: Edit opens the doc's text`);
+				await page.fill('#docTa', '# Smoke\n\nmine\n');
+				await writeFile(f, '# Smoke\n\ntheirs\n'); // someone saved it since
+				await page.click('#docEd button[type=submit]'); await page.waitForSelector('#docEd .dthey');
+				ok((await page.inputValue('#docTa')).includes('mine') && (await page.locator('#docEd .dthey pre').innerText()).includes('theirs'), `[${tag}] docs: a 409 keeps the draft and shows the newer text`);
+				await noOverflow('doc editor after a conflict');
+				for (let i = errs.length - 1; i >= 0; i--) if (errs[i].includes('status of 409')) errs.splice(i, 1); // the browser logs the 409 this step provoked
+				await page.click('#docEd button[type=submit]'); await page.waitForSelector('#docv:not([hidden]) .body');
+				ok((await readFile(f, 'utf8')) === '# Smoke\n\nmine\n', `[${tag}] docs: Save after the conflict replaces the newer text`);
+				await page.click('[data-docclose]'); await rm(f);
+			}
 			await page.click('[data-dsel="t:UI-2"]');
 			await page.waitForSelector('#dT .dctx h3');
 			const ctx = await page.locator('#dT .dctx').innerText();
@@ -1046,6 +1064,35 @@ try {
 			await page.waitForFunction(() => document.querySelector('#compSeg [data-comp="api"]')?.getAttribute('aria-pressed') === 'true');
 			ok((await ids()).length === n && n >= 2, `[${tag}] Show N tickets on the board: expected ${n} cards, got ${(await ids()).length}`);
 			await pill('#pills [data-comp]');
+
+			// CORE-93: the Map counts open tickets on no component; Show = the board filtered by comp=- (exactly those)
+			const um = await page.evaluate(() => fetch('/api/architecture').then((r) => r.json()).then((a) => a.unmapped));
+			ok(um.ids.includes('DOC-1') && !um.ids.includes('UI-1') && !um.ids.includes('UI-2'), `[${tag}] unmapped: DOC-1 (no components, no touches), not UI-1 / UI-2; got ${um.ids}`);
+			await page.keyboard.press('m'); await page.waitForFunction(() => document.querySelector('#viewSeg [data-view="map"]')?.getAttribute('aria-pressed') === 'true');
+			await visible('#mProb .munm', 'Unmapped count on the Map');
+			{ const ut = (await page.locator('#mProb .munm').textContent()).replace(/\s+/g, ' ').trim(); ok(ut.startsWith(`Unmapped: ${um.ids.length} ticket`) && ut.includes(um.doing.length ? `(${um.doing.length} in progress)` : 'Show') && (um.doing.length || !ut.includes('in progress')), `[${tag}] Unmapped line: ${ut}`); }
+			await noOverflow('map with the Unmapped count');
+			if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/map-unmapped-${w}-${theme}.png` });
+			await page.click('#mProb .munm [data-showboard="-"]');
+			await page.waitForFunction(() => document.querySelector('#viewSeg [data-view="board"]')?.getAttribute('aria-pressed') === 'true');
+			ok(new URL(page.url()).searchParams.get('comp') === '-', `[${tag}] Show puts comp=- in the URL: ${page.url()}`);
+			ok(JSON.stringify(await ids()) === JSON.stringify([...um.ids].sort()), `[${tag}] comp=- shows exactly the unmapped open tickets: ${await ids()} vs ${um.ids}`);
+			ok((await page.locator('#pills .pill').innerText()).includes('No component'), `[${tag}] comp=- is a removable pill`);
+			if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/board-nocomp-${w}-${theme}.png` });
+			await pill('#pills [data-comp]');
+			ok((await ids()).length === all.length, `[${tag}] removing the No component pill shows everything again`);
+			// suggested components: chips under Components, a click adds one, nothing is set on its own
+			await page.keyboard.press('n'); await visible('#f-title', 'New ticket form');
+			ok((await page.locator('#fMore #f-comp').count()) === 1 && !(await page.evaluate(() => document.getElementById('fMore').open)), `[${tag}] Components folds under More in a new ticket`);
+			await page.fill('#f-title', 'unmapped idea'); await page.fill('#f-body', 'Fix the steps in docs/guide.md.');
+			await visible('#fSugC [data-sugc="docs"]', 'suggested component from a path the body names');
+			ok((await page.locator('#f-comp .pc').count()) === 0, `[${tag}] a suggested component is not set by itself`);
+			await noOverflow('suggested components');
+			if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/form-sugc-${w}-${theme}.png` });
+			await page.click('#fSugC [data-sugc="docs"]');
+			ok((await page.locator('#f-comp .pc').evaluateAll((c) => c.map((x) => x.dataset.id))).join() === 'docs' && await page.evaluate(() => document.getElementById('fMore').open), `[${tag}] the clicked suggestion joins Components, which comes into view`);
+			await page.waitForFunction(() => document.getElementById('fSugC').hidden, null, { timeout: 5000 }); // mapped now: no more suggestions
+			await page.click('#drawer [data-close]'); await page.waitForFunction(() => document.getElementById('drawer').hidden);
 		}
 		await toggle('#spanel', 'Settings panel');
 		await toggle('#apanel', 'Agents panel');
@@ -1089,6 +1136,22 @@ try {
 			await page.click('#apanel [data-treset]');
 			ok((await page.locator('#apanel [data-tb][data-t="read_doc"]').getAttribute('aria-pressed')) === 'true', `[${tag}] tools: Undo changes`);
 			ok(await page.locator(`#apanel [data-agc="${pr}:"]`).getAttribute('aria-pressed') === 'true', `[${tag}] UI-123: Undo changes drops the colour too`);
+			// AI-51: profiles from the panel. A starter template creates one at once; the editor's preview follows the rules; delete it again (later steps share the board)
+			await page.click('#apanel [data-pftpl="researcher"]'); await visible('#apanel .pfed', 'profile editor after a template');
+			await page.waitForFunction(() => /Gets \d+ open ticket/.test(document.querySelector('#pfPrev')?.innerText || ''));
+			ok((await page.locator('#apanel [data-pfedit="researcher"]').count()) === 1, `[${tag}] profiles: the template made a researcher profile`);
+			ok(await page.locator('#apanel [data-pftpl="researcher"]').count() === 0, `[${tag}] profiles: the template row hides while editing`);
+			await page.click('#apanel [data-pft="pillars"][data-v="UI"]'); // UI tickets go to frontend first: the preview says they match it too
+			await page.waitForFunction(() => /listed earlier/.test(document.querySelector('#pfPrev')?.innerText || ''));
+			await page.fill('#apanel [data-pff="instructions"]', 'Cite sources.');
+			await noOverflow('profile editor');
+			await page.click('#apanel [data-pfsave]'); await page.waitForSelector('#apanel .pfed', { state: 'detached' });
+			ok(await page.evaluate(() => fetch('/api/meta').then((r) => r.json()).then((m) => m.config.agents.find((a) => a.name === 'researcher')?.instructions === 'Cite sources.')), `[${tag}] profiles: saved to unblockd.json`);
+			ok(/1 ticket matches two profiles|tickets match two profiles/.test(await page.locator('#apanel .tlbox').first().innerText()), `[${tag}] profiles: the list warns on a double match`);
+			await page.click('#apanel [data-pfedit="researcher"]'); await page.click('#apanel [data-pfdel]');
+			await page.waitForFunction(() => fetch('/api/meta').then((r) => r.json()).then((m) => !m.config.agents.some((a) => a.name === 'researcher')));
+			await visible('#toasts .toast:has-text("Deleted profile researcher")', 'profile delete toast');
+			await page.waitForSelector('#toasts .toast:has(button)', { state: 'detached', timeout: 12000 }); // their Undo buttons must not catch a later step's click
 			await page.click('#apanel [data-aptab="stats"]');
 		}
 		await sum('#apanel');

@@ -391,6 +391,15 @@ aside.dropping{outline:3px dashed var(--jade);outline-offset:-8px}
 .docv,.kb{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);max-height:calc(100% - 32px);overflow-y:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px 20px}
 .docv{z-index:41;width:min(760px,calc(100% - 32px))}
 .docv pre:not(.mdc){white-space:pre-wrap;overflow-wrap:anywhere;font-size:.84rem;background:var(--sunk);padding:10px;border-radius:var(--r)}
+/* CORE-95: the doc editor (same panel as the viewer) */
+.doced{display:flex;flex-direction:column;gap:8px}
+.doced .dlab{display:flex;flex-direction:column;gap:4px;font-size:.85rem;color:var(--muted)}
+.doced input,.doced .dta{border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:7px 9px;font-family:var(--mono);font-size:.85rem;color:var(--ink);box-shadow:var(--sh1)}
+.doced .dta{min-height:min(52vh,460px);resize:vertical;line-height:1.45;tab-size:4;white-space:pre-wrap;overflow-wrap:anywhere}
+.doced .dfoot{display:flex;align-items:center;gap:10px;flex-wrap:wrap} .doced .dfoot .hint{flex:1 1 220px;margin:0}
+.doced .dkept{margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.doced .dthey summary{cursor:pointer;font-size:.85rem;color:var(--muted)} .doced .dthey pre{max-height:30vh;overflow:auto;margin:6px 0 0}
+.doced input{min-height:var(--ctl)}
 .kb{z-index:31;width:min(560px,calc(100% - 32px));padding-bottom:18px}
 .cmdk{position:fixed;z-index:31;top:12vh;left:50%;transform:translateX(-50%);width:min(620px,calc(100% - 32px));max-height:min(520px,76vh);display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 40px rgba(10,16,13,.25);overflow:hidden}
 .cmdk input{border:0;border-bottom:1px solid var(--line);background:none;color:var(--ink);font:inherit;font-size:1.05rem;padding:14px 16px;outline:none}
@@ -434,6 +443,9 @@ kbd{font-family:var(--mono);font-size:.82rem;background:var(--sunk);border:1px s
 .tls{display:flex;flex-wrap:wrap;gap:5px} .tl{font:inherit;font-family:var(--mono);font-size:.76rem;border:1px solid var(--line);border-radius:6px;padding:2px 8px;background:var(--paper);color:var(--muted);cursor:pointer}
 .tl[aria-pressed="true"]{background:var(--jade-soft);border-color:var(--jade);color:var(--ink)} .tl.inh[aria-pressed="true"]{background:none;border-color:var(--jade);border-style:dashed} .tl.off{text-decoration:line-through}
 .agcr{display:grid;gap:4px;padding-top:6px;border-top:1px dashed var(--line)} .agcs .chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px 2px 3px} .agcs .agi{width:18px;height:18px;margin:0} .agcx{font-size:.76rem;color:var(--muted);padding-left:78px} @media(max-width:600px){.agcx{padding-left:0}} .tlbox h4 .agn{display:inline-flex;align-items:center;font-size:.9rem;color:var(--ink);font-weight:700}
+.pfl{list-style:none;margin:0;padding:0;display:grid;gap:4px} .pfrow{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;width:100%;text-align:left;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);padding:6px 10px;cursor:pointer;color:var(--ink);min-height:36px} .pfrow:hover,.pfrow:focus-visible{background:var(--paper)} .pfrow b{font-family:var(--mono);font-size:.84rem} .pfm{flex:1 1 160px;min-width:0;color:var(--muted);font-size:.8rem;overflow-wrap:anywhere} .pfn{margin-left:auto;font-size:.8rem;font-variant-numeric:tabular-nums;color:var(--ink)}
+.tl:disabled{opacity:.45;cursor:default} .pfw{margin:0;color:var(--amber);font-size:.82rem;font-weight:600} .pfed .aform{margin:0} .pfed .aform label>.hint{font-weight:400} .pfed input[readonly]{color:var(--muted)} .pfprev{display:grid;gap:4px;padding:8px 10px;background:var(--sunk);border-radius:var(--r)} .pfg{margin:0;font-size:.88rem} .pfdz{color:var(--cinnabar)} .pfed .tlact{margin-top:2px}
+.pfts{list-style:none;margin:0;padding:0;display:grid;gap:2px;font-size:.82rem} .pfts li{overflow-wrap:anywhere} .pfa{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px} .pfalso{font-size:.8rem;color:var(--amber);font-weight:600} .pfalso::before{content:"⚠ "} .pfpin{font-size:.8rem;border:1px solid var(--line);background:var(--paper);border-radius:var(--r);padding:2px 6px;max-width:100%}
 .tlact{display:flex;flex-wrap:wrap;gap:8px;align-items:center} #apanel .sbody{grid-template-columns:minmax(0,1fr)} #apanel .sbody>*,.tlbox{min-width:0} #apanel .hint code{overflow-wrap:anywhere} .astat .nm{display:block}
 @media(max-width:600px){.astat{font-size:.8rem}.astat th,.astat td{padding-inline:2px} .astat td:first-child b .agi{display:none} /* UI-123: no room for the badge in a phone's 7 columns; the live rows under it carry it */}
 .splitf{display:grid;gap:8px;margin:14px 0 4px;padding:12px;border:1px solid var(--jade);border-radius:var(--r);background:var(--jade-soft)}
@@ -598,6 +610,9 @@ form.edit .ddcb input{width:100%;font:700 .95em/calc(1.45em/.95) var(--mono);tex
 .dprob button{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:6px 12px;cursor:pointer;font-weight:600;text-align:left}
 .dprob button.bad{border-color:var(--cinnabar);color:var(--cinnabar)}
 .dok{align-self:center;font-size:.82rem;color:var(--muted)} /* UI-91: what is all clear, one muted line (no 0 chips) */
+.munm{align-self:center;font-size:.85rem;color:var(--ink)} /* CORE-93: Unmapped N (M in progress) · Show */
+.munm.doing b{color:var(--cinnabar)}
+.dprob .munm button{padding:3px 10px;margin-left:4px;font-size:.82rem}
 .dhow{flex:1 1 100%;min-width:0} .dhow>summary{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:600;color:var(--ink);list-style:none;padding:2px 0} .dhow>summary::-webkit-details-marker{display:none}
 .dhow>summary::before{content:'';width:0;height:0;border:4px solid transparent;border-left:6px solid currentColor;border-right:0;transition:transform .15s ease-out} .dhow[open]>summary::before{transform:rotate(90deg)}
 .dleg{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:6px}
@@ -984,7 +999,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
   <section class="roadwrap" id="roadWrap" hidden aria-label="Roadmap"></section>
   <section class="docswrap" id="docsWrap" hidden aria-label="What agents read">
     <div class="dprob" id="dProb" role="group" aria-label="Problems"></div>
-    <div class="dtools"><input type="search" id="dQ" class="dq" placeholder="Search tickets and docs (/)" aria-label="Search tickets and docs" autocomplete="off"><span class="dqn" id="dQn" aria-live="polite"></span><button type="button" class="btn ghost sm" id="dShutAll" data-dshutall>Collapse all</button><button type="button" class="btn ghost sm" data-drefresh>Refresh</button>
+    <div class="dtools"><input type="search" id="dQ" class="dq" placeholder="Search tickets and docs (/)" aria-label="Search tickets and docs" autocomplete="off"><span class="dqn" id="dQn" aria-live="polite"></span><button type="button" class="btn ghost sm" id="dShutAll" data-dshutall>Collapse all</button><button type="button" class="btn ghost sm" data-drefresh>Refresh</button><button type="button" class="btn ghost sm" data-docnew title="Write a new doc in the project (or the board's database)">+ New doc</button>
       <details class="dhow" data-how="docs"><summary>How to read this view</summary><div class="dleg">
       <span><i class="sw" style="border:2px solid var(--ink);border-radius:50%"></i>A band is one rule in unblockd.json: one line per ticket it reaches (two tags, two lines)</span>
       <span><i class="sw" style="border:1px dashed var(--muted);border-radius:3px"></i>Also in this band, listed above</span>
@@ -1180,6 +1195,7 @@ const COMPS=()=>MV.data?.components||[], ctitle=k=>COMPS().find(c=>c.key===k)?.t
 const MSL=()=>CFG.milestones||[], mtitle=k=>MSL().find(m=>m.key===k)?.title||k, msOf=t=>MSL().some(m=>m.key===t.milestone)?t.milestone:''; // the roadmap (config order); a key no longer listed counts as unscheduled
 const tcomps=t=>[...new Set([...(t.components||[]),...(MV.data?.ticket_map?.[t.id]||[])])]; // a ticket's components: explicit first, then those derived from its touches (GET /architecture ticket_map); explicit alone until that arrives
 const ULOCK='<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.8-1"/></svg>'; // UI-110: open lock (Unblocks); LOCK below is the closed one (Blocked by)
+const onMap=t=>{const ks=tcomps(t);return MV.data?ks.some(k=>COMPS().some(c=>c.key===k)):ks.length>0;}; // CORE-93: on a component that still exists (a removed note's key no longer counts), as the Map's Unmapped count
 const LOCK='<svg class="lock" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="5.5" width="8" height="5.5" rx="1" fill="currentColor"/><path d="M4 5.5V4a2 2 0 014 0v1.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
 let TAB=(()=>{try{return sessionStorage.getItem('unblockd.tab')}catch{}})();if(!['todo','doing','pending','review','done'].includes(TAB))TAB='todo'; // mobile: one column at a time, remembered for the session
 const setTab=k=>{TAB=k;try{sessionStorage.setItem('unblockd.tab',k)}catch{}renderBoard();tickAges();};
@@ -1204,7 +1220,7 @@ const pickHtml=(id,sel,o={})=>`<div class="pick" id="${id}" data-skip="${esc(o.s
 let FILES={b:null,files:[],truncated:false};
 const dirsOf=fs=>[...new Set(fs.flatMap(f=>f.split('/').slice(0,-1).map((_,i,a)=>a.slice(0,i+1).join('/')+'/')))].sort();
 const SUG={
-  docs:()=>{const f=FILES.files.filter(x=>/\.(md|txt)$/i.test(x));return [...dirsOf(f),...f];}, // docs and the folders holding them
+  docs:()=>{const f=(FILES.docs||FILES.files).filter(x=>/\.(md|txt)$/i.test(x));return [...dirsOf(f),...f];}, // docs and the folders holding them (a database board with a linked repo folder: its stored docs only, CORE-96)
   touches:()=>[...dirsOf(FILES.files),...FILES.files],
   tags:()=>[...new Set([...(CFG.agents||[]).map(a=>'agent:'+a.name),...(CFG.schema?.tags||[]),...T.flatMap(t=>t.tags||[])])].sort()};
 async function loadFiles(){const b=curBoard();if(FILES.b===b)return;try{FILES={b,...await jf(API+'/files')};}catch{return;}
@@ -1375,8 +1391,8 @@ function renderBar(){
   if(CFG.agents?.length) chips($('agentSeg'),[['ALL','Any agent'],...CFG.agents.map(a=>[esc(a.name),esc(a.name)]),['NONE','Unrouted']],state.agent,'agent');
   const ps=T.filter(t=>t.children?.length).map(t=>t.id); if(LOADED&&state.parent!=='ALL'&&!ps.includes(state.parent)) state.parent='ALL'; // the parent is gone: don't hide everything (only once tickets arrived: init renders with T empty, which dropped every ?parent= link and the remembered choice, UI-25)
   $('parentSeg').hidden=!ps.length; if(ps.length) chips($('parentSeg'),[['ALL','Any'],...ps.map(id=>[esc(id),esc(id)])],state.parent,'parent');
-  const cs=COMPS(); if(state.comp!=='ALL'&&(MV.data||!CFG.architecture)&&!cs.some(c=>c.key===state.comp)) state.comp='ALL'; // the component is gone: do not hide everything
-  $('compSeg').hidden=!cs.length; if(cs.length) chips($('compSeg'),[['ALL','Any'],...cs.map(c=>[esc(c.key),esc(c.title)])],state.comp,'comp');
+  const cs=COMPS(); if(state.comp!=='ALL'&&(MV.data||!CFG.architecture)&&(state.comp==='-'?!cs.length:!cs.some(c=>c.key===state.comp))) state.comp='ALL'; // the component is gone: do not hide everything
+  $('compSeg').hidden=!cs.length; if(cs.length) chips($('compSeg'),[['ALL','Any'],...cs.map(c=>[esc(c.key),esc(c.title)]),['-','No component']],state.comp,'comp'); // '-' = on no component (CORE-93; comp=- in the URL)
   const ms=MSL(); if(state.ms!=='ALL'&&state.ms!=='NONE'&&!ms.some(m=>m.key===state.ms)) state.ms='ALL'; // the milestone is gone: do not hide everything
   $('msSeg').hidden=!ms.length; if(ms.length) chips($('msSeg'),[['ALL','Any'],...ms.map(m=>[esc(m.key),esc(m.title)]),['NONE','Unscheduled']],state.ms,'ms');
   chips($('groupSeg'),GROUPS.filter(g=>(g!=='milestone'||ms.length)&&(g!=='component'||(CFG.architecture&&(COMPS().length||!MV.data)))).map(g=>[g,g[0].toUpperCase()+g.slice(1)]),state.group,'group');
@@ -1404,7 +1420,7 @@ function matches(t){
   if(state.pillar==='OTHER' ? t.pillar : (state.pillar!=='ALL' && t.pillar!==state.pillar)) return false;
   if(state.owner!=='ALL' && t.owner!==state.owner) return false;
   if(mineOn()&&!isMine(t)) return false;
-  if(state.comp!=='ALL' && !tcomps(t).includes(state.comp)) return false;
+  if(state.comp==='-' ? t.status==='done'||onMap(t) : state.comp!=='ALL' && !tcomps(t).includes(state.comp)) return false; // '-' = the Map's Unmapped count: open tickets only (a done ticket's touches are not mapped by GET architecture)
   if(state.ms!=='ALL' && msOf(t)!==(state.ms==='NONE'?'':state.ms)) return false;
   if(state.parent!=='ALL' && t.parent!==state.parent) return false;
   if(state.agent!=='ALL' && (state.agent==='NONE' ? !unrouted(t) : t.agent!==state.agent)) return false;
@@ -1442,7 +1458,7 @@ function activeFilters(){
   if(state.pillar!=='ALL') ps.push([`data-pillar="ALL"`,state.pillar==='OTHER'?'Other':pname(state.pillar)]);
   if(state.owner!=='ALL') ps.push([`data-owner="ALL"`,state.owner]);
   if(mineOn()) ps.push([`data-mine="0"`,'Mine']);
-  if(state.comp!=='ALL') ps.push([`data-comp="ALL"`,'Component: '+ctitle(state.comp)]);
+  if(state.comp!=='ALL') ps.push([`data-comp="ALL"`,state.comp==='-'?'No component':'Component: '+ctitle(state.comp)]);
   if(state.ms!=='ALL') ps.push([`data-ms="ALL"`,state.ms==='NONE'?'Unscheduled':'Milestone: '+mtitle(state.ms)]);
   if(state.parent!=='ALL') ps.push([`data-parent="ALL"`,'Parent: '+state.parent]);
   if(state.agent!=='ALL') ps.push([`data-agent="ALL"`,state.agent==='NONE'?'Unrouted':state.agent]);
@@ -1863,10 +1879,10 @@ async function acceptTicket(bd,id){
 }
 function createdToast(t){ // a human's ticket that breaks the board's schema, or that no agent profile takes (CORE-82), is still created: say what is missing, one click to fix it
   if(!t.warnings?.length) return toast(`Created ${t.id}`);
-  const rt=t.warnings.filter(w=>/^no agent profile takes /.test(w)),sc=t.warnings.filter(w=>!rt.includes(w));
+  const rt=t.warnings.filter(w=>/^no agent profile takes /.test(w)),um=t.warnings.filter(w=>/ is on no Map component: /.test(w)),sc=t.warnings.filter(w=>!rt.includes(w)&&!um.includes(w)); // um: CORE-93
   const req=sc.map(w=>/^(\w+) is required$/.exec(w)?.[1]).filter(Boolean), other=sc.filter(w=>!/^\w+ is required$/.test(w)); // UI-27: required fields by their form label, never the field name (done_when)
   const lab={done_when:'Done when',priority:'Priority',touches:'Touches',docs:'Docs',pillar:CFG.pillar_label||'Pillar',owner:'Owner',parent:'Parent',body:'Details'}, wants=[req.length?`${req.map(f=>lab[f]||f).join(', ')} filled in`:'',...other].filter(Boolean);
-  const n=document.createElement('span'); n.append(`Created ${t.id}.${wants.length?` The board's schema wants ${wants.join('; ')}.`:''}${rt.length?` No agent profile takes it: set its ${CFG.pillar_label.toLowerCase()} or a tag a profile works.`:''} `);
+  const n=document.createElement('span'); n.append(`Created ${t.id}.${wants.length?` The board's schema wants ${wants.join('; ')}.`:''}${rt.length?` No agent profile takes it: set its ${CFG.pillar_label.toLowerCase()} or a tag a profile works.`:''}${um.length?` It is on no Map component: set its Components${t.suggested_components?.length?` (likely ${t.suggested_components.map(ctitle).join(', ')})`:''}.`:''} `);
   const b=document.createElement('button'); b.type='button'; b.dataset.open=t.id; b.textContent='Open'; n.append(b); toast(n);
 }
 async function nPatch(bd,id,ch,back,msg){ // approve / release from the panel; Undo = one PATCH back
@@ -1926,7 +1942,7 @@ const fileLink=refs=>{ // the best ref a file can be shown at: a PR (its diff), 
 const fileLi=(f,L)=>!L||!f||/[*?[\]]|^\/|(^|\/)\.\.(\/|$)|^[a-z]+:/i.test(f)?`<li><code>${esc(f)}</code></li>`:`<li><a class="rfile" href="${esc(L.href(f))}" target="_blank" rel="noopener" title="${esc(`Open ${L.how}`)}"><code>${esc(f)}</code></a></li>`; // globs, absolute or odd paths stay plain
 const resultHtml=(r,done,pr)=>!r?'':(P=>`<div class="rbox">${sumHtml(r)}${prPill(P,pr)}${(w=>w.main||w.muted?`<p class="hint">${esc(w.main)}${w.muted?`${w.main?' ':''}<span>(${w.muted})</span>`:''}</p>`:'')(whoLine(r,done))}${r.files?.length?(L=>`<h5>Files changed</h5><ul>${r.files.map(f=>fileLi(f,L)).join('')}</ul>`)(fileLink(r.refs)):''}${(R=>R.length?`<h5>References</h5><ul>${R.map(x=>/^https?:\/\//.test(x)?`<li><a href="${esc(x)}" target="_blank" rel="noopener">${esc(x)}</a></li>`:`<li><code>${esc(x)}</code></li>`).join('')}</ul>`:'')((r.refs||[]).filter(x=>x!==P?.ref))}${r.handoff?`<h5>Handoff</h5><p>${md(r.handoff)}</p>`:''}${usageHtml(r.usage)}<span class="hint">${esc(r.by||'')} ${esc(r.at?hm(new Date(r.at)):'')}</span></div>`)(prRef(r.refs));
 // Agent stats (#apanel): fetched when the panel opens or the range changes, never on the 4 s poll. One row per profile.
-let AP={days:store.get('agentDays',7),ev:null,err:'',tab:pickOf(store.get('agentTab','stats'),['stats','tools'],'stats'),tl:null,draft:null,terr:'',more:false}, apTok=0;
+let AP={days:store.get('agentDays',7),ev:null,err:'',tab:pickOf(store.get('agentTab','stats'),['stats','tools'],'stats'),tl:null,draft:null,terr:'',more:false,pf:null}, apTok=0;
 const profOf=a=>(CFG.agents||[]).map(p=>p.name).filter(p=>a===p||a.startsWith(p+'-')).sort((x,y)=>y.length-x.length)[0]||'Not in a profile';
 const median=a=>{const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length?s.length%2?s[m]:(s[m-1]+s[m])/2:null;}; // check: median([3,1,2])===2, median([1,2,3,10])===2.5, median([])===null
 const dur=ms=>ms==null?'–':ms<6e4?'<1 min':ms<36e5?`${Math.round(ms/6e4)} min`:ms<1728e5?`${(ms/36e5).toFixed(1)} h`:`${(ms/864e5).toFixed(1)} d`; // check: dur(42*6e4)==='42 min', dur(3.1*36e5)==='3.1 h'
@@ -1974,7 +1990,7 @@ function renderAgents(){
       return `<tr><td><b>${p==='Not in a profile'?'':agBadge({profile:p})}${esc(p)}</b><span class="nm" title="${esc([...r.names].sort().join(', '))}">${r.names.size} ${r.names.size===1?'worker':'workers'}</span></td><td>${r.fin}</td><td>${dur(median(r.d))}</td><td${bad?' class="warn" title="30% or more of claims ended stuck: split the tickets or tighten the instructions"':''}>${rate==null?'–':(bad?'⚠ ':'')+Math.round(rate*100)+'%'}<span class="sub2">${r.stuck} of ${r.claims}</span></td><td>${r.failed||r.hand?[r.failed&&`${r.failed} failed ${r.failed===1?'check':'checks'}`,r.hand&&`${r.hand} handed off`].filter(Boolean).map(x=>`<span class="sub3">${x}</span>`).join(''):'–'}</td><td>${r.split}</td><td>${r.now}</td>${hasU?`<td>${UG[p]?`${tk(median(UG[p].i))} in · ${tk(median(UG[p].o))} out<span class="sub2">${UG[p].i.length} measured</span>`:'–'}</td>`:''}</tr>${r.live.length?`<tr class="alive"><td colspan="${hasU?8:7}"><ul class="alist" aria-label="${esc(p)}: working now">${r.live.map(aliHtml).join('')}</ul></td></tr>`:''}`;}).join('')}</tbody></table></div>${st.lead?`<p class="hint">${st.lead} ${st.lead===1?'claim':'claims'} on parent tickets (a lead holding its epic while other agents work the children) not counted.</p>`:''}`;
   apLive=liveSig();
   const tabs=`<div class="seg aptabs" id="apTab" role="group" aria-label="Agents panel">${chipsHtml([['stats','Activity'],['tools','Profiles and tools']],AP.tab,'aptab')}</div>`;
-  $('abody').innerHTML=tabs+(AP.tab==='tools'?toolsHtml():seg+body);slideAll($('abody'));tickAges();
+  $('abody').innerHTML=tabs+(AP.tab==='tools'?profilesHtml()+toolsHtml():seg+body);slideAll($('abody'));tickAges();
 }
 // Profiles and tools: the MCP tools a worker gets (`--tools worker`): every worker's base set, and per profile what it adds or switches off. Saved to unblockd.json (PUT /tools)
 async function loadTools(){ try{AP.tl=await jf(API+'/tools');AP.draft=null;AP.terr='';}catch(er){AP.terr=String(er.message||er);} renderAgents(); }
@@ -1994,9 +2010,96 @@ function toolsHtml(){
       return btn(`data-tp="${esc(p.name)}"`,t,on,(inh?' inh':'')+(inh&&!on?' off':''));}).join('')}</div>${agcHtml(d,p.name)}</div>`;}).join('');
   const dirty=JSON.stringify(d)!==JSON.stringify({base:AP.tl.base,profiles:Object.fromEntries(AP.tl.profiles.map(p=>[p.name,{tools:p.tools,tools_off:p.tools_off,color:p.color??null}]))});
   return `<p class="hint">The tools a worker's MCP connection gets (<code>unblockd.mcp_server --tools worker --profile &lt;name&gt;</code>). Fewer tools = fewer tokens on every turn. Dashed = from Every worker; click to switch it off for that profile only. Workers pick changes up when they next start. Badge colour = the tint of the profile's robot on cards, the ticket panel and here.</p>
-    ${baseBox}${prof||'<p class="hint">No agent profiles on this board yet (agents in unblockd.json): every worker gets the set above.</p>'}
+    ${baseBox}${prof||'<p class="hint">No agent profiles on this board yet: every worker gets the set above.</p>'}
     <div class="tlact"><button type="button" class="btn sm" data-tsave${dirty?'':' disabled'}>Save to unblockd.json</button>${dirty?'<button type="button" class="btn ghost sm" data-treset>Undo changes</button>':''}<button type="button" class="btn ghost sm" data-tmore>${AP.more?'Fewer tools':'All '+all.length+' tools'}</button></div>`;
 }
+// AI-51: agent profiles made, edited and deleted here (POST / PUT / DELETE profiles, saved to unblockd.json). The list's counts read T (the server's
+// routing: t.agent, t.also_matches); the editor's live preview asks the server (POST profiles/preview), so routing has one source
+const PF_TPL={ // starter templates: tags to match, words that pick a board's pillar by key or name, and instructions to edit
+  backend:{tags:['backend','api','server'],kw:['backend','api','server','core'],i:'Work on server code, storage and APIs. Read the code a change touches before editing it. Run the test suite before complete and name the files you changed. Keep APIs backward compatible unless the ticket says otherwise.'},
+  frontend:{tags:['frontend','ui','css'],kw:['frontend','ui','web','ux'],i:'Work on the user interface. Check light and dark themes and a phone-width screen before complete. Keep the look consistent with what is there; attach a screenshot path to the result.'},
+  researcher:{tags:['research','spike','question'],kw:['research'],i:'Answer the question the ticket asks; do not change product code. Name your sources and say how sure you are. Put the answer in complete (summary) and any follow-up work as new tickets.'},
+  'game-developer':{tags:['game','gameplay','level'],kw:['game','gameplay','combat','level'],i:'Work on gameplay code and content. Play-test the change in the engine (or its tests) before complete, and say what you checked and what you could not.'},
+  'docs-writer':{tags:['docs','documentation'],kw:['docs','doc','documentation'],i:'Write and fix documentation. Every command you write down must have been run. Keep it short and in plain words; say in complete which pages changed.'},
+  reviewer:{tags:['review','qa'],kw:['qa','review','test'],i:'Review and test work others finished. Report problems as notes or new tickets with steps to reproduce; do not rewrite the work yourself.'}};
+const pfLive=t=>t.status!=='done'&&!HUMAN.has(t.owner); // what claim_next can hand out some day: open, not a person's
+const pfRules=a=>[...(a.pillars||[]).map(p=>pname(p)),...(a.tags||[]).map(x=>'#'+x),...(a.components||[]).map(k=>'◇ '+ctitle(k))];
+const pfClash=n=>(CFG.agents||[]).some(a=>a.name===n||a.name.startsWith(n+'-')||n.startsWith(a.name+'-'));
+const pfOf=a=>({name:a.name,pillars:[...(a.pillars||[])],tags:(a.tags||[]).join(' '),components:[...(a.components||[])],model:a.model||'',instructions:a.instructions||'',docs:(a.docs||[]).join('\n'),skills:[...(a.skills||[])],mcp:[...(a.mcp||[])]});
+const pfSend=d=>({name:d.name.trim(),pillars:d.pillars,tags:d.tags.split(/[\s,]+/).filter(Boolean),components:d.components,model:d.model.trim(),instructions:d.instructions,docs:d.docs.split(/\n|,/).map(x=>x.trim()).filter(Boolean),skills:d.skills,mcp:d.mcp});
+function pfOpen(name){ const a=name&&(CFG.agents||[]).find(x=>x.name===name);
+  AP.pf={name:a?a.name:null,d:a?pfOf(a):pfOf({name:''}),pv:null,perr:'',err:''};
+  if(COMPS().length===0&&!MV.data&&!MV.tried) loadMap().then(()=>{if(AP.pf&&$('apanel').open)renderAgents();}); // components to pick from
+  renderAgents(); pfPreview(0); if(!a) $('pf-name')?.focus(); }
+let pfTok=0,pfT=0;
+function pfPreview(wait=250){ clearTimeout(pfT); pfT=setTimeout(async()=>{ const f=AP.pf,my=++pfTok; if(!f) return; const p=pfSend(f.d);
+  if(!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(p.name)) p.name=f.name||'new-profile'; // still typing a name: preview the rules anyway
+  try{ const v=await jf(API+'/profiles/preview','POST',{profile:p,name:f.name}); if(my!==pfTok||AP.pf!==f) return; f.pv=v; f.perr=''; }
+  catch(er){ if(my!==pfTok||AP.pf!==f) return; f.pv=null; f.perr=String(er.message||er); }
+  paintPf(); },wait); }
+function paintPf(){ const el=$('pfPrev'); if(el) el.innerHTML=pfPrevHtml(); }
+const pfIds=(ts,more)=>`<ul class="pfts">${ts.map(t=>`<li><button type="button" class="idlink" data-open="${esc(t.id)}">${esc(t.id)}</button> ${inline(t.title)}${t.to?` <span class="hint">→ goes to ${esc(t.to)}</span>`:''}</li>`).join('')}${more>0?`<li class="hint">+${more} more</li>`:''}</ul>`;
+function pfPrevHtml(){
+  const f=AP.pf; if(!f) return ''; if(f.perr) return `<p class="pfw">⚠ ${esc(f.perr)}</p>`; if(!f.pv) return ldHtml('Working out which tickets it gets',2);
+  const v=f.pv,g=v.gets,dbl=v.double.filter(x=>x.to!==v.profile),N=8;
+  return `<p class="pfg"><b>Gets ${g.count} open ticket${g.count===1?'':'s'}</b>${g.count?'':' <span class="hint">· nothing matches yet: pick what its tickets have above</span>'}</p>${g.count?pfIds(g.tickets.slice(0,N),g.count-N):''}
+    ${dbl.length?`<p class="pfw">⚠ ${dbl.length} more match${dbl.length===1?'es':''} it but go${dbl.length===1?'es':''} to a profile listed earlier (the first match wins). Pin one to this profile from its drawer.</p>${pfIds(dbl.slice(0,5),dbl.length-5)}`:''}
+    ${v.unrouted.count?`<p class="pfw">⚠ ${v.unrouted.count} open ticket${v.unrouted.count===1?'':'s'} no profile gets, even with this one</p>${pfIds(v.unrouted.tickets.slice(0,5),v.unrouted.count-5)}`:'<p class="hint">Every open ticket goes to some profile.</p>'}`;
+}
+function pfToggles(field,items,on){ return `<div class="tls" role="group">${items.map(([v,l])=>`<button type="button" class="tl" data-pft="${field}" data-v="${esc(v)}" aria-pressed="${on.includes(v)}">${on.includes(v)?'✓ ':''}${esc(l)}</button>`).join('')}</div>`; }
+function pfEditHtml(){
+  const f=AP.pf,d=f.d,sk=Object.keys(CFG.skills||{}),mc=Object.keys(CFG.mcp||{}),cs=COMPS();
+  const lab=(t,h)=>`<div class="lbl"><span>${t}</span>${h}</div>`;
+  return `<div class="tlbox pfed" role="group" aria-label="${f.name?'Edit profile '+esc(f.name):'New profile'}"><h4>${f.name?'Profile '+esc(f.name):'New profile'}</h4><div class="aform">
+    <label>Name<input id="pf-name" class="mono" data-pff="name" value="${esc(d.name)}" placeholder="researcher" autocomplete="off" spellcheck="false" maxlength="40"${f.name?' readonly title="A profile keeps its name: agent:'+esc(f.name)+' tags and worker names point at it"':''}><span class="hint">${d.name.trim()?`Its workers: ${esc(d.name.trim())}-1, ${esc(d.name.trim())}-2…`:'Lowercase, like researcher or game-developer. Its workers are then researcher-1, researcher-2…'}</span></label>
+    <div class="lbl"><span>Gets tickets with any of</span><span class="hint">A ticket goes to the first profile that matches it, unless a tag agent:&lt;name&gt; pins it.</span></div>
+    ${CFG.pillars.length?lab(esc(CFG.pillar_label),pfToggles('pillars',CFG.pillars.map(p=>[p.key,pname(p.key)]),d.pillars)):''}
+    <label>Tags<input class="mono" data-pff="tags" value="${esc(d.tags)}" placeholder="research spike" autocomplete="off" spellcheck="false"><span class="hint">Separated by spaces.</span></label>
+    ${cs.length?lab('Components',pfToggles('components',cs.map(c=>[c.key,c.title||c.key]),d.components)):''}
+    <label>Instructions<textarea data-pff="instructions" rows="4" placeholder="How this kind of worker should work: what to check before complete, what not to touch…">${esc(d.instructions)}</textarea><span class="hint">Every worker of this profile reads these with each ticket.</span></label>
+    <label>Model<input data-pff="model" value="${esc(d.model)}" placeholder="optional, e.g. sonnet" autocomplete="off"></label>
+    <label>Docs<textarea class="mono" data-pff="docs" rows="2" placeholder="optional: one repo path per line">${esc(d.docs)}</textarea></label>
+    ${sk.length?lab('Skills',pfToggles('skills',sk.map(x=>[x,x]),d.skills)):''}${mc.length?lab('MCP',pfToggles('mcp',mc.map(x=>[x,x]),d.mcp)):''}
+  </div><div id="pfPrev" class="pfprev" aria-live="polite">${pfPrevHtml()}</div>
+  ${f.err?`<p class="pfw" role="alert">⚠ ${esc(f.err)}</p>`:''}
+  <div class="tlact"><button type="button" class="btn sm" data-pfsave>${f.name?'Save to unblockd.json':'Create profile'}</button><button type="button" class="btn ghost sm" data-pfcancel>Cancel</button>${f.name?'<button type="button" class="btn ghost sm pfdz" data-pfdel>Delete profile</button>':''}</div></div>`;
+}
+function profilesHtml(){
+  const ags=CFG.agents||[],live=T.filter(pfLive),unr=live.filter(t=>!t.agent).length,dbl=live.filter(t=>(t.also_matches||[]).length).length;
+  const rows=ags.map(a=>{const n=live.filter(t=>t.agent===a.name).length,r=pfRules(a);
+    return `<li><button type="button" class="pfrow" data-pfedit="${esc(a.name)}" aria-label="Edit profile ${esc(a.name)}"><b>${esc(a.name)}</b><span class="pfm">${r.length?r.map(esc).join(' · '):'matches nothing: only tickets pinned with agent:'+esc(a.name)}</span><span class="pfn">gets ${n}</span></button></li>`;}).join('');
+  const tpl=Object.keys(PF_TPL).map(k=>{const taken=pfClash(k);return `<button type="button" class="tl" data-pftpl="${esc(k)}"${taken?` disabled title="${(CFG.agents||[]).some(a=>a.name===k)?'Already a profile here':'Would share worker names with a profile here'}"`:` title="Create a ${esc(k)} profile now, with instructions to edit"`}>+ ${esc(k)}</button>`;}).join('');
+  return `<div class="tlbox"><h4>Profiles <span>${ags.length?`${ags.length} · what each open ticket goes to`:'none yet'}</span></h4>
+    <p class="hint">A profile is one kind of worker (researcher, frontend…): the tickets it takes and how it works them. Saved to unblockd.json.${ags.length?'':' Once a board has one, every worker\'s name must start with a profile\'s (researcher-1).'}</p>
+    ${ags.length?`<ul class="pfl">${rows}</ul>`:''}
+    ${ags.length&&(unr||dbl)?`<p class="pfw">${[unr&&`⚠ ${unr} open ticket${unr===1?'':'s'} no profile gets`,dbl&&`⚠ ${dbl} ticket${dbl===1?' matches':'s match'} two profiles (the first listed gets ${dbl===1?'it':'them'})`].filter(Boolean).join(' · ')}</p>`:''}
+    ${AP.pf?pfEditHtml():`<div class="tlact"><button type="button" class="btn sm" data-pfnew>New profile</button><span class="hint">or start from</span><span class="tls">${tpl}</span></div>`}</div>`;
+}
+async function pfAfter(v){ if(v&&v.config) applyConfig(v.config); await load(true); loadTools(); } // the routing changed: tickets (t.agent), tools tab (its profile list)
+async function pfSave(){ const f=AP.pf; if(!f) return; const p=pfSend(f.d), old=f.name&&(CFG.agents||[]).find(a=>a.name===f.name);
+  try{ const v=await jf(API+'/profiles'+(f.name?'/'+encodeURIComponent(f.name):''),f.name?'PUT':'POST',{profile:p,...by()});
+    AP.pf=null; await pfAfter(v); const n=v.gets.count, msg=`${f.name?'Saved':'Created'} ${p.name}: gets ${n} open ticket${n===1?'':'s'}`;
+    toast(msg,{undo:f.name?()=>pfPut(p.name,old):()=>pfDelete(p.name,1)}); (v.warnings||[]).forEach(w=>toast(w));
+  }catch(er){ f.err=String(er.message||er); renderAgents(); } }
+async function pfPut(name,a){ try{ const v=await jf(API+'/profiles/'+encodeURIComponent(name),'PUT',{profile:pfSend(pfOf(a)),...by()}); await pfAfter(v); toast(`${name} restored`); }catch(er){ toast(er.message,{err:1}); } }
+async function pfDelete(name,undoing){ try{ const v=await jf(API+'/profiles/'+encodeURIComponent(name)+(me()?'?by='+encodeURIComponent(me()):''),'DELETE'); if(AP.pf?.name===name) AP.pf=null; await pfAfter(v);
+    toast(undoing?`${name} removed again`:`Deleted profile ${name}`,undoing?{}:{undo:async()=>{try{await pfAfter(await jf(API+'/profiles/restore','POST',{profile:v.profile,...by()}));toast(`${name} is back`);}catch(er){toast(er.message,{err:1});}}}); }
+  catch(er){ if(AP.pf?.name===name){AP.pf.err=String(er.message||er);renderAgents();} else toast(er.message,{err:1}); } }
+async function pfTemplate(k){ const t=PF_TPL[k], pil=CFG.pillars.filter(p=>t.kw.some(w=>p.key.toLowerCase()===w||String(p.name||'').toLowerCase().split(/\W+/).includes(w))).map(p=>p.key);
+  try{ const v=await jf(API+'/profiles','POST',{profile:{name:k,tags:t.tags,pillars:pil,instructions:t.i},...by()}); await pfAfter(v); pfOpen(k); const n=v.gets.count;
+    toast(`Created ${k}: gets ${n} open ticket${n===1?'':'s'}. Edit it below`,{undo:()=>pfDelete(k,1)}); (v.warnings||[]).forEach(w=>toast(w)); }
+  catch(er){ toast(er.message,{err:1}); } }
+// the drawer's Agent row: who gets this ticket and why, other profiles that match, and a picker that pins one (writes the agent:<name> tag)
+function agentRow(t){
+  const ags=CFG.agents||[],pin=(t.tags||[]).find(x=>x.startsWith('agent:'))?.slice(6),also=t.also_matches||[];
+  const cur=t.agent?`<span class="ag">→ ${esc(t.agent)}${ags.some(a=>a.name===t.agent)?'':' (no such profile)'}</span> <span class="hint">${pin?'pinned by its agent: tag':'first profile that matches'}</span>`:'<span class="hint">No profile gets it</span>';
+  const sel=ags.length&&t.status!=='done'?`<select class="pfpin" data-pfpin="${esc(t.id)}" aria-label="Which profile works ${esc(t.id)}"><option value="">${pin?'Unpin: back to the rules':'By the rules'}</option>${ags.map(a=>`<option value="${esc(a.name)}"${pin===a.name?' selected':''}>Pin to ${esc(a.name)}</option>`).join('')}</select>`:'';
+  return `<span class="pfa">${cur}${also.length?`<span class="pfalso">also matches ${also.map(esc).join(', ')}</span>`:''}${sel}</span>`;
+}
+async function pinAgent(id,name){ const t=BY.get(id); if(!t) return; const old=t.tags||[], tags=[...old.filter(x=>!x.startsWith('agent:')),...(name?['agent:'+name]:[])];
+  try{ await api('PATCH','/'+id,{tags},t.rev); await load(true); if(openId===id&&!$('drawer').hidden) showTicket(id,true);
+    toast(name?`${id} pinned to ${name}`:`${id} goes by the rules again`,{undo:()=>api('PATCH','/'+id,{tags:old}).then(()=>load(true)).then(()=>{if(openId===id&&!$('drawer').hidden)showTicket(id,true);}).catch(er=>toast(er.message,{err:1}))}); }
+  catch(er){ toast(er.message,{err:1}); await load(true); if(openId===id&&!$('drawer').hidden) showTicket(id,true); } }
 // UI-87: a claim whose heartbeat promised `until` (AI-58): busy while that time is ahead; past it with no heartbeat since = overdue; otherwise '' (live / quiet as before).
 // Computed here from timestamps, never stored (the JSON stays stable between polls)
 const busyOf=(ag,hb,until,exp)=>{const u=Date.parse(until||''),h=Date.parse(hb||''),x=Date.parse(exp||'');if(!(u>0))return {k:''};const at=hm(new Date(u)),heard=ago(hb);
@@ -2365,7 +2468,7 @@ function showTicket(id,refresh){
     par&&['Part of',`<button type="button" class="idlink" data-open="${esc(par.id)}">${esc(par.id)}</button> ${inline(par.title)}`],
     t.pillar&&[CFG.pillar_label,esc(pname(t.pillar))],
     tcomps(t).length&&['Components',tcomps(t).map(k=>`<button type="button" class="cchip${(t.components||[]).includes(k)?'':' der'}" data-mapcomp="${esc(k)}" title="${(t.components||[]).includes(k)?'Open on the map':'Derived from this ticket\'s touches. Open on the map'}">${esc(ctitle(k))}</button>`).join('')],
-    t.agent&&['Agent',`<span class="ag">→ ${esc(t.agent)}${(CFG.agents||[]).some(a=>a.name===t.agent)?'':' (no such profile)'}</span>`],
+    (t.agent||(CFG.agents||[]).length)&&['Agent',agentRow(t)], // AI-51: who gets it, why, other matches, pin picker
     (t.skills||[]).length&&['Skills',t.skills.map(x=>`<span class="tag">${esc(x)}</span>`).join('')],
     (t.mcp||[]).length&&['MCP',t.mcp.map(x=>`<span class="tag">${esc(x)}</span>`).join('')],
     (t.tags||[]).length&&['Tags',t.tags.map(x=>`<span class="tag">#${esc(x)}</span>`).join('')],
@@ -2397,6 +2500,7 @@ function showTicket(id,refresh){
     <div class="formrow" style="margin-top:6px"><button type="button" class="btn ghost sm" data-attach>Attach files</button><span class="hint">or drop text files here</span><input type="file" id="kfile" multiple hidden accept=".md,.txt,.json,.yaml,.yml,.toml,.csv,.py,.gd,.js,.ts,.html,.css,.sh,.xml"></div>
     <h3>Agent activity</h3><ul class="acts" id="acts" data-for="${esc(t.id)}">${ldHtml('Reading the activity log',2,'li')}</ul></details>`, refresh);
   $('drawer').querySelectorAll('[data-setstatus]').forEach(b=>b.title=`${b.textContent.trim()} (${Object.keys(SKEY).find(k=>SKEY[k]===b.dataset.setstatus)})`); // UI-7: each status says its key
+  ddScan($('drawer')); // AI-51: the Agent row's pin picker opens the app's list
   peek(true); loadActs(id); loadKnowledge(id); if(t.claim?.until) tickAges(); // fills the busy / overdue phrase of the claim line (UI-87)
 }
 // Peek (UI-51): a ticket's drawer is not modal. No scrim, the board stays clickable (another card swaps the ticket) and on wide
@@ -2435,11 +2539,11 @@ function editForm(t){
     docs:`<div class="full lbl${R('docs')}"><span class="lt">Docs${S('docs')} <span class="hint">docs, folders or globs an agent should read; pick one or type a path and press Enter (e.g. <code>docs/notes/combat/</code>)</span></span>${pickHtml('f-docs',t.docs||[],{free:'docs',ph:'Search or a path…',label:'Docs: search docs or type a path'})}</div><div class="full fh fdw" id="fDocW" role="status" hidden></div>`,
     tags:`<div class="full lbl"><span class="lt">Tags <span class="hint">pick or type a new one; <code>agent:name</code> sends it to that agent</span></span>${pickHtml('f-tags',t.tags||[],{free:'tags',ws:1,ph:'Search or add a tag…',label:'Tags: search or add a tag'})}</div>`,
     blocked:`<div class="full lbl"><span class="lt">Blocked by <span class="hint">search by id or title</span></span>${pickHtml('f-blocked',t.blocked_by,{skip:t.id,rows:1})}</div>`,
-    comp:`${COMPS().length?`<div class="full lbl"><span class="lt">Components <span class="hint">the parts of the system it changes; can be several</span></span>${pickHtml('f-comp',t.components||[],{comp:1})}</div>`:''}`,
+    comp:`${COMPS().length?`<div class="full lbl"><span class="lt">Components <span class="hint">the parts of the system it changes; can be several</span></span>${pickHtml('f-comp',t.components||[],{comp:1})}</div>${isNew?'':'<div class="full fh" id="fSugC" hidden></div>'}`:''}`,
     skills:`${Object.keys(CFG.skills||{}).length?`<div class="full lbl"><span class="lt">Skills <span class="hint">registered in unblockd.json; the worker loads them on top of the board's</span></span>${pickHtml('f-skills',t.skills||[],{reg:'skills'})}</div>`:''}`,
     mcp:`${Object.keys(CFG.mcp||{}).length?`<div class="full lbl"><span class="lt">MCP servers <span class="hint">registered in unblockd.json; the worker's harness must provide them</span></span>${pickHtml('f-mcp',t.mcp||[],{reg:'mcp'})}</div>`:''}`,
     waiting:`<label class="full" for="f-waiting">Waiting on<input id="f-waiting" maxlength="1000" value="${esc(t.waiting_on)}"></label>`,
-    body:`<label class="full${R('body')}" for="f-body"><span class="lt">Details${S('body')} <span class="hint">markdown: **bold**, \`code\`, lists, tables</span></span><textarea id="f-body">${esc(t.body||(SC?.body_template||''))}</textarea></label>`};
+    body:`<label class="full${R('body')}" for="f-body"><span class="lt">Details${S('body')} <span class="hint">markdown: **bold**, \`code\`, lists, tables</span></span><textarea id="f-body">${esc(t.body||(SC?.body_template||''))}</textarea></label>${isNew&&COMPS().length?'<div class="full fh" id="fSugC" hidden></div>':''}`}; // CORE-93: a new ticket's Components fold under More, so its suggestions sit in sight, under Details
   F.meta=`<div class="full frow">${isNew?F.prefix:F.status}${F.owner}${F.priority}</div>`; // one line: prefix (New ticket; it has no status: it starts in To do) or status (edit), then owner and priority together
   // UI-10: a new ticket shows the few fields a person fills every time; the rest folds under More. A schema board's required fields never hide there
   F.am=`<div class="full frow2">${F.pillar}${F.ms}</div>`; // Area | Milestone side by side (edit form)
@@ -2472,21 +2576,28 @@ let HT=0,HSEQ=0;
 function hintsSoon(){ if(!$('editForm')) return; clearTimeout(HT); HT=setTimeout(formHints,400); }
 async function formHints(){
   const f=$('editForm'); if(!f) return; const seq=++HSEQ;
-  const body={title:$('f-title').value,body:$('f-body').value,done_when:$('f-done').value.split('\n').map(s=>s.trim()).filter(Boolean),docs:pickIds('f-docs'),touches:pickIds('f-touches'),...(f.dataset.id?{id:f.dataset.id}:{})};
+  const body={title:$('f-title').value,body:$('f-body').value,done_when:$('f-done').value.split('\n').map(s=>s.trim()).filter(Boolean),docs:pickIds('f-docs'),touches:pickIds('f-touches'),...($('f-comp')?{components:pickIds('f-comp')}:{}),pillar:$('f-pillar')?.value||null,prefix:$('f-prefix')?.value.trim().toUpperCase()||null,...(f.dataset.id?{id:f.dataset.id}:{})};
   let h; try{ h=await jf(API+'/tickets/hints','POST',body); }catch{ return; }
   if(seq!==HSEQ||$('editForm')!==f) return; // only the newest answer, and only into the form it was asked for
   const sim=$('fSim'),sg=$('fSugT'),dw=$('fDocW'),s=h.similar||[],t=h.suggested_touches||[],d=h.docs_checked||[];
   if(sim){ sim.hidden=!s.length; sim.innerHTML=s.length?`<p><b>Already on the board?</b> ${s.length>1?'These open tickets look':'This open ticket looks'} alike:</p>${s.map(x=>`<p class="fsr" title="${esc('Same words: '+x.words.join(', ')+(x.touches.length?' · same files: '+x.touches.join(', '):''))}"><span class="tid">${esc(x.id)}</span><span class="fst">${esc(x.title)}</span><span class="fss">${esc(NAME[x.status]||x.status)}</span></p>`).join('')}<p class="hint">If it is the same work, Cancel and add a note there; otherwise create this one anyway.</p>`:''; }
   sg.hidden=!t.length; sg.innerHTML=t.length?`<span>Named in the text, not in Touches yet:</span>${t.map(p=>`<button type="button" class="sgt" data-sugt="${esc(p)}" aria-label="Add ${esc(p)} to Touches">+ ${esc(p)}</button>`).join('')}`:'';
+  const sc=$('fSugC'),c=(h.suggested_components||[]).filter(k=>COMPS().some(x=>x.key===k)); // CORE-93: an unmapped ticket gets likely components as chips, never set by itself
+  if(sc){ sc.hidden=!c.length; sc.innerHTML=c.length?`<span>Not on the Map yet. Likely components:</span>${c.map(k=>`<button type="button" class="sgt" data-sugc="${esc(k)}" aria-label="Add component ${esc(ctitle(k))}">+ ${esc(ctitle(k))}</button>`).join('')}`:''; }
   dw.hidden=!d.length; dw.innerHTML=d.map(x=>x.kind==='image'?`<p><code>${esc(x.path)}</code> is an image: agents get its path, not its content</p>`:`<p class="bad"><code>${esc(x.path)}</code>: ${esc(x.error||x.kind)}</p>`).join('');
 }
 document.addEventListener('click',e=>{ const b=e.target.closest?.('[data-sugt]'); if(!b) return; // a suggested path joins Touches
   const nx=[...b.parentNode.querySelectorAll('[data-sugt]')].find(x=>x!==b); pickAdd($('f-touches'),b.dataset.sugt,true); b.remove();
   if(nx) nx.focus(); else { $('fSugT').hidden=true; $('f-touches').querySelector('.pq').focus(); } });
+document.addEventListener('click',e=>{ const b=e.target.closest?.('[data-sugc]'); if(!b) return; // a suggested component joins Components (CORE-93)
+  const nx=[...b.parentNode.querySelectorAll('[data-sugc]')].find(x=>x!==b),m=$('f-comp').closest('details'); if(m) m.open=true; // the field it joins comes into view
+  pickAdd($('f-comp'),b.dataset.sugc,true); b.remove();
+  if(nx) nx.focus(); else { $('fSugC').hidden=true; $('f-comp').querySelector('.pq').focus(); } });
 for(const ev of['input','change']) document.addEventListener(ev,e=>{ if(e.target.closest?.('#editForm .rq-l')) markReq();
-  if(['f-title','f-body','f-done'].includes(e.target.id)) hintsSoon();
+  if(['f-title','f-body','f-done','f-prefix','f-pillar'].includes(e.target.id)) hintsSoon();
   if(e.target.id==='f-prefix'){ const p=$('f-pillar'),v=e.target.value.trim().toUpperCase(); if(p&&(!p.value||p.dataset.auto)&&(PILLARS.includes(v)||p.dataset.auto)){ p.value=PILLARS.includes(v)?v:''; p.dataset.auto=p.value?'1':''; markReq(); } } }); // the pillar follows the prefix until picked by hand
-document.addEventListener('change',e=>{ if(e.target.id==='f-pillar') delete e.target.dataset.auto; });
+document.addEventListener('change',e=>{ if(e.target.id==='f-pillar') delete e.target.dataset.auto; if(e.target.dataset?.pfpin) pinAgent(e.target.dataset.pfpin,e.target.value); });
+document.addEventListener('input',e=>{ const f=e.target.dataset?.pff; if(!f||!AP.pf) return; AP.pf.d[f]=e.target.value; AP.pf.err=''; if(f==='name'){const h=e.target.nextElementSibling,n=e.target.value.trim();if(h)h.textContent=n?`Its workers: ${n}-1, ${n}-2…`:'Lowercase, like researcher or game-developer.';} if(['name','tags'].includes(f)) pfPreview(); }); // AI-51: the profile editor's text fields (the preview follows the rules, not the prose)
 async function submitForm(f){
   const m=$('fMsg'); m.className='msg'; m.textContent='Saving…';
   const data={title:$('f-title').value,status:$('f-status')?.value||'todo',priority:$('f-priority').value||null,owner:$('f-owner').value,
@@ -2529,6 +2640,13 @@ document.addEventListener('click',async e=>{
   if(b=g('[data-tb]')){const d=tdraft(),t=b.dataset.t;d.base=d.base.includes(t)?d.base.filter(x=>x!==t):[...d.base,t];for(const c of Object.values(d.profiles)){c.tools=c.tools.filter(x=>!d.base.includes(x));c.tools_off=c.tools_off.filter(x=>d.base.includes(x));}renderAgents();return;}
   if(b=g('[data-tp]')){const c=tdraft().profiles[b.dataset.tp],t=b.dataset.t,inBase=AP.draft.base.includes(t);if(inBase)c.tools_off=c.tools_off.includes(t)?c.tools_off.filter(x=>x!==t):[...c.tools_off,t];else c.tools=c.tools.includes(t)?c.tools.filter(x=>x!==t):[...c.tools,t];renderAgents();return;}
   if(b=g('[data-agc]')){const [p,c]=b.dataset.agc.split(':');tdraft().profiles[p].color=c||null;renderAgents();return;} // UI-123
+  if(b=g('[data-pfedit]')){pfOpen(b.dataset.pfedit);return;}
+  if(g('[data-pfnew]')){pfOpen(null);return;}
+  if(b=g('[data-pftpl]')){pfTemplate(b.dataset.pftpl);return;}
+  if(b=g('[data-pft]')){const a=AP.pf?.d[b.dataset.pft],v=b.dataset.v;if(!a)return;AP.pf.d[b.dataset.pft]=a.includes(v)?a.filter(x=>x!==v):[...a,v];renderAgents();pfPreview();return;}
+  if(g('[data-pfsave]')){pfSave();return;}
+  if(g('[data-pfcancel]')){AP.pf=null;renderAgents();return;}
+  if(g('[data-pfdel]')){if(AP.pf?.name)pfDelete(AP.pf.name);return;}
   if(g('[data-tmore]')){AP.more=!AP.more;renderAgents();return;}
   if(g('[data-treset]')){AP.draft=null;renderAgents();return;}
   if(g('[data-tsave]')){(async()=>{try{AP.tl=await jf(API+'/tools','PUT',{base:AP.draft.base,profiles:AP.draft.profiles,...by()});AP.draft=null;toast('Profiles saved to unblockd.json');
@@ -3481,7 +3599,7 @@ function openDocNode(path){ // side panel for one doc: who reads it, what it lin
   const dl=a=>a.length?`<ul class="dlist">${a.map(p=>`<li><button type="button" class="kdoc" data-dnode="${esc(p)}">${esc(p)}</button></li>`).join('')}</ul>`:'<p class="hint">None.</p>';
   openId=null;openDrawer(`<div class="dhead"><h2 id="dTitle" style="margin:0;font-size:1.05rem;overflow-wrap:anywhere;font-family:var(--mono)">${esc(path)}</h2><span class="sp"><button type="button" class="btn ghost" data-close>Close</button></span></div>
     <p class="hint">${dKind[d.builtin?'builtin':d.kind]}${d.kind==='skill'?` <code>${esc(d.skill||'')}</code>: the agent harness loads it. unblockd sends workers its name and path, never its text, and it is not in the context budget`:''}${d.builtin?' (the worker protocol, shipped with unblockd; every ticket reads it through the MCP prompt)':''}${d.size!=null?`, ${Math.max(1,Math.round(d.size/1000))}k`:''}${d.linked_only?'. No ticket reads it; only another doc links here.':''}</p>
-    ${d.error?`<p class="msg err">Broken: ${esc(d.error)}. Fix the path in the docs list of the ticket, profile or board that names it.</p>`:`<p><button type="button" class="btn sm" data-doc="${esc(path)}">View file</button></p>`}
+    ${d.error?`<p class="msg err">Broken: ${esc(d.error)}. Fix the path in the docs list of the ticket, profile or board that names it.</p>`:`<p><button type="button" class="btn sm" data-doc="${esc(path)}">View file</button>${!d.builtin&&DOC_EDIT.test(path)?` <button type="button" class="btn ghost sm" data-docedit="${esc(path)}">Edit</button>`:''}</p>`}
     <h3 class="dh3">Read by ${rd.length} ticket${rd.length===1?'':'s'}</h3>
     ${rd.length?`<ul class="dlist">${rd.map(r=>{const t=g.tickets.find(x=>x.id===r.ticket);return `<li><button type="button" data-open="${esc(r.ticket)}"><span class="tid">${esc(r.ticket)}</span> ${inline(t?t.title:'')}</button><span class="ksrc">${esc(r.via==='tag'?'tag #'+r.from:r.via==='profile'?'profile '+r.from:r.via==='skill'?'skill, from '+(r.from==='board'?'the board':r.from==='profile'?'its profile':'the ticket'):dKind[r.via]||r.via)}</span></li>`;}).join('')}</ul>`:'<p class="hint">No open ticket.</p>'}
     <h3 class="dh3">Links to</h3>${dl(to)}<h3 class="dh3">Linked from</h3>${dl(from)}`);
@@ -3617,6 +3735,8 @@ function renderMap(){
   $('mProb').innerHTML=MPROB.filter(p=>d.problems[p[2]].length).map(([k,l,key,bad,tip])=>{const n=d.problems[key].length;
     return `<button type="button" class="${bad?'bad':''}" data-mprob="${k}" aria-pressed="false" title="${esc(tip)}">${bad?'⚠ ':''}${n} ${l[n===1?0:1]}</button>`;}).join('');
   if(!$('mProb').firstChild)$('mProb').innerHTML='<span class="dok">✓ Every edge has a contract, no dead paths or broken links</span>'; // UI-91: one muted all-clear line, never zero chips
+  const um=d.unmapped||{ids:[],doing:[]},un=um.ids.length,ud=um.doing.length; // CORE-93: open tickets on no component, so work the Map can't show is counted, not hidden
+  if(un)$('mProb').insertAdjacentHTML('beforeend',`<span class="munm${ud?' doing':''}" title="Open tickets with no Components and no Touches inside a component's paths: the map can't show where they work">Unmapped: <b>${un}</b> ticket${un===1?'':'s'}${ud?` (${ud} in progress)`:''} <button type="button" data-showboard="-" aria-label="Show the ${un} unmapped ticket${un===1?'':'s'} on the board">Show</button></span>`);
   if(MV.f&&!$('mProb').querySelector(`[data-mprob="${MV.f}"]`))MV.f=null; // its problem is gone
   const seen=new Map();MV.links=[];
   d.edges.forEach(e=>{const k=[e.from,e.to].sort().join('|'),l=seen.get(k);
@@ -3988,7 +4108,7 @@ async function switchBoard(v,push=true){
   archSig=null; docSig=null; archDue=false; docDue=false; // UI-73: the Map / Docs fetch is due again on the first load, as on a fresh page
   NEEDS=[]; nLoaded=false; nErr=''; NX=null; npSig=''; npShown=false; nEtag=null; lastNFocus=null; NMARK='';
   GIT=null; gEtag=null; gHtml=null; renderGit(); rHtml=null;
-  Object.assign(AP,{ev:null,err:'',tl:null,draft:null,terr:'',more:false});
+  Object.assign(AP,{ev:null,err:'',tl:null,draft:null,terr:'',more:false,pf:null});
   Object.assign(G,{nodes:new Map(),edges:[],ments:[],down:{},k:1,tx:0,ty:0,alpha:0,key:'',lkey:'',hover:null,focus:null,isolate:null,saved:null,restore:false,ptr:null,sized:false,fitted:false,lanes:[],preds:new Map(),critG:null,critF:null,selEdge:null,link:null,pts:new Map(),pinch:null,anims:[],last:0,fitSettle:false});
   CH.busy=false; CH.others.clear(); chatLoad(); renderChat();
   $('toasts').replaceChildren(); // an old toast's Undo would PATCH the same id on the new board
@@ -4147,13 +4267,62 @@ async function viewDoc(path,file){
   const id=openId; let d;
   try{d=await jf(file?`${API}/tickets/${encodeURIComponent(id)}/files/${encodeURIComponent(file)}`:`${API}/doc?path=${encodeURIComponent(path)}`);}
   catch(e){d={content:e.message,err:true};}
-  const name=file||path, md=/\.md$/i.test(name);
-  $('docv').innerHTML=`<div class="dhead"><h2 id="docT" style="margin:0;font-size:1.1rem;overflow-wrap:anywhere">${esc(name)}</h2><span class="sp"><button type="button" class="btn ghost sm" data-docclose>Close</button></span></div>
+  const name=file||path, md=/\.md$/i.test(name), whole=String(path||'').split('#')[0];
+  const canEdit=!file&&!d.err&&DOC_EDIT.test(whole)&&!/^unblockd:/.test(whole); // CORE-95: a repo / database doc (.md, .txt); never an attachment or the built-in protocol
+  $('docv').innerHTML=`<div class="dhead"><h2 id="docT" style="margin:0;font-size:1.1rem;overflow-wrap:anywhere">${esc(name)}</h2><span class="sp">${canEdit?`<button type="button" class="btn sm" data-docedit="${esc(whole)}">Edit</button>`:''}<button type="button" class="btn ghost sm" data-docclose>Close</button></span></div>
     ${d.links?.length?`<p class="hint">Links to: ${d.links.map(l=>`<button type="button" class="kdoc" data-doc="${esc(l)}">${esc(l)}</button>`).join(' ')}</p>`:''}
     <div class="body">${d.err?`<p class="msg err">${esc(d.content)}</p>`:md?docHtml(d.content,file?'':(d.path||path)):`<pre>${esc(d.content)}</pre>`}</div>`;
   $('docv').hidden=false;$('docvScrim').hidden=false;$('docv').scrollTop=0;$('docv').querySelector('[data-docclose]').focus();
 }
 function closeDoc(){$('docv').hidden=true;$('docvScrim').hidden=true;}
+// CORE-95: create and edit a doc in the same panel (GET / PUT docs/<path>, If-Match = the sha it was opened at). The text lives in
+// DRAFTS['dv:<path>'] (or 'dv:+' for a new doc), its base sha in DOCB, so Esc, Cancel or a reload of the panel keeps it until Save or
+// Discard. A 409 keeps the draft, shows the text saved since and takes its sha: the next Save is a conscious overwrite.
+const DOC_EDIT=/\.(md|txt)$/i, DOCB={}; let DOCE=null; // DOCE = {path, isNew, sha, stored, theirs, err} of the open editor
+const docUrl=p=>`${API}/docs/${String(p).split('/').map(encodeURIComponent).join('/')}`;
+const docKey=e=>`dv:${curBoard()}:${e.isNew?'+':e.path}`, DPATH=()=>`dv:${curBoard()}:+path`; // per board: two boards may hold the same path
+async function docEdit(path){
+  let d={content:'',sha:null,stored:''};
+  if(path){try{d=await jf(docUrl(path));}catch(e){toast(e.message,{err:1});return;}}
+  DOCE={path:path||'',isNew:!path,sha:d.sha,stored:d.stored,theirs:null,err:''};
+  const k=docKey(DOCE);
+  const b=DOCB[k];
+  if(b&&k in DRAFTS&&DRAFTS[k]!==b.text){DOCE.sha=b.sha;DOCE.kept=true;} // an unsaved edit from before: keep it, against the sha it started from
+  else{DRAFTS[k]=d.content;DOCB[k]={sha:d.sha,text:d.content};}
+  docEditPaint();
+}
+function docEditPaint(){
+  const e=DOCE,k=docKey(e),where=e.stored==='database'?"Saved in the board's database; agents get the new text on their next claim.":e.stored==='repo'?'Saved as a file in the project, not committed: commit it with your code.':'';
+  $('docv').innerHTML=`<div class="dhead"><h2 id="docT" style="margin:0;font-size:1.1rem;overflow-wrap:anywhere">${e.isNew?'New doc':'Edit '+esc(e.path)}</h2><span class="sp"><button type="button" class="btn ghost sm" data-doccancel>Cancel</button></span></div>
+    <form class="doced" id="docEd" novalidate>
+      ${e.isNew?`<label class="dlab">Path<input id="docPath" data-draft="${esc(DPATH())}" value="${esc(DRAFTS[DPATH()]||'')}" placeholder="docs/guide.md" autocomplete="off" spellcheck="false" aria-describedby="docPh"></label><span class="hint" id="docPh">A .md or .txt file, named from the project's top folder.</span>`:''}
+      ${e.kept?`<p class="hint dkept">Your unsaved edit from before. <button type="button" class="btn ghost sm" data-docdiscard>Discard it</button></p>`:''}
+      ${e.theirs!=null?`<div class="msg err" role="alert">Someone saved this doc after you opened it. Your text is below; theirs is here. Merge what you need, then Save again to replace theirs.</div><details class="dthey" open><summary>Saved since you opened it</summary><pre>${esc(e.theirs)}</pre></details>`:''}
+      <textarea id="docTa" class="dta" data-draft="${esc(k)}" spellcheck="false" aria-label="${esc(e.isNew?'Text of the new doc':'Text of '+e.path)}">${esc(DRAFTS[k]||'')}</textarea>
+      <p class="msg err" id="docErr" role="alert"${e.err?'':' hidden'}>${esc(e.err)}</p>
+      <div class="dfoot"><span class="hint">${where?esc(where)+' ':''}Ctrl+Enter saves.</span><button type="submit" class="btn">${e.isNew?'Create':'Save'}</button></div>
+    </form>`;
+  $('docv').hidden=false;$('docvScrim').hidden=false;
+  (e.isNew&&!DRAFTS[DPATH()]?$('docPath'):$('docTa')).focus();
+}
+async function docSave(){
+  const e=DOCE;if(!e)return;const k=docKey(e),path=e.isNew?String(DRAFTS[DPATH()]||'').trim():e.path,text=DRAFTS[k]??$('docTa').value;
+  const fail=m=>{e.err=m;const p=$('docErr');p.textContent=m;p.hidden=false;};
+  if(!path)return fail('Name the file first, e.g. docs/guide.md.'),$('docPath').focus();
+  if(!DOC_EDIT.test(path))return fail('Only .md and .txt docs can be written here: end the path with .md or .txt.');
+  let r;
+  try{r=await fetch(docUrl(path),{method:'PUT',cache:'no-store',headers:{'Content-Type':'application/json',...(e.sha?{'If-Match':e.sha}:{})},body:JSON.stringify({text,...by()})});}
+  catch{return fail('The server did not answer: your text is kept here. Try again.');}
+  const j=await r.json().catch(()=>({error:'bad response'}));
+  if(r.status===409){e.theirs=j.content??'(deleted since you opened it)';e.sha=j.sha||null;DOCB[k]={sha:e.sha,text:null};e.err='';e.kept=false;docEditPaint();return;} // keep the draft, show theirs, take their sha
+  if(!r.ok)return fail(j.error||('HTTP '+r.status));
+  delete DRAFTS[k];delete DOCB[k];if(e.isNew)delete DRAFTS[DPATH()];DOCE=null;
+  toast(j.unchanged?`No change to ${j.path}`:`${j.created?'Created':'Saved'} ${j.path}`+(j.stored==='repo'&&!j.unchanged?' (not committed)':''));
+  if(state.view==='docs')loadDocs();
+  viewDoc(j.path);
+}
+$('docv').addEventListener('submit',e=>{if(e.target.id==='docEd'){e.preventDefault();docSave();}});
+$('docv').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='docPath'){e.preventDefault();if(e.ctrlKey||e.metaKey)docSave();else $('docTa').focus();}}); // Enter in the path goes on to the text, Ctrl+Enter saves
 const TEXT_OK=/\.(md|txt|json|ya?ml|toml|ini|cfg|csv|py|gd|js|ts|html|css|sh|ps1|xml|tscn|tres|gdshader)$/i;
 async function attachFiles(files){
   const id=openId;if(!id||!files?.length)return;
@@ -4168,6 +4337,10 @@ document.addEventListener('click',async e=>{
   const g=s=>e.target.closest(s);let b;
   if(b=g('[data-doc],[data-file]')){if(b.disabled)return;const f=b.dataset.file,p=b.dataset.doc;if(f||p){e.preventDefault();viewDoc(p,f);}return;}
   if(g('[data-docclose]')||e.target===$('docvScrim')){closeDoc();return;}
+  if(b=g('[data-docedit]')){e.preventDefault();docEdit(b.dataset.docedit);return;}
+  if(g('[data-docnew]')){e.preventDefault();docEdit(null);return;}
+  if(g('[data-doccancel]')){const p=DOCE&&!DOCE.isNew&&DOCE.path;DOCE=null;p?viewDoc(p):closeDoc();return;} // the draft stays in DRAFTS: Edit brings it back
+  if(g('[data-docdiscard]')&&DOCE){const k=docKey(DOCE);delete DRAFTS[k];delete DOCB[k];docEdit(DOCE.path||null);return;}
   if(g('[data-attach]')){$('kfile').click();return;}
   if(b=g('[data-detach]')){const id=openId;try{await jf(`${API}/tickets/${encodeURIComponent(id)}/files/${encodeURIComponent(b.dataset.detach)}`,'DELETE');toast(`Removed ${b.dataset.detach}`);}catch(er){toast('Remove failed: '+er.message,{err:1});}
     await load(true);loadKnowledge(id);return;}

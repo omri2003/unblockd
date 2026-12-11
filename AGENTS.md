@@ -23,6 +23,8 @@ unblockd/store.py       THE rules: ticket CRUD, validation (`FIELDS`), config, d
 unblockd/files.py       Files connector (default): one JSON file per ticket, lock file, claims.json, activity.jsonl, attachments, runtime docs, caches. Its public methods ARE the connector API; tests/contract.py is the bar.
 unblockd/sql.py         SQL connector (CORE-30): many boards in one SQLite or Postgres database; board lock = ONE transaction.
 unblockd/mongo.py       MongoDB connector (CORE-31): lock document; one transaction per lock on a replica set.
+unblockd/s3.py          S3-compatible bucket (CORE-35): stdlib SigV4 signing, path-style `Bucket`; a bucket = system-database connector of kind `s3`.
+unblockd/mirror.py      A database board's docs + architecture notes (CORE-94): stored in the connector, read through a per-process mirror folder.
 unblockd/connectors.py  Board LOCATION (folder, or database URL + `#board`), `open_backend`, `describe()` (password hidden: use it in every message), `migrate` (CORE-32).
 unblockd/system.py      System database (CORE-34): unblockd's own data (orgs, connectors, registered boards), NOT any board's.
 unblockd/secret.py      Secret key + encrypted connector passwords (CORE-41); every secret env var goes through `system.env`.

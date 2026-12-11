@@ -52,6 +52,7 @@ class WriteDocStore(unittest.TestCase):
 		self.assertEqual((d["path"], d["content"]), ("docs/guide.md", "# Guide\n\nOne.\n"))
 		got = kn.write_doc(self.s, "docs/guide.md", "# Guide\n\nTwo.\n", expected=d["sha"], by="omri")
 		self.assertEqual((got["created"], got["sha"]), (False, kn.doc_sha(b"# Guide\n\nTwo.\n")))
+		self.assertEqual((d["stored"], got["stored"]), ("repo", "repo"))  # CORE-95: the editor says where a save goes
 		self.assertEqual((self.proj / "docs" / "guide.md").read_bytes(), b"# Guide\n\nTwo.\n")
 		ev = self.s.activity(limit=1)[0]
 		self.assertEqual((ev["event"], ev["agent"], ev["note"]), ("doc", "omri", "edit docs/guide.md"))
@@ -139,13 +140,15 @@ class WriteDocStore(unittest.TestCase):
 		kn.write_doc(self.s, "docs/arch/web.md", "# Web server\n\nServes.\n", expected=d["sha"])
 		self.assertEqual(kn.components(self.s)["components"][0]["title"], "Web server")
 
-	def test_database_board_has_no_repo(self):
+	def test_database_board_keeps_docs_in_its_database(self):
 		from unblockd import sql
 		self.addCleanup(sql.disconnect)
 		s = Store(f"sqlite:///{self.root / 'b.db'}#pay")
-		for fn in (lambda: kn.write_doc(s, "docs/guide.md", "x"), lambda: kn.get_doc(s, "docs/guide.md")):
-			with self.assertRaisesRegex(TicketError, "no repo linked"):
-				fn()
+		with self.assertRaisesRegex(TicketError, "no file docs/guide.md"):
+			kn.get_doc(s, "docs/guide.md")
+		got = kn.write_doc(s, "docs/guide.md", "x")
+		self.assertEqual((got["created"], got["stored"]), (True, "database"))  # CORE-94: no repo, so the folder needs no creating
+		self.assertEqual([kn.get_doc(s, "docs/guide.md")[k] for k in ("content", "stored")], ["x", "database"])
 
 
 class WriteDocRest(unittest.TestCase):

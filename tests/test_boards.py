@@ -228,8 +228,11 @@ class ApiTest(unittest.TestCase):
 		(proj / "node_modules" / "junk.js").write_text("x")
 		(proj / ".git").mkdir()
 		(proj / ".git" / "config").write_text("x")
-		os.symlink(outside, proj / "link")
-		os.symlink(outside / "secret.md", proj / "docs" / "leak.md")
+		try:  # Windows refuses symlinks without admin or Developer Mode (WinError 1314): the rest still runs
+			os.symlink(outside, proj / "link")
+			os.symlink(outside / "secret.md", proj / "docs" / "leak.md")
+		except OSError:
+			pass
 		code, d = self.call("GET", "/api/files")
 		self.assertEqual(code, 200)
 		self.assertEqual(d["files"], ["docs/guide.md", "src/app.py"])  # no tickets/, .git, node_modules, symlinks

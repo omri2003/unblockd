@@ -132,7 +132,7 @@ def _ack(t: dict) -> dict:
 	"""What a write returns to a worker: enough to know it landed, not the whole ticket again (that cost tokens on every heartbeat)."""
 	return {"ok": True, "id": t["id"], "status": t["status"], "effective_status": t.get("effective_status"), "rev": t.get("rev"),
 	        **({"note": t["notes"][-1]["n"]} if t.get("notes") else {}),
-	        **{k: t[k] for k in ("lease_left_s", "expires_at", "warnings", "already", "first_at", "request_id", "inbox", "followup", "hint", "closed", "suggested_touches", "docs_checked") if k in t}}  # incl. notes it had not read (AI-50)  # lease left / "you no longer hold this": the worker must see them
+	        **{k: t[k] for k in ("lease_left_s", "expires_at", "step_hint", "warnings", "already", "first_at", "request_id", "inbox", "followup", "hint", "closed", "suggested_touches", "docs_checked", "suggested_components") if k in t}}  # incl. notes it had not read (AI-50)  # lease left / "you no longer hold this": the worker must see them
 
 
 SENT: dict[tuple, dict] = {}  # (board, worker) -> {doc path: (content hash, claim number, time sent)}
@@ -339,7 +339,7 @@ def create_ticket(title: str, agent: str | None = None, board: str | None = None
 	never overlap), docs = repo paths to read, done_when = the acceptance criteria (one short line each),
 	guidelines = limits on HOW to work it that are neither background (body) nor the bar for done: "work in branch feat/x", "run
 	`helm lint charts/x` before each push" (max 10 lines of 200 chars; board-wide rules belong in profile instructions or board docs),
-	components = keys of the architecture components (board_info / architecture_map) the work changes: set them, they link the ticket to its notes and the Map (refused when the board has no architecture or the key is unknown).
+	components = keys of the architecture components (board_info / architecture_map) the work changes: set them, they link the ticket to its notes and the Map (refused when the board has no architecture or the key is unknown); left empty with touches on no component, the reply warns and lists suggested_components to pick from (never set for you).
 	skills / mcp = names from board_info's `skills` / `mcp` registry this ticket needs beyond the board's and its profile's (unknown names are refused).
 	milestone = the roadmap version it ships in (a key of board_info's `milestones`), separate from parent.
 	Read board_info first: its `schema` (allowed prefixes with meanings, required fields, allowed tags, body template) is enforced for you and a
@@ -470,11 +470,13 @@ def claim_ticket(id: str, agent: str | None = None, note: str = "", principal: s
 
 @tool
 def heartbeat(id: str, agent: str | None = None, note: str = "", principal: str | None = None, until: str | None = None, board: str | None = None,
-              by: str | None = None) -> dict:
+              by: str | None = None, step: str | None = None) -> dict:
 	"""Keep your claim alive and say what you're doing now; shown live on the board. Call it at
 	least every few minutes. agent = your worker name (by= is accepted too). Pass the same principal you claimed with. until = UTC ISO time a long run (build, render, test suite)
 	ends: the claim then stays alive until that time without more heartbeats (capped at the board's lease_max_minutes; the reply's
-	expires_at says when it ends). Returns {ok, id, status, lease_left_s, expires_at} plus `inbox` {count, notes: [{ticket, n,
+	expires_at says when it ends). step = a short label of the step you start now ("unit tests", "ui smoke", "docker build"): the
+	board times it until your next heartbeat with another or no step, note or complete, and once it knows that label the reply carries
+	step_hint {step, runs, median_minutes, suggest_minutes, until}: pass that until (or your own guess) on your next heartbeat. Returns {ok, id, status, lease_left_s, expires_at} plus `inbox` {count, notes: [{ticket, n,
 	by, kind, at, text, reply_to?, truncated?}], truncated?} when someone left notes on a ticket you hold since your last heartbeat. Each
 	note's whole text is there (up to 2000 chars a note, 6000 in all): read it from the reply, and call get_ticket only if `truncated` is
 	set. Act on a request that is in your ticket's scope (e.g. another worker asking for a few lines in a file you hold). complete, release and
@@ -482,7 +484,7 @@ def heartbeat(id: str, agent: str | None = None, note: str = "", principal: str 
 	last heartbeat: read them; a request you could not act on goes in an add_note or a new ticket."""
 	s, agent = BOARDS.get(board), _who(agent, by)
 	box = s.inbox(agent, mark=True)
-	r = _ack(s.heartbeat(id, agent, note, principal, until=until, session=SESSION))
+	r = _ack(s.heartbeat(id, agent, note, principal, until=until, session=SESSION, step=step))
 	return {**r, "inbox": box} if box else r
 
 
@@ -667,8 +669,9 @@ def read_doc(path: str | None = None, paths: list[str] | None = None, board: str
 
 @tool
 def attach_file(id: str, name: str, content: str, board: str | None = None) -> dict:
-	"""Attach a text file to a ticket (stored in tickets/files/<ID>/<name>, committed with it). Use
-	for notes, specs or findings that belong to this ticket; link repo docs with update_ticket docs."""
+	"""Attach a text file to a ticket (a folder board: tickets/files/<ID>/<name>, committed with it; a database board: its
+	database or bucket), up to the board's attachment_max_mb (default 10 MB). Use for notes, specs or findings that belong
+	to this ticket; link repo docs with update_ticket docs."""
 	return kn.attach(BOARDS.get(board), id, name, content)
 
 
