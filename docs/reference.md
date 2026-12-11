@@ -29,7 +29,7 @@ default; the board you last opened is remembered.
 | `GITLAB_TOKEN` (or `UNBLOCKD_GITLAB_TOKEN`), `UNBLOCKD_GITLAB_URL` | Optional GitLab token: the same for merge requests (see PR sync). `UNBLOCKD_GITLAB_URL` = your GitLab's base URL, default `https://gitlab.com`; the token is only sent there. Unset: off. |
 | `UNBLOCKD_LEGACY` | Extra old-backlog files for numbering (see `legacy_files`). |
 | `UNBLOCKD_AUTO_UPGRADE` | `0` = don't upgrade an older database on start: it is refused until you run `python -m unblockd.cli db upgrade` (see Database upgrades). Default: upgrade automatically. |
-| `UNBLOCKD_SECRET_KEY` (or `UNBLOCKD_SECRET_KEY_FILE`) | At least 32 random characters; encrypts the connector passwords kept in the system database. Unset, with a SQLite system database: generated when the first password is stored, saved as `secret.key` next to it (the server says so once), then reused. **Back it up separately from the system database** (one backup holding both defeats the encryption), or set `UNBLOCKD_SECRET_KEY_FILE` from a secrets manager; losing it means re-entering every connector password. A Postgres system database never generates one: set the same key on every server before storing a password. Several servers on one system database need the same key: a web or `mcp_server --http` server whose key does not match the one the stored passwords were encrypted with refuses to start, saying what to do (CORE-98). |
+| `UNBLOCKD_SECRET_KEY` (or `UNBLOCKD_SECRET_KEY_FILE`) | At least 32 random characters; encrypts the connector passwords kept in the system database. Unset, with a SQLite system database: generated when the first password is stored, saved as `secret.key` next to it (the server says so once), then reused. **Back it up separately from the system database** (one backup holding both defeats the encryption), or set `UNBLOCKD_SECRET_KEY_FILE` from a secrets manager; losing it means re-entering every connector password. A Postgres system database never generates one: set the same key on every server before storing a password. |
 
 Every secret-shaped variable also has a `_FILE` form holding the value in a file (Docker / Kubernetes secrets): `UNBLOCKD_TOKEN`, `UNBLOCKD_WEBHOOK`, `GITHUB_TOKEN`, `UNBLOCKD_GITHUB_TOKEN`, `GITLAB_TOKEN`, `UNBLOCKD_GITLAB_TOKEN`, `UNBLOCKD_GIT_TOKEN`, `ANTHROPIC_API_KEY`, `TICKETS_DIR`, `UNBLOCKD_BOARDS` (they may hold database passwords), `UNBLOCKD_SYSTEM_DB`, `UNBLOCKD_SECRET_KEY`. Setting both `NAME` and `NAME_FILE` is refused. With `docker compose`, put them in `.env`: compose.yaml passes `GITHUB_TOKEN`, `GITLAB_TOKEN`, `UNBLOCKD_GITLAB_URL`, `UNBLOCKD_GIT_TOKEN` and `UNBLOCKD_SECRET_KEY` into both containers (a variable compose.yaml does not name never reaches them; add it under `environment:` in your `compose.override.yaml`).
 
@@ -977,15 +977,10 @@ python -m unblockd.cli system set-password main --clear
 A connector may also be a **bucket** (`s3://...`, see Attachments in a bucket under Storage connectors): a database board
 keeps its attachments there; a board can't live in one.
 
-**One key per system database** (CORE-98): once a connector password is stored, the web server and `mcp_server --http`
-refuse to start with a secret key that does not open the database's `key_check` ("refusing to start: the secret key ...
-does not match ..."), so two servers sharing one system database can't run with different keys. Give the server the
-others' `UNBLOCKD_SECRET_KEY` (or put the old `secret.key` back); a lost key: re-enter each password with
-`set-password` (the CLI still works), then start again. A fresh database, or one with no stored password, has nothing to
-check. Without the `cryptography` package the server can't check and says so on stderr, then starts. Stdio MCP servers
-and the CLI are not checked: there a wrong key shows on the boards in that connector ("the secret key ... is not the one
-the stored connector passwords were encrypted with") while every other board works. Adding a new password under a
-different key is refused (it would mix two keys). Tables are prefixed `us_`
+A wrong or lost secret key does not crash anything: the boards in that connector show "the secret key ... is not the
+one the stored connector passwords were encrypted with", every other board works, and the web server says so at start.
+Put the old key back, or re-enter each password with `set-password`; adding a new password under a different key is
+refused until then (it would mix two keys). Tables are prefixed `us_`
 (boards use `ub_`), so the system database may share a database with boards. Every row names its organisation
 (`default` for now), so organisations, users and roles come as new tables, not a rewrite.
 

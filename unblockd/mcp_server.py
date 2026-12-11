@@ -731,7 +731,6 @@ def main():
 	global WAIT_MAX
 	WAIT_MAX = min(st.WAIT_MAX, int(os.environ.get("MCP_WAIT_MAX", "30")))  # one shared server: a waiting claim_next holds one of its threads
 	st.refuse_open_bind(host, token)
-	sy.refuse_wrong_key(BOARDS.system)  # like web: one secret key per system database (CORE-98); stdio servers are not checked
 	print(f"unblockd MCP on http://{'localhost' if host in ('0.0.0.0', '127.0.0.1') else host}:{port}/mcp  boards: "
 	      + (", ".join(BOARDS.all()) or "none yet"), flush=True)
 	uvicorn.run(http_app(host, token), host=host, port=port, log_level="warning")

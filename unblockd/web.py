@@ -500,7 +500,6 @@ class Handler(BaseHTTPRequestHandler):
 def main():
 	host, port = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", "8787"))
 	st.refuse_open_bind(host, sy.env("UNBLOCKD_TOKEN"))
-	sy.refuse_wrong_key(BOARDS.system)  # one secret key for every server sharing the system database (CORE-98)
 	files.SCAN_REUSE_S = 1.0  # one page load reads a files board ~4 times: share one stat pass (CORE-60); a write by this server drops it at once
 	if BOARDS.system is not None:  # created on first start (CORE-34): a fresh install needs no setup
 		try:
