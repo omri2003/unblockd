@@ -224,34 +224,6 @@ class System:
 				out["error"] = str(e)
 		return out
 
-	def check_key(self) -> str | None:
-		"""CORE-98: every server sharing this database must use the key its passwords were stored with. Raises KeyMismatch when
-		passwords are stored and this key does not open key_check (web / mcp_server --http refuse to start on it). Returns a
-		warning when it can't tell (no cryptography package here), else None (right key, no key_check yet, or no password)."""
-		from . import secret as sk  # noqa: PLC0415
-		row = self.c.q("SELECT v FROM us_meta WHERE k = 'key_check'")
-		n = self.c.q("SELECT COUNT(*) FROM us_connectors WHERE secret IS NOT NULL")[0][0]
-		if not row or not n:
-			return None  # nothing is encrypted yet: the first stored password records the key
-		try:
-			import cryptography  # noqa: F401, PLC0415
-		except ImportError:
-			return f"can't check the secret key against {self.where}: the cryptography package is missing (pip install \"unblockd[secrets]\")"
-		try:
-			sk.key(self)  # too short, unreadable: its own message
-		except TicketError as e:
-			raise KeyMismatch(f"refusing to start: {e}") from None
-		try:
-			if sk.decrypt(self, row[0][0]) == sk.CHECK:
-				return None
-		except TicketError:
-			pass
-		raise KeyMismatch(
-			f"refusing to start: the secret key ({sk.source(self)}) does not match the one the system database {self.where} "
-			f"stored its {n} connector password(s) with. Every server sharing that database must use the same key: give this one "
-			"the others' UNBLOCKD_SECRET_KEY (or put the old secret.key back). Key lost: re-enter each password with "
-			"python -m unblockd.cli system set-password NAME --password-stdin, then start again.")
-
 	def locations(self, org: str = ORG) -> list[tuple[str, str]]:
 		"""[(board id, location to open)] in registration order. A board whose connector can't be used is listed with a location
 		that says why when opened (so it shows as a broken board, never hides the others)."""
@@ -347,25 +319,6 @@ class System:
 				raise NotFound(f"no registered board {bid!r}")
 			c.q("DELETE FROM us_boards WHERE org = ? AND id = ?", (org, bid))
 		return {"removed": bid, "note": "only the registration: the board's tickets are untouched"}
-
-
-class KeyMismatch(TicketError):
-	"""The secret key does not open the system database's key_check (CORE-98): a server must not start with it."""
-
-
-def refuse_wrong_key(system: System | None) -> None:
-	"""web.main and mcp_server --http, at start: exit with System.check_key's how-to-fix message on a mismatched secret key.
-	Any other problem (database unreachable, ...) is left to the start-up lines: the scanned boards still work."""
-	if system is None:
-		return
-	try:
-		warn = system.check_key()
-	except KeyMismatch as e:
-		raise SystemExit(str(e)) from None
-	except Exception:  # noqa: BLE001
-		return
-	if warn:
-		print(f"unblockd: {warn}", file=sys.stderr, flush=True)
 
 
 class Broken(str):
