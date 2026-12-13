@@ -18,7 +18,8 @@ postgres = ["psycopg[binary]>=3.2,<4"]
 mongo = ["pymongo>=4.6,<5"]
 secrets = ["cryptography>=41,<60"]  # encrypted connector passwords in the system database (Fernet), imported only when one is stored
 db = ["unblockd[postgres,mongo,secrets]"]
-all = ["unblockd[mcp,db]"]
+images = ["Pillow>=10,<13"]  # keep equal to requirements-images.txt: PNG / JPEG uploads stored as WebP, wide ones scaled down (CORE-101); without it images are kept as uploaded
+all = ["unblockd[mcp,db,images]"]
 
 [project.scripts]
 unblockd = "unblockd.cli:main"

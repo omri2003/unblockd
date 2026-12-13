@@ -5,6 +5,7 @@ waits and the no-repo messages. Not a test module itself: tests/test_sql.py and 
 A binding sets `mod` (the connector module: SqlBackend / MongoBackend, boards(), disconnect(), BUSY_S), `atomic` (does a
 failure under the lock roll everything back?) and implements database() and backend(board, create).
 """
+import base64
 import io
 import threading
 import time
@@ -141,6 +142,22 @@ class ConnectorCases:
 		item = next(d for d in kn.context(s, a["id"])["docs"] if d.get("file") == "log.txt")
 		self.assertIn("�", item["content"])
 		self.assertIn("0x97", item["warning"])
+
+	def test_images_live_apart_from_attachments_and_go_with_the_ticket(self):
+		# CORE-101: images are ub_files rows named media/<name>; attachments, context and the ticket's `files` never show them
+		from unblockd import media
+		s = self.s
+		a = s.create({"title": "screens"}, prefix="M")
+		kn.attach(s, a["id"], "log.txt", "text")
+		gif = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==")
+		out = media.add(s, a["id"], gif, by="w-1")
+		self.assertEqual(media.read(s, a["id"], out["name"]), (gif, "image/gif"))
+		self.assertEqual([i["name"] for i in in_thread(lambda: media.listing(self.store(self.boards[0]), a["id"]))["images"]], [out["name"]])
+		self.assertEqual(s.get(a["id"])["files"], ["log.txt"])
+		self.assertEqual([f["name"] for f in kn.list_files(s, a["id"])], ["log.txt"])
+		self.assertEqual(media.add(s, a["id"], gif)["deduped"], True)
+		s.delete(a["id"])
+		self.assertIsNone(s.backend.media_get(a["id"], out["name"]))
 
 	def test_everything_under_the_lock_commits_together_or_not_at_all(self):
 		s = self.s

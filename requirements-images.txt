@@ -1,0 +1,4 @@
+# Optional: smaller ticket images (CORE-101). With Pillow, PNG / JPEG screenshots uploaded to a ticket are stored as WebP
+# (quality 85, usually 5-10x smaller) and anything wider than 2000 px is scaled down; without it images are kept exactly as
+# uploaded. Imported only when an image is uploaded. The Docker image and CI install it.
+Pillow>=10,<13

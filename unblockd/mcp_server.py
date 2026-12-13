@@ -10,12 +10,13 @@ Prompt `work_loop(board, profile)` and resource `unblockd://work-loop`: the work
 Prompt `plan_from_spec(board, path)`: read a spec doc, propose at most 10 linked tickets (challenged first: steelman, premortem, overlap), create them after the human approves.
 Tools: list_boards, create_board, board_info, work_plan, next_ready, list_tickets, get_ticket,
 create_ticket, create_tickets, needs_you, accept_ticket, approve_ticket, report_ticket, update_ticket, update_tickets, split_ticket, delete_ticket, for workers claim_next, claim_ticket, heartbeat,
-release, ask_human, add_note, answer, reject, complete, agents_now, roadmap, and for knowledge get_context, knowledge_graph, architecture_map, arch_add_component, arch_update_component, arch_delete_component, arch_set_edge, arch_remove_edge, read_doc, attach_file, detach_file. Every ticket tool takes board= (default: the first board).
+release, ask_human, add_note, answer, reject, complete, agents_now, roadmap, and for knowledge get_context, knowledge_graph, architecture_map, arch_add_component, arch_update_component, arch_delete_component, arch_set_edge, arch_remove_edge, read_doc, attach_file, detach_file, and for images attach_image, list_images, get_image, detach_image. Every ticket tool takes board= (default: the first board).
 Errors come back as tool errors with a plain message (bad id, bad field, unknown board...).
 """
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import hmac
 import json
@@ -36,6 +37,7 @@ except ImportError as e:  # still an ImportError: the tests skip on it
 from . import __version__
 from . import boards as bd
 from . import knowledge as kn
+from . import media
 from . import store as st
 from . import system as sy
 
@@ -563,7 +565,7 @@ def complete(id: str, agent: str | None = None, summary: str = "", files: list[s
              handoff: str | None = None, principal: str | None = None, request_id: str | None = None, followup: dict | None = None,
              closes: list[str] | None = None, touched: list[str] | None = None, next: bool = False, branch: str | None = None, board: str | None = None, by: str | None = None,
              usage: dict | None = None, tests: list[str] | None = None, images: list[str] | None = None, not_verified: list[str] | None = None,
-             worked_minutes: int | None = None) -> dict:
+             worked_minutes: int | None = None, evidence: list[dict] | None = None) -> dict:
 	"""Finish your claimed ticket (agent = your worker name, by= is accepted too): status done (review on boards that require a human look),
 	summary appended to its body. summary = cause -> fix -> tests, and what was NOT verified. Also stored as the ticket's `result`: files =
 	paths you changed, refs = PR / commit / URL, handoff = what tickets waiting on this one must know; they get it in their context as
@@ -571,6 +573,10 @@ def complete(id: str, agent: str | None = None, summary: str = "", files: list[s
 	not_verified = [what you did not check]; required on boards whose context.rules.require_evidence is set (tests or images, plus
 	not_verified, [] allowed; tickets with an exempt tag need none). worked_minutes = how long the work took, when your claim also
 	covered waiting (default: counted from your first heartbeat).
+	UI work: evidence = [{before?, after, caption}] before / after image pairs (AI-72), no HTML page: before / after = images on the
+	ticket (attach_image first; name or label) or uploaded right here with before_data / after_data = base64, before / after = the file
+	name. Name an image by what it shows, <view>-<theme>-<width> (drawer-light-1400.png), never before / after or the ticket id; one pair
+	per view (1400 light, 1400 dark, 390). caption = one line: what the reviewer should see. A missing image refuses the complete.
 	A write that timed out may still have landed: get_ticket before retrying, or retry with the same request_id (any fresh id you pick
 	per write, e.g. a uuid): a repeat changes nothing and answers already: true. Repeating your own complete / release also answers already: true.
 	Part done, rest waiting on another ticket: followup={title, done_when?, blocked_by: [ids], body?, priority?, touches?} completes this one AND
@@ -583,9 +589,26 @@ def complete(id: str, agent: str | None = None, summary: str = "", files: list[s
 	usage = {input, output, cache_read, cache_write, model, source, from, to}: token counters a hook, orchestrator or person MEASURED.
 	Never fill it yourself: you cannot see your own token use, so leave it out (a Claude Code hook may add it to this call)."""
 	agent = _who(agent, by)
+	evidence = _inline_evidence(BOARDS.get(board), id, agent, evidence) if evidence else evidence
 	return _then(_ack(BOARDS.get(board).complete(id, agent, summary, files=files, refs=refs, handoff=handoff, principal=principal,
 	                                             request_id=request_id, followup=followup, session=SESSION, closes=closes, touched=touched, usage=usage,
-	                                             tests=tests, images=images, not_verified=not_verified, worked_minutes=worked_minutes)), board, agent, next, principal, branch)
+	                                             tests=tests, images=images, not_verified=not_verified, worked_minutes=worked_minutes, evidence=evidence)), board, agent, next, principal, branch)
+
+
+def _inline_evidence(store, tid: str, agent: str, evidence) -> list:
+	"""complete(evidence=) items carrying before_data / after_data (base64): uploaded first (media.add, the before / after value as its
+	file name), the pair then names the stored image. Anything else goes to the store as given (it checks the shape)."""
+	if not isinstance(evidence, list):
+		return evidence
+	out = []
+	for p in evidence:
+		if isinstance(p, dict) and ("before_data" in p or "after_data" in p):
+			p = dict(p)
+			for k in ("before", "after"):
+				if (data := p.pop(f"{k}_data", None)) is not None:
+					p[k] = media.add(store, tid, media.decode(data), by=agent, filename=p.get(k) or None)["name"]
+		out.append(p)
+	return out
 
 
 @tool
@@ -679,6 +702,38 @@ def attach_file(id: str, name: str, content: str, board: str | None = None) -> d
 def detach_file(id: str, name: str, board: str | None = None) -> dict:
 	"""Remove a file attached to a ticket."""
 	return kn.detach(BOARDS.get(board), id, name)
+
+
+@tool
+def attach_image(id: str, data: str, name: str | None = None, agent: str | None = None, board: str | None = None) -> dict:
+	"""Put an image on a ticket: a screenshot as review evidence (PNG, JPEG, WebP or GIF; SVG refused). data = the file's bytes
+	as base64; name = its file name, which becomes its label: say what the picture shows, <view>-<theme>-<width> like
+	drawer-light-1400.png, never before / after or the ticket id. Stored out of git by default (board setting media); PNG / JPEG
+	become WebP when the server has Pillow. Up to the board's image_max_mb (default 5) per image and ticket_media_mb (60) per
+	ticket. Returns {name, label, type, bytes, path, ...}; name (drawer-light-1400.<hash>.webp) or the label, while only one
+	image has it, is what other tools take. The same file under the same name again returns the image already there."""
+	return media.add(BOARDS.get(board), id, media.decode(data), by=agent or None, filename=name)
+
+
+@tool
+def list_images(id: str, board: str | None = None) -> dict:
+	"""A ticket's images: {images: [{name, label, type, bytes, path}], bytes, limit_bytes}."""
+	return media.listing(BOARDS.get(board), id)
+
+
+@tool
+def get_image(id: str, name: str, board: str | None = None) -> dict:
+	"""One of a ticket's images (name or label): {name, type, bytes, data (base64)}."""
+	store = BOARDS.get(board)
+	name = media.resolve(store, store._valid(id), name)
+	data, ctype = media.read(store, id, name)
+	return {"name": name, "type": ctype, "bytes": len(data), "data": base64.b64encode(data).decode()}
+
+
+@tool
+def detach_image(id: str, name: str, agent: str | None = None, board: str | None = None) -> dict:
+	"""Delete one of a ticket's images."""
+	return media.remove(BOARDS.get(board), id, name, by=agent or None)
 
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
