@@ -94,6 +94,9 @@ class BoardsTest(unittest.TestCase):
 		made = self.b.create("tools", "Tools")
 		self.assertEqual((made["id"], made["title"]), ("tools", "Tools"))
 		self.assertTrue((self.root / "tools" / "tickets" / "unblockd.json").is_file())
+		self.assertIs(json.loads((self.root / "tools" / "tickets" / "unblockd.json").read_text(encoding="utf-8"))["review"], True)  # CORE-103
+		self.assertTrue(self.b.get("tools").config["review"])
+		self.assertFalse(self.b.get("website").config["review"])  # an existing board without the key: unchanged
 		with self.assertRaisesRegex(TicketError, "already exists"):
 			self.b.create("tools")
 		with self.assertRaisesRegex(TicketError, "bad board id"):

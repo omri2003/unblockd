@@ -57,6 +57,7 @@ tests/ui_audit.mjs      Whole-app look audit against a running server (rows that
 README.md               60-second pitch + walkthrough + glossary (keep under ~1000 words); every command in it must have been run.
 CHANGELOG.md            One entry per release, drafted by scripts/release_notes.py then edited for people upgrading; mark unverified features experimental.
 docs/writing-for-agents.md  Style guide for docs agents load (DOCS-17). Follow it when editing this file.
+docs/writing-tickets.md  How to write a ticket and a three-part finish summary (DOCS-26); WORK_LOOP step 6 points at it.
 docs/internals.md       How each part works and why: the long reference moved out of this file (DOCS-18).
 docs/reference.md       Everything long for users: env vars, boards, profiles, claims, config, ticket format, UI, MCP, CLI, REST API.
 docs/screenshots/       README images; how to regenerate: docs/internals.md "Files".

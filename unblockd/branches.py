@@ -13,6 +13,8 @@ web server. Per board, every INTERVAL s:
    status / note count it has there).
 3. Write <rt>/branches.json when something changed. The store derives from it (Store._decorate: `branches`, and
    effective_status doing for a todo ticket with an active branch); no ticket file is written.
+4. Approved work waiting for a branch (result.merge.branches, CORE-102) whose tip reached the default branch: moved to done
+   (Store.merged, a note by `git` naming the branch). The one ticket write this thread makes.
 
 Off with UNBLOCKD_GIT=0, or when there is no git binary. UNBLOCKD_GIT_TOKEN = a token for a private https remote on any host;
 GITHUB_TOKEN is used too, but only for a github.com remote. Sent only to that host, through git's environment (GIT_CONFIG_*),
@@ -143,6 +145,7 @@ class Scanner:
 			raise GitError(f"no branch {base} to compare with")
 		if out["source"] == "origin" and cur:
 			out["checkout"] = self._checkout(repo, top, cur, base, rel, store.dir)
+		out["merged"] = self._merged(store, repo, base_sha, base)  # popped by Syncer.poll before branches.json is written
 		taken = _tree_ids(repo, base_ref, rel)  # ids on origin's default branch: a checkout that is behind must not hand them out again (CORE-76)
 		known = {t["id"] for t in store._all_raw()}
 		fmt = "%(refname)%09%(objectname)%09%(committerdate:unix)%09%(authorname)"
@@ -173,6 +176,25 @@ class Scanner:
 			                        "author": author, "commits": d["commits"], "tickets": links, "edits": d["edits"]})
 		self.memo = {k: v for k, v in self.memo.items() if k.split("|")[1] in keep or not k.startswith(str(repo) + "|")}
 		out["id_max"] = id_max(taken)
+		return out
+
+	@staticmethod
+	def _merged(store, repo: Path, base_sha: str, base: str) -> list[dict]:
+		"""Approved tickets in review that waited for a branch (result.merge.branches, CORE-102) whose recorded tip is now in the
+		default branch: [{id, name, base}]. A positive check (the tip is an ancestor of base), so a deleted or abandoned branch never
+		counts as merged; a squash merge does not either (its tip never reaches base: move the ticket to done by hand)."""
+		out = []
+		for t in store.list(status="review"):
+			res = t.get("result") or {}
+			if not res.get("approved_by"):
+				continue
+			for b in (res.get("merge") or {}).get("branches") or []:
+				try:
+					if b.get("sha") and _git(repo, "merge-base", b["sha"], base_sha).strip() == b["sha"]:
+						out.append({"id": t["id"], "name": b.get("name"), "base": base})
+						break
+				except GitError:
+					continue  # a tip the mirror does not have (force-pushed away): not merged as far as we can tell
 		return out
 
 	def _mirror(self, rt: Path, url: str, env: dict) -> Path:
@@ -283,7 +305,15 @@ class Syncer:
 				self.scanner.warned.add(bid)
 			elif not data.get("error"):
 				self.scanner.warned.discard(bid)
+			merged = data.pop("merged", [])
 			write(store._rt(), data)
+			settle(store, merged)
+
+
+def settle(store, merged: list[dict]) -> None:
+	"""Move approved work whose branch was merged to done, with a note naming the branch (CORE-102)."""
+	for m in merged:
+		store.merged(m["id"], "git", f"Branch {m['name']} merged into {m['base']} — moved to done")
 
 
 def write(rt: Path, data: dict) -> bool:

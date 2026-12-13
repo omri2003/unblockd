@@ -7,7 +7,7 @@
     python -m unblockd.cli heartbeat ID --agent A [--note "now: writing tests"] [--until 2026-11-21T18:30:00+00:00]   # --until: a long run ends then (capped at lease_max_minutes)
     python -m unblockd.cli release ID --agent A [--reason "..."] [--next]
     python -m unblockd.cli ask ID --agent A --question "what only a human can decide" [--next]   # releases the claim, waits on a human
-    python -m unblockd.cli complete ID --agent A --summary "cause -> fix -> tests; not verified: ..." [--file PATH]... [--ref PR_OR_URL]... [--handoff "what dependents must know"] [--followup '{"title": "rest", "blocked_by": ["CORE-68"]}'] [--closes ID]... [--touched PATH]... [--usage JSON] [--test "CMD -> LAST LINE"]... [--image PATH]... [--pair BEFORE AFTER CAPTION]... [--not-verified TEXT]... [--next]
+    python -m unblockd.cli complete ID --agent A --summary "cause -> fix -> tests; not verified: ..." [--plain "what changed, in plain words"] [--file PATH]... [--ref PR_OR_URL]... [--handoff "what dependents must know"] [--followup '{"title": "rest", "blocked_by": ["CORE-68"]}'] [--closes ID]... [--touched PATH]... [--usage JSON] [--test "CMD -> LAST LINE"]... [--image PATH]... [--pair BEFORE AFTER CAPTION]... [--not-verified TEXT]... [--next]
     python -m unblockd.cli usage-from-transcript --ticket ID --transcript SESSION.jsonl [--since ISO] [--until ISO]   # token counters for complete --usage, summed from a Claude Code transcript since the claim
         # --next (complete / release / ask): also claim the next ticket (with --principal / --branch): prints {"done": ..., "next": <what claim prints>}
         # env UNBLOCKD_SESSION (claim / heartbeat / release / complete): an id of this worker's session; another session under the same name is warned (CORE-88)
@@ -26,7 +26,7 @@
     python -m unblockd.cli create --prefix BUG --title "..." [--component KEY]... [--guideline TEXT]... [--skill NAME]... [--mcp NAME]... [--json '{"priority": "P1", ...}'] [--agent A]   # --agent: strict schema, may park as a proposal
     python -m unblockd.cli create-many --file plan.json|- [--agent A]   # a JSON array, all or nothing; blocked_by / parent may say "#N" = the Nth item
     python -m unblockd.cli accept ID [--by NAME]   # a human accepts an agent's proposal
-    python -m unblockd.cli approve ID [--by NAME]  # a human approves work in review: done, with the approver recorded
+    python -m unblockd.cli approve ID [--by NAME] [--undo]  # a human approves work in review: done, with the approver recorded (unmerged PR / branch: approved, done on merge)
     python -m unblockd.cli report ID "summary" [--by NAME] [--file PATH]... [--ref URL]...   # a person adds the summary a done ticket was closed without
     python -m unblockd.cli update ID [--rev N] [--json '{"status": "done"}'] [--component KEY]... [--guideline TEXT]... [--skill NAME]... [--mcp NAME]... [--agent A]   # --component SETS the ticket's components (the board's architecture notes)
     python -m unblockd.cli update-many --file changes.json|- [--agent A]   # [{"id": "UI-12", "changes": {...}}, ...], all or nothing
@@ -199,7 +199,7 @@ class Remote:
 	def create_many(self, items, agent=None): return self._call("POST", "/tickets/batch", {"tickets": items, **({"agent": agent} if agent else {})})
 	def hints(self, data, tid=None): return self._call("POST", "/tickets/hints", {**data, **({"id": tid} if tid else {})})
 	def accept(self, tid, by): return self._call("POST", f"/tickets/{tid}/accept", {"by": by})
-	def approve(self, tid, by): return self._call("POST", f"/tickets/{tid}/approve", {"by": by})
+	def approve(self, tid, by, undo=False): return self._call("POST", f"/tickets/{tid}/approve", {"by": by, **({"undo": True} if undo else {})})
 	def update(self, tid, changes, agent=None, by=None, expected_rev=None):
 		return self._call("PATCH", f"/tickets/{tid}", {**changes, **({"agent": agent} if agent else {}), **({"by": by} if by else {})},
 		                  headers={"If-Match": str(expected_rev)} if expected_rev is not None else None)
@@ -225,11 +225,11 @@ class Remote:
 	def add_note(self, tid, by, text, kind="note", pin=False, reply_to=None, supersedes=None, request_id=None):
 		return self._call("POST", f"/tickets/{tid}/notes", {"by": by, "text": text, "kind": kind, "pin": pin, "reply_to": reply_to, "supersedes": supersedes, "request_id": request_id})
 	def complete(self, tid, agent, summary, files=None, refs=None, handoff=None, principal=None, request_id=None, followup=None, session=None, closes=None, touched=None, usage=None,
-	             tests=None, images=None, not_verified=None, worked_minutes=None, evidence=None):
+	             tests=None, images=None, not_verified=None, worked_minutes=None, evidence=None, plain=None):
 		return self._call("POST", f"/tickets/{tid}/complete", {"agent": agent, "summary": summary, "files": files, "refs": refs, "handoff": handoff, "principal": principal, "request_id": request_id,
 		                                                       **({"followup": followup} if followup is not None else {}), **_ses(session), **({"closes": closes} if closes else {}), **({"touched": touched} if touched is not None else {}),
 		                                                       **({"usage": usage} if usage is not None else {}),
-		                                                       **{k: v for k, v in (("tests", tests), ("images", images), ("not_verified", not_verified), ("worked_minutes", worked_minutes), ("evidence", evidence)) if v is not None}})
+		                                                       **{k: v for k, v in (("tests", tests), ("images", images), ("not_verified", not_verified), ("worked_minutes", worked_minutes), ("evidence", evidence), ("plain", plain)) if v is not None}})
 	def context(self, tid): return self._call("GET", f"/tickets/{tid}/context")
 	def knowledge(self): return self._call("GET", "/knowledge")
 	def read_doc(self, path): return self._call("GET", "/doc", path=path)
@@ -369,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:
 	ut.add_argument("--since", help="UTC ISO start instead of the claim's")
 	ut.add_argument("--until", help="UTC ISO end (default: the newest reply)")
 	sub.add_parser("digest", help="While you were away: what happened since --since, one row per ticket, grouped").add_argument(
-		"--since", help="ISO time, 24h, 7d or monday (default 24h)")
+		"--since", help="ISO time, 24h, 7d, week (the board's week_start, default monday) or monday (default 24h)")
 	sub.add_parser("health", help="is the board reachable? local: the folder exists; remote (UNBLOCKD_URL): GET /healthz. Exit 1 when down")
 	mm = sub.add_parser("migrate-milestones", help="move tickets from a version epic (parent) to a milestone: REL-1=v0.1 REL-2=v0.2 ...")
 	mm.add_argument("pairs", nargs="+", metavar="PARENT=KEY")
@@ -455,6 +455,7 @@ def main(argv: list[str] | None = None) -> int:
 	cp.add_argument("--pair", nargs=3, action="append", metavar=("BEFORE", "AFTER", "CAPTION"),
 	                help="a before / after pair of images (repeatable, AI-72): each an image on the ticket (name or label) or a local file, "
 	                     "uploaded first (its file name = its label: what it shows, e.g. drawer-light-1400.png); BEFORE - = nothing before"),
+	cp.add_argument("--plain", help="what changed, for the owner: 1-3 plain sentences on one line, no code names (AI-77; the summary keeps the technical part)")
 	cp.add_argument("--not-verified", action="append", help="what you did not check (repeatable; \"\" = nothing left unverified)")
 	cp.add_argument("--followup", help="JSON {title, done_when?, blocked_by?, body?, priority?, touches?}: the part left to do becomes its own ticket, ready once blocked_by is done")
 	sub.add_parser("agents")
@@ -515,6 +516,8 @@ def main(argv: list[str] | None = None) -> int:
 		if name not in ("accept", "approve"):
 			x.add_argument("text")
 		x.add_argument("--by", default="human")
+		if name == "approve":
+			x.add_argument("--undo", action="store_true", help="withdraw an approval that still waits for its merge")
 	am = sub.add_parser("agents-md", help="print the short block for a project's CLAUDE.md / AGENTS.md that tells every agent session to claim, heartbeat and complete")
 	am.add_argument("--board", help="board id to name (default: the board's own id)")
 	am.add_argument("--write", metavar="FILE", help="append the block to FILE between markers (refused when they are already there; the rest of FILE is untouched)")
@@ -647,7 +650,7 @@ def main(argv: list[str] | None = None) -> int:
 			                 tests=a.test, images=a.image, not_verified=a.not_verified, worked_minutes=a.worked_minutes,
 			                 **({"evidence": _pairs(s, url, a.id, a.agent, a.pair)} if a.pair else {}),
 			                 **({"closes": a.closes} if a.closes else {}), **({"touched": a.touched} if a.touched else {}), **({"followup": json.loads(a.followup)} if a.followup else {}),
-			                 **({"usage": _json_arg("--usage", a.usage)} if a.usage else {}))
+			                 **({"usage": _json_arg("--usage", a.usage)} if a.usage else {}), **({"plain": a.plain} if a.plain else {}))
 		elif a.cmd == "agents-md":
 			board = a.board or (os.environ.get("UNBLOCKD_BOARD") or "default" if url else s.config["id"])
 			text = bd.agents_md(board, a.dir)
@@ -696,7 +699,7 @@ def main(argv: list[str] | None = None) -> int:
 		elif a.cmd == "accept":
 			out = s.accept(a.id, a.by)
 		elif a.cmd == "approve":
-			out = s.approve(a.id, a.by)
+			out = s.approve(a.id, a.by, undo=a.undo)
 		elif a.cmd == "dismiss":
 			out = s.dismiss_notes(a.id, a.by, a.notes, undo=a.undo)
 		elif a.cmd == "delete":
