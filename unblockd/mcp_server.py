@@ -7,6 +7,7 @@ cap, default 30): ONE shared server for every project.
 profile docs already sent unchanged in this process (_dedupe).
 
 Prompt `work_loop(board, profile)` and resource `unblockd://work-loop`: the worker protocol, for any MCP client.
+Resource `unblockd://reference`: the user reference (docs/reference.md), shipped with the package.
 Prompt `plan_from_spec(board, path)`: read a spec doc, propose at most 10 linked tickets (challenged first: steelman, premortem, overlap), create them after the human approves.
 Tools: list_boards, create_board, board_info, work_plan, next_ready, list_tickets, get_ticket,
 create_ticket, create_tickets, needs_you, accept_ticket, approve_ticket, report_ticket, update_ticket, update_tickets, split_ticket, delete_ticket, for workers claim_next, claim_ticket, heartbeat,
@@ -99,6 +100,12 @@ def plan_from_spec(board: str, path: str) -> str:
 def work_loop_resource() -> str:
 	"""The same worker protocol as the work_loop prompt, for clients that read resources."""
 	return work_loop_text()
+
+
+@mcp.resource("unblockd://reference", mime_type="text/markdown")
+def reference_resource() -> str:
+	"""The user reference (docs/reference.md, shipped with the package): env vars, board settings, CLI, REST, MCP. One section: `unblockd docs <section>`."""
+	return kn.reference()
 
 
 def tool(fn=None, *, need: tuple = ()):

@@ -34,6 +34,9 @@ BUDGET = 60_000         # characters inlined per context bundle; the rest is lis
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 PROTOCOL_FILE = Path(__file__).parent / "WORK_LOOP.md"  # the worker protocol, shipped in the package
 PROTOCOL = "unblockd://work-loop"  # its name in graph() / read_doc / context()
+REFERENCE = Path(__file__).parent / "docs" / "reference.md"  # the user reference, shipped like static/ (pyproject.toml, DOCS-31)
+if not REFERENCE.is_file():
+	REFERENCE = Path(__file__).resolve().parent.parent / "docs" / "reference.md"  # a checkout
 
 
 LINK_RE = re.compile(r"\]\(([^)\s#]+)(?:#[^)]*)?\)|^@(\S+)", re.M)
@@ -307,6 +310,24 @@ def section(text: str, anchor: str, path: str = "") -> tuple[str, list[str]]:
 	listing the headings, so a docs entry `path#heading` can be fixed from the error alone (AI-14)."""
 	start, end, out = _span(text, anchor, path)
 	return "".join(text.splitlines(keepends=True)[start:end]), out
+
+
+def reference(name: str = "") -> str:
+	"""docs/reference.md (the installed copy, else the checkout's), or one section of it: `unblockd docs [section]` and the MCP
+	resource unblockd://reference (DOCS-31). `name` = a heading's anchor or text, or the start of one (`architecture` finds
+	`## Architecture: one note per component`); unknown or ambiguous -> TicketError listing the ## headings."""
+	if not REFERENCE.is_file():
+		raise TicketError(f"no reference at {REFERENCE.as_posix()}: reinstall unblockd, or read it in the project's docs/ folder")
+	text = REFERENCE.read_text(encoding="utf-8")
+	if not name.strip():
+		return text
+	hs, want = _headings(text), _slug(name)
+	hits = [t for _, _, t in hs if _slug(t) == want] or [t for _, _, t in hs if _slug(t).startswith(want + "-")] if want else []
+	if len(hits) != 1:
+		tops = "; ".join(_slug(t) for _, lv, t in hs if lv == 2)
+		what = f"{name!r} matches {len(hits)} headings ({', '.join(_slug(t) for t in hits)})" if hits else f"no section {name!r}"
+		raise TicketError(f"{what} in the reference; its sections: {tops}")
+	return section(text, hits[0], "docs/reference.md")[0]
 
 
 def outline(text: str) -> list[str]:

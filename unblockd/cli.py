@@ -18,6 +18,7 @@
     python -m unblockd.cli context ID [ID ...] [--brief]  # docs, attached files, body + notes to read before working ID
     python -m unblockd.cli knowledge               # open tickets with no doc of their own (+ suggested docs) and broken doc refs
     python -m unblockd.cli doc PATH                # one file from the project repo
+    python -m unblockd.cli docs [SECTION]          # this reference, or one section of it (docs architecture)
     python -m unblockd.cli put-doc PATH --file F|- [--sha SHA]   # write a doc (a database board: stored in its database)
     python -m unblockd.cli attach ID FILE [--name N]   # attach a local text file to a ticket
     python -m unblockd.cli attach-image ID FILE [--by NAME]   # an image (PNG / JPEG / WebP / GIF) on a ticket, out of git by default (CORE-101); FILE's name = its label: what it shows (drawer-light-1400.png)
@@ -40,7 +41,7 @@
     python -m unblockd.cli db status|upgrade [--url URL]...   # schema versions of the system database + every database boards live in; upgrade applies missing steps
     python -m unblockd.cli note ID "text" [--by NAME]   # appends a signed, timestamped note to the ticket's notes (by defaults to "human")
 
---dir defaults to $TICKETS_DIR, then ./tickets; it may be a database location instead (`sqlite:///x.db#board`, see docs/reference.md). With $UNBLOCKD_URL set (plus $UNBLOCKD_TOKEN, and $UNBLOCKD_BOARD for a non-default board) every
+--dir defaults to $TICKETS_DIR, then ./tickets; it may be a database location instead (`sqlite:///x.db#board`, see docs/reference.md, or run: unblockd docs storage-connectors). With $UNBLOCKD_URL set (plus $UNBLOCKD_TOKEN, and $UNBLOCKD_BOARD for a non-default board) every
 command goes to that server's REST API instead of a local folder, so agents on other machines share one board and one lock. Settings come from
 <dir>/unblockd.json (see README); extra legacy numbering files from $UNBLOCKD_LEGACY.
 Prints JSON. Exit code 1 + message on bad input. With --json before the command (`cli --json claim ...`), or whenever stdout is
@@ -518,6 +519,8 @@ def main(argv: list[str] | None = None) -> int:
 		if name not in ("accept", "approve"):
 			x.add_argument("text")
 		x.add_argument("--by", default="human")
+	sub.add_parser("docs", help="print the reference (docs/reference.md, installed with unblockd) or one section: docs architecture").add_argument(
+		"section", nargs="?", default="", help="a heading or the start of one; unknown = the list of sections")
 	am = sub.add_parser("agents-md", help="print the short block for a project's CLAUDE.md / AGENTS.md that tells every agent session to claim, heartbeat and complete")
 	am.add_argument("--board", help="board id to name (default: the board's own id)")
 	am.add_argument("--write", metavar="FILE", help="append the block to FILE between markers (refused when they are already there; the rest of FILE is untouched)")
@@ -573,6 +576,14 @@ def main(argv: list[str] | None = None) -> int:
 		print(json.dumps(out, indent=2, ensure_ascii=False))
 		return 0
 
+	if a.cmd == "docs":  # needs no board: the reference this install carries (DOCS-31)
+		try:
+			text = kn.reference(a.section)
+		except st.TicketError as e:
+			return _fail(e, as_json)
+		_utf8_out()
+		sys.stdout.write(text)
+		return 0
 	if a.cmd == "usage-from-transcript" and (a.since or not a.ticket):  # needs no board
 		return _print_usage(a, a.since, as_json)
 	if a.cmd == "migrate":  # needs no board of its own (--dir is not used)

@@ -11,3 +11,4 @@ Docs linked to tickets (board, profile, ticket `docs`), files attached to ticket
 
 ## Outside callers
 - `_scan` (one note -> paths, Connections section, links) is also read by tests/test_architecture.py and scripts/arch_drift.py (with `store._overlap`), so the repo checks and the CI drift checklist map files to notes exactly as the Map does; keep its return keys `paths`, `parts`, `section`, `links`.
+- `reference(section)` (the shipped docs/reference.md, `REFERENCE`: the installed `unblockd/docs/` copy, else the checkout's) is read by the CLI `docs` command and the MCP resource `unblockd://reference`; it reads no board and no repo, and an unknown section is a TicketError listing the `##` sections.

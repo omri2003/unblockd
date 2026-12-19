@@ -76,6 +76,12 @@ class WorkLoopTest(unittest.TestCase):
 		self.assertIn("work_loop", [p.name for p in asyncio.run(m.mcp.list_prompts())])
 		self.assertIn("unblockd://work-loop", [str(r.uri) for r in asyncio.run(m.mcp.list_resources())])
 
+	def test_reference_resource(self):  # DOCS-31: the installed reference, for clients that read resources
+		from unblockd import mcp_server as m
+		self.assertIn("unblockd://reference", [str(r.uri) for r in asyncio.run(m.mcp.list_resources())])
+		self.assertEqual(m.reference_resource(), m.kn.REFERENCE.read_text(encoding="utf-8"))
+		self.assertIn("## Storage connectors", str(asyncio.run(m.mcp.read_resource("unblockd://reference"))))
+
 	def test_next_ready_for_a_worker_skips_humans_and_refuses_unknown_names(self):
 		from unblockd import mcp_server as m
 		from mcp.server.mcpserver.exceptions import ToolError

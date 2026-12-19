@@ -35,7 +35,7 @@ requirements-db.txt     Optional database drivers (psycopg, pymongo); core stays
 requirements-images.txt Optional Pillow (CORE-101: ticket images stored as WebP); extra `[images]`.
 unblockd/boards.py      Several boards: discovery, registered boards, `create()`, the `agents_md` block (AI-55). Every front door: Boards -> Store.
 unblockd/web.py         Stdlib HTTP server + REST API (`Handler._route`); serves static/index.html; `GET /healthz`.
-pyproject.toml          Package; extras `[mcp]` = requirements.txt, `[postgres]` / `[mongo]` / `[db]` = requirements-db.txt (keep them equal).
+pyproject.toml          Package; extras `[mcp]` = requirements.txt, `[postgres]` / `[mongo]` / `[db]` = requirements-db.txt (keep them equal). static/ and docs/reference.md ship as package data (DOCS-31: `unblockd docs`, unblockd://reference).
 Dockerfile              Image (runs as 1001, HEALTHCHECK on /healthz); compose.yaml adds `postgres` / `mongo` profiles. Deploy notes: docs/reference.md.
 unblockd/mcp_server.py  MCP tools and prompts (`work_loop`, `plan_from_spec`); stdio, or `--http` for one shared server.
 unblockd/WORK_LOOP.md   THE worker protocol, as doc. Not per-board.

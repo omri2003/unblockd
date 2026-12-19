@@ -775,7 +775,7 @@ class Store:
 				raise TicketError(f"components {', '.join(bad)}: this board has no architecture notes (it has no repo linked), so leave components empty")
 			if not self.config.get("architecture"):
 				raise TicketError(f"components {', '.join(bad)}: this board has no architecture. Set \"architecture\" in {CONFIG_FILE} to a repo folder "
-				                  "with one .md note per component (docs/reference.md, Architecture), or leave components empty")
+				                  "with one .md note per component (docs/reference.md, Architecture, or run: unblockd docs architecture), or leave components empty")
 			raise TicketError(f"components {', '.join(bad)}: this board has no components yet ({self.config['architecture']} has no notes). "
 			                  "Add one on the Map (+ Component) or with arch_add_component, or leave components empty")
 		if bad:

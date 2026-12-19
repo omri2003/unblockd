@@ -822,6 +822,8 @@ Build the image once first (`docker compose build`), or use `ghcr.io/omri2003/un
 
 Workers: the protocol is the file `unblockd/WORK_LOOP.md` (shipped in the package, same for every board, not configurable). The `work_loop` prompt (`board`, `profile`) and the `unblockd://work-loop` resource carry the claim, heartbeat, complete / release / `ask_human` protocol, so any MCP client can run it without the orchestrator skill. The file ends with two rules: *Never go silent* (stop a claimed ticket only through `ask_human` or `release`, never by just stopping) and *Your board's policy* (board / profile docs such as `AGENT_POLICY.md` say how to do the work; if they conflict with the protocol, the protocol wins and the worker says so in its summary). The Docs view lists the protocol as a **built-in** doc (`unblockd://work-loop`, `builtin: true` in `GET /knowledge`, openable with View file / `read_doc`, shown with generic values: workers get their board, profile and name filled in) that every open ticket reads; it is not inlined into `context()`, which carries `protocol: "unblockd://work-loop"` instead.
 
+People and agents: the resource `unblockd://reference` is this reference (`docs/reference.md`, shipped with the package; one section from a shell: `unblockd docs <section>`).
+
 Tools: `list_boards`, `create_board`, `board_info` (owners, pillars, agent
 profiles, unblockd's `version`; the server's initialize reply carries it too), `work_plan` (orchestrators start here), `next_ready` (single agents
 start here for a read-only queue; `agent=`, `tag=`), `list_tickets` (`fields=`, `limit=`, `touches=`, `component=`: see Tickets), `get_ticket`, `create_ticket` (needs `agent`), `create_tickets` (a plan in one call, see Tickets), `needs_you` (what waits on a person: the Needs you panel's items, same as `GET /api/needs`), `accept_ticket`, `approve_ticket` (the human side of review: done + who approved),
@@ -887,6 +889,7 @@ python -m unblockd.cli --dir <repo>/tickets update BUG-10 --milestone v0.2   # -
 python -m unblockd.cli --dir <repo>/tickets migrate-milestones REL-1=v0.1 REL-2=v0.2   # version epics -> milestones
 python -m unblockd.cli health                                               # remote: GET /healthz; local: the folder; exit 1 when down
 python -m unblockd.cli --version                                            # unblockd 0.2.0 (also: unblockd --version once installed)
+python -m unblockd.cli docs [SECTION]                                       # this reference, shipped with the package; one section: docs architecture
 python -m unblockd.cli --dir <repo>/tickets update BUG-10 --rev 3 --json '{"title":"..."}'   # refused (conflict) if written since rev 3
 ```
 
@@ -894,6 +897,15 @@ python -m unblockd.cli --dir <repo>/tickets update BUG-10 --rev 3 --json '{"titl
 script reading it) or with `--json` before the command (`cli --json claim ...`): ONE object on stdout,
 `{"error": "...", "code": "refused|not_found|conflict|down|usage"}`, exit 1 (`down` = the server did not answer,
 `usage` = a bad command line). At a terminal a person still gets `error: ...` on stderr (argparse's usage errors: exit 2).
+
+**This reference, offline.** An install (pip or the image) carries this file as `unblockd/docs/reference.md`, the way it
+carries the UI (package data, pyproject.toml); a checkout reads `docs/reference.md`. Ways to read it:
+- `unblockd docs` prints all of it; no board needed.
+- `unblockd docs SECTION` prints one section. SECTION is a heading's anchor or text, or the start of one at a word
+  boundary (`architecture`, `storage-connectors`).
+- An unknown or ambiguous SECTION exits 1, listing the `##` sections.
+- MCP clients read the whole file as the resource `unblockd://reference`.
+Messages that point here and name a section add `or run: unblockd docs <section>`.
 
 **Agents without MCP, and sub-agents** (a supported interface, not a workaround): MCP tools are configured per client, so a
 sub-agent or a cloud session often has none. Set `UNBLOCKD_URL` (+ `UNBLOCKD_TOKEN`, `UNBLOCKD_BOARD`) and every CLI command
