@@ -363,6 +363,11 @@ leave the project folder; only text files are read or attached.
 `{path, skipped: "budget", chars}` when it no longer fits (smaller docs after it are still read; a `note` says to read the skipped ones
 alone). The work loop uses it for every context doc without content and every skill path.
 
+**A ticket's context outside a claim**: MCP `get_context(id, brief=false)` and CLI `context ID [ID ...] [--brief]` return the same bundle as a claim plus the ticket's `title`, `body` and `notes`, each wrapped in `<untrusted>` tags. Long note histories follow the claim's rule: every pinned note plus the latest ones, and `notes_omitted` counts the rest.
+- `--brief` / `brief=true`: no doc text. Each doc keeps its path, `sent` (what a full call would send) and, with 2 or more headings, its `outline`, so the agent reads only the part it needs.
+- Several ids (CLI): one reply `{contexts: [...]}`. A board, tag or profile doc is sent once; later tickets list it with `sent: "above"` and `first: <id>`. Ticket docs, component notes and attachments are sent for every ticket.
+- A claim's own `context` has none of these keys: the claim reply already holds the body and notes.
+
 **Docs view** (header switch, or `d`): what every open ticket's agent will read, and where that is broken.
 - A problem strip counts tickets without docs, broken references, docs too big to send (bigger than `context_budget`: agents get the path only), hub docs and orphan docs (click one to highlight it).
 - Tickets are on the left, grouped by profile and showing the tags that send them docs.
@@ -816,7 +821,7 @@ Tools: `list_boards`, `create_board`, `board_info` (owners, pillars, agent
 profiles, unblockd's `version`; the server's initialize reply carries it too), `work_plan` (orchestrators start here), `next_ready` (single agents
 start here for a read-only queue; `agent=`, `tag=`), `list_tickets` (`fields=`, `limit=`, `touches=`, `component=`: see Tickets), `get_ticket`, `create_ticket` (needs `agent`), `create_tickets` (a plan in one call, see Tickets), `needs_you` (what waits on a person: the Needs you panel's items, same as `GET /api/needs`), `accept_ticket`, `approve_ticket` (the human side of review: done + who approved),
 `update_ticket`, `update_tickets` (several in one all-or-nothing call, see Tickets), `split_ticket`, `delete_ticket`; for workers `claim_next`, `claim_ticket`,
-`heartbeat`, `release`, `ask_human`, `complete`, `agents_now`; for knowledge `get_context`,
+`heartbeat`, `release`, `ask_human`, `complete`, `agents_now`; for knowledge `get_context` (`brief=`),
 `knowledge_graph`, `architecture_map`, `read_doc`, `attach_file`, `detach_file`; for images `attach_image` (base64), `list_images`, `get_image`, `detach_image`; to edit the architecture `arch_add_component`, `arch_update_component`, `arch_delete_component`, `arch_set_edge`, `arch_remove_edge` (each takes `agent`; they rewrite only the managed parts of the notes, see Architecture; there is no CLI command for them). Every tool takes `board=`
 (default: the first board).
 
@@ -854,6 +859,7 @@ python -m unblockd.cli --dir <repo>/tickets heartbeat BUG-10 --agent backend-1 -
 python -m unblockd.cli --dir <repo>/tickets complete BUG-10 --agent backend-1 --summary "cause -> fix -> tests" [--next]   # --next: also claim the next ticket, prints {done, next}
 python -m unblockd.cli --dir <repo>/tickets list   # open tickets (every status but done); --all adds done ones, --status S picks one, --ids gives exactly those whatever their status (REST / MCP: status=open)
 python -m unblockd.cli --dir <repo>/tickets list --status todo
+python -m unblockd.cli --dir <repo>/tickets context BUG-10 BUG-11 [--brief]   # docs + body + notes to read before working them; a shared board doc is sent once
 python -m unblockd.cli --dir <repo>/tickets knowledge   # open tickets with no doc of their own (+ the docs suggested for each) and broken doc references
 python -m unblockd.cli system info|boards|connectors   # the system database (registered boards, connectors): see The system database
 python -m unblockd.cli --dir <repo>/tickets agents-md [--write CLAUDE.md]   # the short block for CLAUDE.md / AGENTS.md (see Connect the MCP server)
@@ -918,7 +924,7 @@ GET    activity?ticket=&limit=
 GET    digest?since=                  "While you were away": one row per ticket since <ISO time> | 24h | 7d | monday (default 24h), in sections review / stuck / finished / in_progress / new
 POST   claim                          {"agent", "profile"?, "note"?, "principal"?}
 POST   tickets/<id>/claim|heartbeat|release|complete   {"agent", "note" | "reason" | "summary", "principal"?, "session"?}   (session: or header X-Unblockd-Session; CORE-88)
-GET    tickets/<id>/context?inline=0  docs + attached files to read before working it (?content=0: each doc's `sent`, without its text; a sent doc with 2 or more headings also gets `outline` + `outline_chars`; when a doc is too big or the budget ran out, `fits_budget` = the smallest `context_budget` in characters at which every doc would be sent)
+GET    tickets/<id>/context?inline=0  docs + attached files to read before working it (?content=0: each doc's `sent`, without its text; a sent doc with 2 or more headings also gets `outline` + `outline_chars`; when a doc is too big or the budget ran out, `fits_budget` = the smallest `context_budget` in characters at which every doc would be sent; ?ticket=1: plus `title`, `body`, `notes` (wrapped untrusted, as the CLI and `Remote` ask; the board UI never does); ?brief=1: no doc text, `sent` + outlines kept)
 GET    overlaps[?limit=]              claims refused for overlapping touches, top pairs by count: {pairs: [{ticket, holder, agent, files, count, first, last}], pairs_total, refusals, since}; DELETE overlaps = the same, then empties it
 PATCH  config                         {"changes": {key: value | null}, "by"?, "expected"?}  change board settings (update_board): every problem in one 400, nothing written; a worker is refused; stale expected = 409 {sha, settings} -> {changed, settings, sha, warnings?}
 GET    knowledge                      who reads what (tickets, docs, edges with the tag / profile that sent them, rules, budget, problems)

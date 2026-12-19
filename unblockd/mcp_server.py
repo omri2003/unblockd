@@ -619,12 +619,16 @@ def agents_now(board: str | None = None) -> dict:
 
 
 @tool
-def get_context(id: str, board: str | None = None, budget: int | None = None) -> dict:
+def get_context(id: str, board: str | None = None, budget: int | None = None, brief: bool = False) -> dict:
 	"""What to read before working a ticket: docs linked on the board, its agent profile and the
 	ticket itself (paths, folders, globs in the project repo), then files attached to it. Inlined up
 	to `budget` characters (default: the board's context_budget); the rest is listed for read_doc. Each doc lists its `links` (the
-	knowledge graph's edges) and any error (missing, outside the project)."""
-	return kn.context(BOARDS.get(board), id, budget=budget)
+	knowledge graph's edges) and any error (missing, outside the project). Also the ticket's title, body and notes (long histories:
+	pinned + latest, `notes_omitted` counts the rest), wrapped untrusted. brief=true: no doc text, only paths, `sent` (what a full
+	call would send) and outlines: read_doc the part you need."""
+	store = BOARDS.get(board)
+	c = kn.context(store, id, budget=budget, with_ticket=True)
+	return kn.brief(store, c) if brief else c
 
 
 @tool

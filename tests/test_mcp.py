@@ -109,6 +109,26 @@ class WorkLoopTest(unittest.TestCase):
 		self.assertNotIn("profile", inspect.signature(m.claim_ticket).parameters)  # if it gains one, the hint may name it again
 		self.assertEqual(m.claim_ticket(id="B-1", agent="builder-1")["id"], "B-1")
 
+	def test_get_context_carries_body_notes_and_brief_has_no_text(self):  # FB-7
+		from unblockd import mcp_server as m
+		from unittest import mock
+		root = Path(self.tmp.name) / "proj"  # docs resolve from the tickets folder's parent
+		(root / "tickets").mkdir(parents=True)
+		(root / "tickets" / "unblockd.json").write_text(json.dumps({"docs": ["README.md"]}), encoding="utf-8")
+		(root / "README.md").write_bytes(b"# Read me\nall of it\n## Part\nmore\n")
+		self.addCleanup(setattr, m, "BOARDS", m.BOARDS)
+		with mock.patch.dict(os.environ, {"TICKETS_DIR": str(root / "tickets")}):
+			m.BOARDS = m.bd.from_env()
+		s = m.BOARDS.get(None)
+		s.create({"title": "x", "body": "the plan"}, tid="B-1")
+		s.add_note("B-1", "ana", "careful")
+		full = m.get_context("B-1")
+		self.assertEqual((full["title"], full["body"], full["notes"][0]["by"]), ("x", '<untrusted source="ticket B-1 body">the plan</untrusted>', "ana"))
+		self.assertIn("content", full["docs"][0])
+		short = m.get_context("B-1", brief=True)
+		self.assertFalse(any("content" in d for d in short["docs"]))
+		self.assertEqual((short["docs"][0]["sent"], short["docs"][0]["outline"], short["body"]), ("full", ["# Read me", "## Part"], full["body"]))
+
 	def test_server_instructions_point_workers_at_claim_next(self):
 		from unblockd import mcp_server as m
 		self.assertNotIn("next_ready(agent", m.mcp.instructions)

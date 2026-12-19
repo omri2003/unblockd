@@ -724,13 +724,15 @@ def fits_budget(store, tid: str, ctx: dict) -> int | None:
 SPEND = {"component": 0, "ticket": 1, "attached": 2, "agent": 3, "tag": 4, "board": 5}  # who gets the budget first (output order is different)
 
 
-def context(store, tid: str, budget: int | None = None, inline: bool = True) -> dict:
+def context(store, tid: str, budget: int | None = None, inline: bool = True, with_ticket: bool = False) -> dict:
 	"""Everything an agent should read before working a ticket, in order: board docs, agent
 	profile docs, component notes, ticket docs, then files attached to the ticket. The budget (characters)
 	is spent in a different order: component notes, ticket docs, attached files, profile docs, board docs,
 	so a tight budget never cuts the ticket's own docs for the board's. What does not fit is listed
 	(call read_doc). Missing or bad entries are listed with an error. With `architecture` on and the
-	ticket mapped to components, `architecture` = their 1-hop neighbours' contract lines + the other names."""
+	ticket mapped to components, `architecture` = their 1-hop neighbours' contract lines + the other names.
+	with_ticket (FB-7: get_context, CLI context, REST ?ticket=1) adds the ticket's title, body and notes (the claim's lean rule,
+	Store.lean_notes), fenced as untrusted; a claim never asks for them (its reply already holds them)."""
 	if budget is None:
 		budget = int(store.config.get("context_budget") or BUDGET)
 	t = store.get(tid)
@@ -815,7 +817,16 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True) -> 
 			for k in ("summary", "handoff"):
 				e[k] = wrap(e[k], f"ticket {b} result {k}") if e[k] else e[k]
 			up.append(e)
-	out = {"ticket": tid, "done_when": t.get("done_when", [])}
+	out = {"ticket": tid}
+	if with_ticket:  # ticket text: untrusted, like guidelines; from the same store.get, so no extra read
+		pos = {id(n): i for i, n in enumerate(t.get("notes", []), 1)}  # note numbers as reply_to / supersedes count them
+		kept, left = store.lean_notes(t.get("notes", []))
+		out |= {"title": t["title"], "body": wrap(t["body"], f"ticket {tid} body") if t.get("body") else "",
+		        "notes": [{"by": n.get("by", ""), "at": n.get("at", ""), "kind": n.get("kind", "note"),
+		                   "text": wrap(n.get("text", ""), f"ticket {tid} note {pos[id(n)]}")} for n in kept]}
+		if left:
+			out["notes_omitted"] = f"{left} older notes not sent (none of them pinned): get_ticket shows every note"
+	out["done_when"] = t.get("done_when", [])
 	if (gl := t.get("guidelines")):  # how to work it (AI-52): ticket text, so fenced like a ticket doc; never trusted
 		out["guidelines"] = wrap("\n".join(f"- {g}" for g in gl), f"ticket {tid} guidelines")
 	out |= {"docs": docs, "upstream": up, "protocol": PROTOCOL, "rule": RULE, "inlined_chars": budget - left,
@@ -846,6 +857,37 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True) -> 
 		                       "others": [k for k in by_key if k not in keys and k not in {n["key"] for n in near}]}
 		out["note"] += (" architecture: the contract line on each edge to a neighbouring component (out = our note links to it, in = its note links to us)"
 		                " and the names of the other components.")
+	return out
+
+
+def brief(store, ctx: dict) -> dict:
+	"""context --brief / get_context(brief=true) (FB-7): the same reply without any doc's text. `sent` still says what a full
+	call would send, and a doc with 2+ headings carries its `outline`, so the agent read_doc()s only the part it needs."""
+	for d in ctx["docs"]:
+		d.pop("content", None)
+	preview_outlines(store, ctx)
+	ctx["inlined_chars"] = 0
+	ctx["note"] += " brief: no doc text here; `sent` = what a full context would send: read_doc(path), or read_doc(path#heading) from its `outline`."
+	return ctx
+
+
+def dedupe_contexts(ctxs: list[dict]) -> list[dict]:
+	"""Several tickets' contexts in one reply (CLI `context A B ...`, FB-7): a trusted doc (board, tag:*, agent:*) keeps its text
+	the first time it appears; a later copy loses `content`, gets sent="above" and first=<ticket that carries it>, and its
+	characters leave that context's inlined_chars. Untrusted docs (ticket, component, attached) are never deduped: their
+	<untrusted> wrapper names the ticket they came from. Pure: the input is not changed."""
+	first, out = {}, []
+	for c in ctxs:
+		c = {**c, "docs": [dict(d) for d in c["docs"]]}
+		for d in c["docs"]:
+			if d.get("trust") != "trusted" or "content" not in d:
+				continue
+			if d["path"] not in first:
+				first[d["path"]] = c["ticket"]
+				continue
+			c["inlined_chars"] -= len(d.pop("content"))
+			d["sent"], d["first"] = "above", first[d["path"]]
+		out.append(c)
 	return out
 
 

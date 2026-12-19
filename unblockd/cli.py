@@ -15,7 +15,7 @@
     python -m unblockd.cli reject ID "reason" [--by NAME] # a ticket in review goes back to todo with the reason as a note
     python -m unblockd.cli agents-md [--board ID] [--write CLAUDE.md]   # the short block for CLAUDE.md / AGENTS.md: claim, heartbeat, complete
     python -m unblockd.cli agents                  # who is working what right now
-    python -m unblockd.cli context ID              # docs + attached files to read before working ID
+    python -m unblockd.cli context ID [ID ...] [--brief]  # docs, attached files, body + notes to read before working ID
     python -m unblockd.cli knowledge               # open tickets with no doc of their own (+ suggested docs) and broken doc refs
     python -m unblockd.cli doc PATH                # one file from the project repo
     python -m unblockd.cli put-doc PATH --file F|- [--sha SHA]   # write a doc (a database board: stored in its database)
@@ -230,7 +230,8 @@ class Remote:
 		                                                       **({"followup": followup} if followup is not None else {}), **_ses(session), **({"closes": closes} if closes else {}), **({"touched": touched} if touched is not None else {}),
 		                                                       **({"usage": usage} if usage is not None else {}),
 		                                                       **{k: v for k, v in (("tests", tests), ("images", images), ("not_verified", not_verified), ("worked_minutes", worked_minutes), ("evidence", evidence)) if v is not None}})
-	def context(self, tid): return self._call("GET", f"/tickets/{tid}/context")
+	def context(self, tid, brief=False, ticket=True):  # ticket=False = what a claim gets (its reply already holds body and notes)
+		return self._call("GET", f"/tickets/{tid}/context", ticket="1" if ticket else None, brief="1" if brief else None)
 	def knowledge(self): return self._call("GET", "/knowledge")
 	def read_doc(self, path): return self._call("GET", "/doc", path=path)
 	def get_doc(self, path): return self._call("GET", "/docs/" + urllib.parse.quote(path))
@@ -458,7 +459,9 @@ def main(argv: list[str] | None = None) -> int:
 	cp.add_argument("--not-verified", action="append", help="what you did not check (repeatable; \"\" = nothing left unverified)")
 	cp.add_argument("--followup", help="JSON {title, done_when?, blocked_by?, body?, priority?, touches?}: the part left to do becomes its own ticket, ready once blocked_by is done")
 	sub.add_parser("agents")
-	sub.add_parser("context").add_argument("id")
+	cx = sub.add_parser("context", help="what to read before working a ticket: its docs, body and notes; several ids = each shared board doc sent once")
+	cx.add_argument("id", nargs="+")
+	cx.add_argument("--brief", action="store_true", help="no doc text: fields, doc paths, what would be sent (`sent`) and outlines; read_doc what you need")
 	sub.add_parser("knowledge", help="tickets that would start blind (no doc of their own) and broken doc references")
 	sub.add_parser("doc", help="print a repo doc; several paths = one reply {docs} within the board's context_budget").add_argument("path", nargs="+")
 	pd = sub.add_parser("put-doc", help="write a doc (.md / .txt): into the repo on a folder board, into the database on a database board")
@@ -586,7 +589,7 @@ def main(argv: list[str] | None = None) -> int:
 			                     "(in a git worktree, the main checkout's). To start a new board, create the folder first.")
 		s = Remote(url, sy.env("UNBLOCKD_TOKEN"), os.environ.get("UNBLOCKD_BOARD")) if url else \
 			st.Store(a.dir, [p for p in os.environ.get("UNBLOCKD_LEGACY", "").split(os.pathsep) if p])
-		ctx = s.context if url else lambda tid: kn.context(s, tid)
+		ctx = (lambda tid: s.context(tid, ticket=False)) if url else lambda tid: kn.context(s, tid)  # a claim's: its reply holds body and notes
 		ses = os.environ.get("UNBLOCKD_SESSION") or None  # CORE-88: the worker session's id; unset = no session check (one command per process)
 		with_ctx = lambda got: {**got, "context": ctx(got["id"])} if "id" in got else got  # no id = {ticket: null, reason, counts}
 		if a.cmd == "list":
@@ -658,7 +661,13 @@ def main(argv: list[str] | None = None) -> int:
 		elif a.cmd == "agents":
 			out = s.agents_now()
 		elif a.cmd == "context":
-			out = ctx(a.id)
+			def one(tid):
+				if url:
+					return s.context(tid, brief=a.brief)
+				c = kn.context(s, tid, with_ticket=True)
+				return kn.brief(s, c) if a.brief else c
+			got = kn.dedupe_contexts([one(tid) for tid in a.id])  # FB-7: a shared board doc is sent once, later ids say sent "above"
+			out = got[0] if len(got) == 1 else {"contexts": got}
 		elif a.cmd == "knowledge":
 			out = blind(s.knowledge() if url else kn.graph(s))
 		elif a.cmd == "doc":
