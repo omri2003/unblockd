@@ -26,6 +26,8 @@ jobs:
       UNBLOCKD_TEST_MONGO_RS: mongodb://127.0.0.1:27017/?directConnection=true
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # scripts/arch_drift.py diffs against the PR's base; tests/test_architecture.py replays old commits
       - name: MongoDB, standalone and a one-node replica set  # a service container can't take --replSet
         run: |
           docker run -d --name mongo-rs -p 27017:27017 mongo:7 --replSet rs0 --bind_ip_all
@@ -54,6 +56,10 @@ jobs:
           python-version: "3.14"  # the image's Python; py311 below runs the floor
       - run: pip install -r requirements.txt -r requirements-db.txt -r requirements-images.txt  # the same as the Docker image, so the MCP, Postgres and MongoDB tests run instead of skipping
       - run: python -m unittest -v
+      - name: Architecture drift checklist (warn-only, read it in the run summary)
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: python scripts/arch_drift.py --base origin/${{ github.base_ref }} | tee -a $GITHUB_STEP_SUMMARY
 
   py311:  # pyproject says requires-python >=3.11: the whole suite on the floor (a 3.12-only f-string once broke import on the old floor, CORE-89). No database services: those tests skip.
     runs-on: ubuntu-latest

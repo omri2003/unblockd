@@ -19,6 +19,7 @@ One line per file; detail in docs/internals.md "Files".
 unblockd/__init__.py    `__version__` = THE version (CORE-84); bump it only in a release PR (CONTRIBUTING.md).
 scripts/release_notes.py  Drafts release notes from merged PRs joined to tickets (DOCS-21); steps: docs/releasing.md. Release PRs need merge commits, not squash.
 scripts/check_version.py  CI: a v* tag must equal `__version__`, else exit 1 and no image.
+scripts/arch_drift.py   CI, PRs, warn-only: new cross-module imports / `self.backend` calls no docs/arch Connections line names.
 unblockd/store.py       THE rules: ticket CRUD, validation (`FIELDS`), config, derived fields (`_decorate`), routing, claims, activity. Never touches storage: every read/write goes through `self.backend` (CORE-29).
 unblockd/files.py       Files connector (default): one JSON file per ticket, lock file, claims.json, activity.jsonl, attachments, runtime docs, caches. Its public methods ARE the connector API; tests/contract.py is the bar.
 unblockd/sql.py         SQL connector (CORE-30): many boards in one SQLite or Postgres database; board lock = ONE transaction.
