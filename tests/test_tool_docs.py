@@ -3,6 +3,7 @@ validators, add_note takes "progress", tickets carry each blocker's status, boar
 in the long docs agents read."""
 import json
 import tempfile
+import re
 import unittest
 from pathlib import Path
 
@@ -98,12 +99,12 @@ class DocsShapeTest(unittest.TestCase):
 			fence = None
 			for n, line in enumerate((ROOT / rel).read_text(encoding="utf-8").splitlines(), 1):
 				head = line.lstrip()
-				if fence:
-					if head.startswith(fence):
+				if fence:  # closed only by a run of the same character at least as long, with nothing after it (CommonMark)
+					if re.fullmatch(rf"{re.escape(fence[0])}{{{len(fence)},}}\s*", head):
 						fence = None
 					continue
-				if head.startswith(("```", "~~~")):
-					fence = head[:3]
+				if m := re.match(r"`{3,}|~{3,}", head):
+					fence = m.group()
 					continue
 				if not head.startswith("|") and len(line) > WALL_MAX:
 					walls.append(f"{rel}:{n} ({len(line)} chars)")
