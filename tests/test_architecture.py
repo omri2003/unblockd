@@ -13,6 +13,7 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 from unblockd import knowledge as kn
 from unblockd.boards import Boards
@@ -336,6 +337,22 @@ class DriftTest(unittest.TestCase):
 		                 [("store", "media", "media", "import"), ("store", "media", "media.resolve", "import")])
 		self.assertEqual(self.d.line(r["hits"][1]), "store -> media: new media.resolve in pkg/store.py; media.py has no note")
 		self.assertEqual(r["unchecked"], [])
+		self.assertEqual([self.d.line(g) for g in self.d.grouped(r["hits"])],  # the checklist: one line per edge
+		                 ["store -> media: new media, media.resolve in pkg/store.py; media.py has no note"])
+		out = io.StringIO()
+		with contextlib.redirect_stdout(out):
+			self.assertEqual(self.d.main(["--root", str(self.r), "--base", self.base]), 0)
+		self.assertEqual(out.getvalue().count("- [ ] "), 1)
+
+	def test_imports_between_files_no_note_covers_are_not_drift(self):
+		self.write({"tests/__init__.py": "", "tests/test_a.py": "GIF = 1\n", "tests/test_b.py": "from .test_a import GIF\nfrom . import test_a\n"})
+		self.commit("tests import tests")
+		self.assertEqual(self.run_(), {"base": self.base, "edges": [], "hits": [], "unchecked": []})
+
+	def test_renamed_file_compares_with_its_old_path(self):
+		self.git("mv", "pkg/store.py", "pkg/rules.py")
+		self.commit("rename")
+		self.assertEqual(self.run_()["edges"], [])  # before: `files` and `read` read as new, the old path's content was never read
 
 	def test_backend_attribute_word_boundary(self):
 		self.write({"pkg/store.py": STORE_PY + "\n\tdef root(self):\n\t\treturn self.backend.project_root()\n"})
@@ -372,16 +389,24 @@ class DriftTest(unittest.TestCase):
 		self.assertEqual((r["hits"], len(r["unchecked"])), ([], 1))
 		self.assertIn("pkg/store.py: cannot parse", r["unchecked"][0])
 
+	def test_import_error_and_unexpected_errors_still_exit_0(self):
+		with mock.patch.object(self.d, "IMPORT_ERROR", "cannot import unblockd (SyntaxError: x)"):
+			self.assertEqual(self.run_(), {"base": self.base, "edges": [], "hits": [], "unchecked": ["cannot import unblockd (SyntaxError: x)"]})
+		out = io.StringIO()
+		with mock.patch.object(self.d, "hits", side_effect=RuntimeError("boom")), contextlib.redirect_stdout(out):
+			self.assertEqual(self.d.main(["--root", str(self.r), "--base", self.base]), 0)
+		self.assertIn("- unchecked: RuntimeError: boom", out.getvalue())
+
 	def test_replay_on_this_repo(self):
 		"""Raw trigger (every new symbol, before the Connections filter) on the 12 store.py commits since e57a660 (DOCS-30's drift)."""
 		try:
-			cs = subprocess.run(["git", "log", "--format=%h", "--abbrev=7", "e57a660..775389d", "--", "unblockd/store.py"], cwd=REPO,
+			cs = subprocess.run(["git", "log", "--format=%H", "e57a660..775389d", "--", "unblockd/store.py"], cwd=REPO,
 			                    capture_output=True, text=True, check=True, timeout=20).stdout.split()
 		except (OSError, subprocess.SubprocessError):
 			self.skipTest("this checkout has no history back to e57a660 (shallow clone)")
 		self.assertEqual(len(cs), 12)
 		raw = [c for c in cs if self.d.hits(REPO, c + "^", c, paths=["unblockd/store.py"])["edges"]]
-		self.assertEqual(sorted(raw), ["2c04b90", "6f0bacb", "a855487", "b1886b1"])
+		self.assertEqual(sorted(c[:7] for c in raw), ["2c04b90", "6f0bacb", "a855487", "b1886b1"])  # full hashes: a longer abbrev cannot break it
 
 
 if __name__ == "__main__":

@@ -59,7 +59,9 @@ jobs:
       - name: Architecture drift checklist (warn-only, read it in the run summary)
         if: github.event_name == 'pull_request'
         continue-on-error: true
-        run: python scripts/arch_drift.py --base origin/${{ github.base_ref }} | tee -a $GITHUB_STEP_SUMMARY
+        env:
+          BASE: ${{ github.base_ref }}  # through env, not inlined into the script (GitHub's security hardening guide)
+        run: python scripts/arch_drift.py --base "origin/$BASE" | tee -a "$GITHUB_STEP_SUMMARY"
 
   py311:  # pyproject says requires-python >=3.11: the whole suite on the floor (a 3.12-only f-string once broke import on the old floor, CORE-89). No database services: those tests skip.
     runs-on: ubuntu-latest

@@ -1,7 +1,8 @@
 """Warn-only architecture drift checklist: new cross-module edges that no docs/arch Connections line names.
 
 python scripts/arch_drift.py --base origin/main [--head HEAD] [--arch docs/arch] [--path unblockd/store.py ...]
-Exit code is always 0: CI shows the checklist in the step summary and a reviewer decides (the note, or nothing).
+Exit code is always 0, also when unblockd cannot be imported or something unexpected raises (printed as unchecked):
+CI shows the checklist in the step summary and a reviewer decides (the note, or nothing).
 
 Between the merge-base of --base and --head, for every changed .py file, both versions are parsed with ast and these are collected:
 - sibling modules it imports (`from . import x`, `from .x import a`, `import pkg.x`, also inside functions): symbol `x`, and `x.a`;
@@ -10,7 +11,10 @@ Between the merge-base of --base and --head, for every changed .py file, both ve
 New = head minus base, so a moved import is not new. A new symbol is a hit when its target module has no note, or when its
 name (the part after the last dot) is not in any Connections line of the changing file's note or the target's note, matched
 with word boundaries. Files map to notes with the notes' `paths:` globs, the parser and overlap rule the Map uses
-(knowledge._scan, store._overlap). Missing git, an unknown base or a parse error is listed as unchecked, never as a hit.
+(knowledge._scan, store._overlap). An edge where neither side has a note (tests/ importing tests/) is outside the
+architecture and dropped. A renamed file is compared with its old path, so its imports are not new. The checklist has one
+line per edge (from, to, kind) listing its symbols. Missing git, an unknown base or a parse error is listed as unchecked,
+never as a hit.
 """
 from __future__ import annotations
 
@@ -25,8 +29,13 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
 	sys.path.insert(0, str(ROOT))
 
-from unblockd import knowledge as kn  # noqa: E402  (the Map's note parser)
-from unblockd.store import _overlap  # noqa: E402  (the Map's path rule)
+try:  # a PR that breaks the package import still gets exit 0 and a reason, not a traceback
+	from unblockd import knowledge as kn  # noqa: E402  (the Map's note parser)
+	from unblockd.store import _overlap  # noqa: E402  (the Map's path rule)
+	IMPORT_ERROR = None
+except Exception as e:  # noqa: BLE001
+	kn = _overlap = None
+	IMPORT_ERROR = f"cannot import unblockd ({type(e).__name__}: {e})"
 
 FOOTER = "not seen: importlib / getattr imports"
 
@@ -146,21 +155,28 @@ def hits(root, base: str, head: str = "HEAD", arch: str = "docs/arch", paths: li
 	Each edge: {file, frm, to, symbol, kind: import | backend, note_has_it}."""
 	root = Path(root)
 	r = {"base": base, "edges": [], "hits": [], "unchecked": []}
+	if IMPORT_ERROR:
+		r["unchecked"].append(IMPORT_ERROR)
+		return r
 	try:
 		mb = _git(root, "merge-base", base, head).strip()
-		changed = [p for p in _git(root, "diff", "--name-only", f"{mb}...{head}", "--", "*.py").splitlines() if p.strip()]
+		changed = []  # [(path at mb, path at head)]: a rename reads its old content from the old path
+		for ln in _git(root, "diff", "--name-status", "-M", f"{mb}...{head}", "--", "*.py").splitlines():
+			f = ln.split("\t")
+			if len(f) >= 2 and not f[0].startswith("D"):
+				changed.append((f[1], f[-1]))
 		trees = {rev: set(_git(root, "ls-tree", "-r", "--name-only", rev).splitlines()) for rev in (mb, head)}
 	except GitError as e:
 		r["unchecked"].append(f"{e} (base {base}, head {head})")
 		return r
 	if paths:
-		changed = [p for p in changed if p in paths]
+		changed = [c for c in changed if c[1] in paths]
 	tree = trees[mb] | trees[head]
 	notes = _notes(root, head, arch)
 	name = lambda p, cov: notes[cov[0]]["key"] if cov else Path(p).stem
-	for p in changed:
+	for was, p in changed:
 		try:
-			old = symbols(_show(root, mb, p), p, tree)
+			old = symbols(_show(root, mb, was), p, tree)  # parsed as p: relative imports resolve from where it lives now
 			new = symbols(_show(root, head, p), p, tree)
 		except (SyntaxError, ValueError) as e:
 			r["unchecked"].append(f"{p}: cannot parse ({e})")
@@ -168,6 +184,8 @@ def hits(root, base: str, head: str = "HEAD", arch: str = "docs/arch", paths: li
 		frm = _covering(p, notes)
 		for target, sym, kind in sorted(new - old):
 			to = _covering(target, notes) if kind == "import" else []
+			if not frm and not to:
+				continue  # no note on either side (tests importing tests): outside the architecture, not drift
 			word = re.compile(rf"\b{re.escape(sym.rsplit('.', 1)[-1])}\b")
 			has = any(word.search(notes[n]["connections"]) for n in dict.fromkeys(frm + to))
 			if kind == "import" and not to:
@@ -188,6 +206,20 @@ def line(h: dict) -> str:
 	return f"{head}: not named in {' or '.join(h['notes']) or 'any note'} Connections"
 
 
+def grouped(hs: list[dict]) -> list[dict]:
+	"""One entry per edge (frm, to, kind), its symbols and files joined: Connections lines name contracts, not each function."""
+	out: dict[tuple, dict] = {}
+	for h in hs:
+		g = out.get(k := (h["frm"], h["to"], h["kind"]))
+		if g is None:
+			out[k] = g = {**h, "symbols": [], "files": [], "notes": [], "to_notes": list(h["to_notes"])}
+		for key, v in (("symbols", [h["symbol"]]), ("files", [h["file"]]), ("notes", h["notes"])):
+			g[key] += [x for x in v if x not in g[key]]
+	for g in out.values():
+		g["symbol"], g["file"] = ", ".join(g["symbols"]), ", ".join(g["files"])
+	return list(out.values())
+
+
 def main(argv: list[str] | None = None) -> int:
 	ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 	ap.add_argument("--base", required=True, help="the PR's base, e.g. origin/main")
@@ -199,12 +231,16 @@ def main(argv: list[str] | None = None) -> int:
 		a = ap.parse_args(argv)
 	except SystemExit:
 		return 0  # warn-only: a bad call never fails the job
-	r = hits(a.root, a.base, a.head, a.arch, a.path)
-	print(f"Architecture drift checklist (base {a.base}): {len(r['hits'])} new edge(s) with no Connections line\n")
-	for h in r["hits"]:
-		print(f"- [ ] {line(h)}")
-	for u in r["unchecked"]:
-		print(f"- unchecked: {u}")
+	try:
+		r = hits(a.root, a.base, a.head, a.arch, a.path)
+		gs = grouped(r["hits"])
+		print(f"Architecture drift checklist (base {a.base}): {len(gs)} new edge(s) with no Connections line\n")
+		for g in gs:
+			print(f"- [ ] {line(g)}")
+		for u in r["unchecked"]:
+			print(f"- unchecked: {u}")
+	except Exception as e:  # noqa: BLE001  warn-only: never a traceback and exit 1
+		print(f"- unchecked: {type(e).__name__}: {e}")
 	print(f"\n{FOOTER}")
 	return 0
 
