@@ -733,6 +733,36 @@ class CapabilitiesTest(unittest.TestCase):
 		self.assertEqual(ctx.get("inlined_chars", 0), 0)
 		self.assertEqual([c["name"] for c in ctx["capabilities"]["skills"]], ["s0", "s1", "s2"])
 
+	def test_claimer_profile_when_not_routed(self):  # AI-98: an unrouted ticket gets the claiming worker's profile
+		(self.repo / "docs").mkdir()
+		(self.repo / "docs" / "g.md").write_text("guide", encoding="utf-8")
+		(self.repo / "docs" / "f.md").write_text("front", encoding="utf-8")
+		self.cfg["agents"][0]["docs"] = ["docs/g.md"]
+		self.cfg["agents"].append({"name": "frontend", "pillars": ["UI"], "instructions": "Look first.", "docs": ["docs/f.md"], "skills": ["s3"]})
+		self.cfg["pillars"].append({"key": "UI"})
+		self.write()
+		self.s.create({"title": "loose"}, tid="CMB-2")
+		ctx = kn.context(self.s, "CMB-2")  # unclaimed and unrouted: unchanged, no profile
+		self.assertNotIn("profile", ctx)
+		self.assertFalse([d for d in ctx["docs"] if d["source"].startswith("agent:")])
+		self.assertEqual([c["name"] for c in ctx["capabilities"]["skills"]], ["s0"])
+		self.assertIsNone(self.s.get("CMB-2")["agent"])
+		got = kn.with_context(self.s, self.s.claim("backend-1", tid="CMB-2"))["context"]  # the claim reply carries it too
+		for ctx in (got, kn.context(self.s, "CMB-2")):
+			self.assertIn(("docs/g.md", "agent:backend"), [(d["path"], d["source"]) for d in ctx["docs"]])
+			self.assertEqual(ctx["profile"]["name"], "backend")
+			self.assertEqual(ctx["profile"]["instructions"], "Stdlib only.")
+			self.assertEqual([(c["name"], c["source"]) for c in ctx["capabilities"]["skills"]], [("s0", "board"), ("s1", "profile")])
+		self.s.create({"title": "routed", "tags": ["agent:frontend"]}, tid="CMB-3")
+		self.assertEqual(self.s.get("CMB-3")["agent"], "frontend")
+		self.s.claim("backend-1", tid="CMB-3")
+		ctx = kn.context(self.s, "CMB-3")  # routing wins over the claimer
+		self.assertEqual(ctx["profile"]["name"], "frontend")
+		self.assertEqual([(d["path"], d["source"]) for d in ctx["docs"] if d["source"].startswith("agent:")], [("docs/f.md", "agent:frontend")])
+		self.assertEqual([c["name"] for c in ctx["capabilities"]["skills"]], ["s0", "s3"])
+		self.s.release("CMB-2", "backend-1", "done looking")  # no live claim: back to no profile
+		self.assertNotIn("profile", kn.context(self.s, "CMB-2"))
+
 
 if __name__ == "__main__":
 	unittest.main()

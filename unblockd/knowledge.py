@@ -638,13 +638,19 @@ def read_docs(store, paths: list[str], budget: int | None = None) -> dict:
 	return out
 
 
+def _profile_name(t: dict) -> str | None:
+	"""The profile whose docs, instructions and skills a ticket gets: the routed one (`agent`), else the live claim's (AI-98).
+	The claim is on the decorated ticket already (store.get / list), so this costs no filesystem call."""
+	return t.get("agent") or (t.get("claim") or {}).get("profile")
+
+
 def sources(store, t: dict, comps: list[tuple[str, str]] = ()) -> list[tuple[str, str]]:
 	"""(docs entry, where it came from) for a ticket: board, the board's docs for each of its tags (`docs_by_tag`, in tag order),
-	its agent profile, its component notes (`comps` = [(path, key)], context() only), the ticket."""
+	its profile (routed, else the claimer's: `_profile_name`), its component notes (`comps` = [(path, key)], context() only), the ticket."""
 	out = [(e, "board") for e in store.config.get("docs", [])]
 	by_tag = store.config.get("docs_by_tag") or {}
 	out += [(e, f"tag:{tag}") for tag in t.get("tags", []) if tag in by_tag for e in by_tag[tag]]
-	prof = next((a for a in store.config["agents"] if a["name"] == t.get("agent")), None)
+	prof = next((a for a in store.config["agents"] if a["name"] == _profile_name(t)), None)
 	if prof:
 		out += [(e, f"agent:{prof['name']}") for e in prof.get("docs", [])]
 	out += [(path, f"component:{key}") for path, key in comps]
@@ -671,10 +677,10 @@ CAPS_MAX = 8  # descriptors per kind in a context; the rest are named
 
 
 def capabilities(store, t: dict) -> dict:
-	"""Skills and MCP servers a ticket's worker should have: the board's (use_skills / use_mcp), its profile's, the ticket's own, deduped by name (first source wins).
+	"""Skills and MCP servers a ticket's worker should have: the board's (use_skills / use_mcp), its profile's (routed, else the claimer's), the ticket's own, deduped by name (first source wins).
 	Descriptors only, from the committed registry: the SKILL.md body is never inlined (read_doc(path)) and a ticket can only pick registered names. {} when none."""
 	cfg = store.config
-	prof = next((a for a in cfg["agents"] if a["name"] == t.get("agent")), {})
+	prof = next((a for a in cfg["agents"] if a["name"] == _profile_name(t)), {})
 	out, more = {}, {}
 	for kind in ("skills", "mcp"):
 		picked = {}
@@ -822,7 +828,7 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True) -> 
 	if arch["components"]:
 		rules["components"] = [{"key": c["key"], "title": c["title"]} for c in arch["components"]]
 	out["rules"] = {**rules, "trust": "trusted"}
-	if (prof := next((a for a in store.config["agents"] if a["name"] == t.get("agent")), None)):  # committed config: trusted
+	if (prof := next((a for a in store.config["agents"] if a["name"] == _profile_name(t)), None)):  # committed config: trusted
 		out["profile"] = {"name": prof["name"], "instructions": prof.get("instructions", ""), "model": prof.get("model"), "trust": "trusted"}
 	if (caps := capabilities(store, t)):
 		out["capabilities"] = caps
