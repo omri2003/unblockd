@@ -389,6 +389,37 @@ class DriftTest(unittest.TestCase):
 		self.assertEqual((r["hits"], len(r["unchecked"])), ([], 1))
 		self.assertIn("pkg/store.py: cannot parse", r["unchecked"][0])
 
+	def test_no_notes_at_head_is_unchecked_not_clean(self):
+		self.write({"pkg/store.py": STORE_PY + "\n\tdef pic(self):\n\t\tfrom . import media\n\t\treturn media.resolve()\n"})
+		self.commit("media")
+		r = self.d.hits(self.r, self.base, arch="doc/arch")  # a wrong --arch: before, every edge was dropped and the list read "0 new"
+		self.assertEqual((r["hits"], r["edges"]), ([], []))
+		self.assertEqual(len(r["unchecked"]), 1)
+		self.assertTrue(r["unchecked"][0].startswith("no notes at doc/arch on HEAD"), r["unchecked"])
+		self.git("rm", "-q", "docs/arch/store.md", "docs/arch/files.md")
+		self.write({"docs/arch/README.txt": "notes moved\n"})
+		self.commit("folder with no .md")
+		self.assertEqual(self.d.hits(self.r, self.base)["unchecked"], ["no notes at docs/arch on HEAD"])
+
+	def test_failed_read_is_unchecked_not_absent(self):
+		self.write({"pkg/store.py": STORE_PY + "\n\tdef pic(self):\n\t\tfrom . import media\n\t\treturn media.resolve()\n"})
+		self.commit("media")
+		git = self.d._git
+
+		def slow(root, *a):  # the merge-base read of store.py times out
+			if a[0] == "show" and a[1] == f"{self.base}:pkg/store.py":
+				raise self.d.GitError("git show: timed out after 20 seconds")
+			return git(root, *a)
+		with mock.patch.object(self.d, "_git", slow):
+			r = self.run_()
+		self.assertEqual((r["hits"], r["edges"]), ([], []))  # before: read as absent, so `files` and `read` were new too
+		self.assertEqual(r["unchecked"], ["pkg/store.py: cannot read (git show: timed out after 20 seconds)"])
+		self.write({"pkg/pics.py": "from . import files\n"})  # a file new at head is still read as absent at the base, not unchecked
+		self.commit("new file")
+		r = self.run_()
+		self.assertEqual(r["unchecked"], [])
+		self.assertIn(("pkg/pics.py", "files"), [(e["file"], e["symbol"]) for e in r["edges"]])
+
 	def test_import_error_and_unexpected_errors_still_exit_0(self):
 		with mock.patch.object(self.d, "IMPORT_ERROR", "cannot import unblockd (SyntaxError: x)"):
 			self.assertEqual(self.run_(), {"base": self.base, "edges": [], "hits": [], "unchecked": ["cannot import unblockd (SyntaxError: x)"]})
@@ -398,7 +429,7 @@ class DriftTest(unittest.TestCase):
 		self.assertIn("- unchecked: RuntimeError: boom", out.getvalue())
 
 	def test_replay_on_this_repo(self):
-		"""Raw trigger (every new symbol, before the Connections filter) on the 12 store.py commits since e57a660 (DOCS-30's drift)."""
+		"""Raw trigger (every new symbol, before the Connections filter) on the 12 store.py commits since e57a660, where the notes fell behind."""
 		try:
 			cs = subprocess.run(["git", "log", "--format=%H", "e57a660..775389d", "--", "unblockd/store.py"], cwd=REPO,
 			                    capture_output=True, text=True, check=True, timeout=20).stdout.split()

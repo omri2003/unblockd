@@ -14,7 +14,7 @@ with word boundaries. Files map to notes with the notes' `paths:` globs, the par
 (knowledge._scan, store._overlap). An edge where neither side has a note (tests/ importing tests/) is outside the
 architecture and dropped. A renamed file is compared with its old path, so its imports are not new. The checklist has one
 line per edge (from, to, kind) listing its symbols. Missing git, an unknown base or a parse error is listed as unchecked,
-never as a hit.
+never as a hit; so is a git read that fails (a timeout), and a --arch folder with no note at head.
 """
 from __future__ import annotations
 
@@ -56,12 +56,12 @@ def _git(root: Path, *args: str) -> str:
 	return r.stdout
 
 
-def _show(root: Path, rev: str, path: str) -> str:
-	"""The file at rev, or "" when it is absent there."""
-	try:
-		return _git(root, "show", f"{rev}:{path}")
-	except GitError:
+def _show(root: Path, rev: str, path: str, tree: set[str] | None = None) -> str:
+	"""The file at rev, or "" when it is absent there (not in `tree`, that rev's ls-tree). Any other git failure (a timeout
+	included) raises GitError: read as absent, every symbol of the file would look new, or a real one would hide."""
+	if tree is not None and path not in tree:
 		return ""
+	return _git(root, "show", f"{rev}:{path}")
 
 
 def _module_path(parts: list[str], tree: set[str]) -> str | None:
@@ -131,11 +131,15 @@ def symbols(src: str, path: str, tree: set[str]) -> set[tuple[str, str, str]]:
 
 
 def _notes(root: Path, rev: str, arch: str) -> dict[str, dict]:
-	"""{note path: {key, paths, connections (the Connections section's text)}} as committed at rev."""
+	"""{note path: {key, paths, connections (the Connections section's text)}} as committed at rev.
+	Raises GitError when the folder cannot be listed or a note cannot be read, and when it has no note: with no notes every
+	edge is dropped, and the checklist would read as clean."""
 	try:
 		names = [n for n in _git(root, "ls-tree", "--name-only", f"{rev}:{arch}").split() if n.endswith(".md")]
-	except GitError:
-		return {}
+	except GitError as e:
+		raise GitError(f"no notes at {arch} on {rev} ({e})") from None
+	if not names:
+		raise GitError(f"no notes at {arch} on {rev}")
 	keys = {n[:-3] for n in names}
 	resolve = lambda raw, wiki: (k if (k := (raw.strip() if wiki else Path(raw).stem)) in keys else None)
 	out = {}
@@ -172,12 +176,19 @@ def hits(root, base: str, head: str = "HEAD", arch: str = "docs/arch", paths: li
 	if paths:
 		changed = [c for c in changed if c[1] in paths]
 	tree = trees[mb] | trees[head]
-	notes = _notes(root, head, arch)
+	try:
+		notes = _notes(root, head, arch)
+	except GitError as e:
+		r["unchecked"].append(str(e))
+		return r
 	name = lambda p, cov: notes[cov[0]]["key"] if cov else Path(p).stem
 	for was, p in changed:
 		try:
-			old = symbols(_show(root, mb, was), p, tree)  # parsed as p: relative imports resolve from where it lives now
-			new = symbols(_show(root, head, p), p, tree)
+			old = symbols(_show(root, mb, was, trees[mb]), p, tree)  # parsed as p: relative imports resolve from where it lives now
+			new = symbols(_show(root, head, p, trees[head]), p, tree)
+		except GitError as e:
+			r["unchecked"].append(f"{p}: cannot read ({e})")
+			continue
 		except (SyntaxError, ValueError) as e:
 			r["unchecked"].append(f"{p}: cannot parse ({e})")
 			continue
