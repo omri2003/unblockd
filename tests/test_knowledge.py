@@ -753,6 +753,12 @@ class CapabilitiesTest(unittest.TestCase):
 			self.assertEqual(ctx["profile"]["name"], "backend")
 			self.assertEqual(ctx["profile"]["instructions"], "Stdlib only.")
 			self.assertEqual([(c["name"], c["source"]) for c in ctx["capabilities"]["skills"]], [("s0", "board"), ("s1", "profile")])
+		g = kn.graph(self.s)  # the Docs view agrees: the claimer's profile rule bands reach it, and its skill reads come from the profile
+		rule = {(r["via"], r["source"] if r["via"] == "skill" else None, r["from"]): r["tickets"] for r in g["rules"]}
+		self.assertIn("CMB-2", rule[("profile", None, "backend")])
+		self.assertIn("CMB-2", rule[("skill", "profile", "backend")])
+		self.assertIn(("docs/g.md", "profile", "backend"), [(r["doc"], r["via"], r["from"]) for r in g["reads"] if r["ticket"] == "CMB-2"])
+		self.assertIn(("s1", "profile"), [(r["skill"], r["from"]) for r in g["reads"] if r["ticket"] == "CMB-2" and r["via"] == "skill"])
 		self.s.create({"title": "routed", "tags": ["agent:frontend"]}, tid="CMB-3")
 		self.assertEqual(self.s.get("CMB-3")["agent"], "frontend")
 		self.s.claim("backend-1", tid="CMB-3")

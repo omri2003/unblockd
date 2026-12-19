@@ -1757,7 +1757,7 @@ def graph(store) -> dict:
 			if t["status"] == "done":
 				continue
 			seen = set()
-			for src, names in (("board", cfg["use_skills"]), ("profile", profs.get(t.get("agent"), {}).get("skills", [])), ("ticket", t.get("skills", []))):
+			for src, names in (("board", cfg["use_skills"]), ("profile", profs.get(_profile_name(t), {}).get("skills", [])), ("ticket", t.get("skills", []))):
 				for n in names:
 					if n in reg and n not in seen:
 						seen.add(n)
@@ -1766,7 +1766,7 @@ def graph(store) -> dict:
 						reads.append({"ticket": t["id"], "doc": rel, "via": "skill", "from": src, "skill": n})
 		opn_ = [t for t in everyone if t["status"] != "done"]  # rules from the config, like the doc rules: everything a source names, and the tickets it reaches
 		for src, frm, names, who in ([("board", None, cfg["use_skills"], opn_)]
-		                             + [("profile", a["name"], a.get("skills", []), [t for t in opn_ if t.get("agent") == a["name"]]) for a in cfg["agents"]]):
+		                             + [("profile", a["name"], a.get("skills", []), [t for t in opn_ if _profile_name(t) == a["name"]]) for a in cfg["agents"]]):
 			paths = [skill(n) for n in dict.fromkeys(names) if n in reg]
 			if paths:
 				skill_rules[(src, frm)] = {"via": "skill", "source": src, "from": frm, "docs": paths, "tickets": [t["id"] for t in who]}
@@ -1780,7 +1780,7 @@ def graph(store) -> dict:
 	rules = []
 	for via, frm, entries, who in ([("board", None, cfg.get("docs", []), opn)]
 	                               + [("tag", g, e, [t for t in opn if g in t.get("tags", [])]) for g, e in (cfg.get("docs_by_tag") or {}).items()]
-	                               + [("profile", a["name"], a.get("docs", []), [t for t in opn if t.get("agent") == a["name"]]) for a in cfg["agents"] if a.get("docs")]):
+	                               + [("profile", a["name"], a.get("docs", []), [t for t in opn if _profile_name(t) == a["name"]]) for a in cfg["agents"] if a.get("docs")]):
 		paths = []
 		for entry in entries:
 			for rel, p, err in exp(entry):
