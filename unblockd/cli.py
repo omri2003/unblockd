@@ -44,7 +44,7 @@
 --dir defaults to $TICKETS_DIR, then ./tickets; it may be a database location instead (`sqlite:///x.db#board`, see docs/reference.md, or run: unblockd docs storage-connectors). With $UNBLOCKD_URL set (plus $UNBLOCKD_TOKEN, and $UNBLOCKD_BOARD for a non-default board) every
 command goes to that server's REST API instead of a local folder, so agents on other machines share one board and one lock. Settings come from
 <dir>/unblockd.json (see README); extra legacy numbering files from $UNBLOCKD_LEGACY.
-Prints JSON. Exit code 1 + message on bad input. With --json before the command (`cli --json claim ...`), or whenever stdout is
+Prints JSON (`docs` prints the reference as markdown; JSON with --json). Exit code 1 + message on bad input. With --json before the command (`cli --json claim ...`), or whenever stdout is
 not a terminal (an agent or a script reading it), an error is ONE JSON object on stdout too:
 {"error": "...", "code": "refused|not_found|conflict|down|usage"}, exit 1. In a terminal: `error: ...` on stderr, as before.
 """
@@ -117,13 +117,20 @@ def _json_arg(flag: str, text: str):
 		raise st.TicketError(f"{flag} is not valid JSON ({e}): pass one object in single quotes, e.g. {flag} '{{\"input\": 1200, \"output\": 300, \"source\": \"orchestrator\"}}'")
 
 
-def _json_mode(argv: list[str]) -> bool:
-	"""--json among the options before the command (not create's / update's own --json data), or stdout is not a terminal."""
+def _json_flag(argv: list[str]) -> bool:
+	"""--json among the options before the command (not create's / update's own --json data)."""
 	i = 0
 	while i < len(argv) and argv[i].startswith("-"):
 		if argv[i] == "--json":
 			return True
 		i += 2 if argv[i] == "--dir" else 1
+	return False
+
+
+def _json_mode(argv: list[str]) -> bool:
+	"""Errors as JSON: the --json flag (_json_flag), or stdout is not a terminal."""
+	if _json_flag(argv):
+		return True
 	try:
 		return not sys.stdout.isatty()
 	except (AttributeError, ValueError):
@@ -581,8 +588,16 @@ def main(argv: list[str] | None = None) -> int:
 			text = kn.reference(a.section)
 		except st.TicketError as e:
 			return _fail(e, as_json)
-		_utf8_out()
-		sys.stdout.write(text)
+		if _json_flag(argv):  # asked for JSON: one object. Piped without --json the text stays markdown, so `docs > ref.md` is the file
+			print(json.dumps({"path": kn.REFERENCE.as_posix(), "section": a.section or None, "text": text}, ensure_ascii=False))
+			return 0
+		raw = getattr(sys.stdout, "buffer", None)
+		if raw is None:  # a StringIO (tests): text as is
+			sys.stdout.write(text)
+		else:  # bytes, so Windows' text mode does not turn every \n into \r\n: the output is the file's own bytes
+			sys.stdout.flush()
+			raw.write(text.encode("utf-8"))
+			raw.flush()
 		return 0
 	if a.cmd == "usage-from-transcript" and (a.since or not a.ticket):  # needs no board
 		return _print_usage(a, a.since, as_json)

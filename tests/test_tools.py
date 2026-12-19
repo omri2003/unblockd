@@ -182,6 +182,28 @@ class ReferenceDocsTest(unittest.TestCase):
 		self.assertEqual(self._cli("architecture-one-note-per-component")[1], part)  # the full anchor too
 		self.assertTrue(self._cli("Storage connectors")[1].startswith("## Storage connectors\n"))
 
+	def test_output_is_the_file_bytes_and_json_on_request(self):
+		import subprocess
+		import sys
+		from unblockd import cli, knowledge as kn
+		want = kn.REFERENCE.read_text(encoding="utf-8").encode("utf-8")
+		r = subprocess.run([sys.executable, "-m", "unblockd.cli", "docs"], cwd=self.ROOT, capture_output=True, timeout=60)
+		self.assertEqual(r.returncode, 0, r.stderr)
+		self.assertNotIn(b"\r", r.stdout)  # Windows' text-mode stdout wrote \r\n for every line
+		self.assertEqual(r.stdout, want)
+		import io
+		from contextlib import redirect_stdout
+		out = io.StringIO()
+		with redirect_stdout(out):
+			self.assertEqual(cli.main(["--json", "docs", "Architecture"]), 0)
+		got = json.loads(out.getvalue())
+		self.assertEqual((got["path"], got["section"]), (kn.REFERENCE.as_posix(), "Architecture"))
+		self.assertTrue(got["text"].startswith("## Architecture: one note per component\n"))
+		out = io.StringIO()
+		with redirect_stdout(out):
+			self.assertEqual(cli.main(["--json", "docs"]), 0)
+		self.assertEqual(json.loads(out.getvalue())["section"], None)
+
 	def test_unknown_or_ambiguous_section_lists_the_headings(self):
 		code, out = self._cli("no-such-part")
 		self.assertEqual(code, 1)

@@ -906,6 +906,7 @@ carries the UI (package data, pyproject.toml); a checkout reads `docs/reference.
 - `unblockd docs SECTION` prints one section. SECTION is a heading's anchor or text, or the start of one at a word
   boundary (`architecture`, `storage-connectors`).
 - An unknown or ambiguous SECTION exits 1, listing the `##` sections.
+- The text is written as the file's own bytes (UTF-8, LF line endings, also on Windows), so `unblockd docs > reference.md` is a copy. With `--json` before the command (`unblockd --json docs cli`) it is one object instead: `{"path", "section", "text"}` (`section` null for the whole file). Without `--json` it stays markdown even when stdout is not a terminal; only an error is JSON there.
 - MCP clients read the whole file as the resource `unblockd://reference`.
 Messages that point here and name a section add `or run: unblockd docs <section>`.
 
