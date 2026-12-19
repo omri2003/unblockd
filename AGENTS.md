@@ -48,7 +48,7 @@ unblockd/chat.py        Messages API over urllib, read-only tool loop, #ID / @bo
 unblockd/media.py       Images on tickets (CORE-101): review evidence, not attachments; type by magic bytes, caps, WebP with Pillow, served with nosniff + sandbox CSP.
 unblockd/knowledge.py   Docs linked to tickets, attachments, `context()` (bundle a worker reads), knowledge graph, architecture notes + their writes.
 .claude/skills/unblockd-compress/  Skill: shorter agent docs; check.py refuses a rewrite that lost a fact.
-docs/arch/              This repo's own architecture notes, one per component; keep their Connections lines true.
+docs/arch/              This repo's own architecture notes, one per component; keep their Connections lines true. A new unblockd/*.py needs a note whose `paths` names it, linked by an edge (DOCS-30, tests/test_architecture.py `RepoArchTest`).
 static/index.html       The whole UI, one file, vanilla JS. Before designing or reviewing a change to it, load `.claude/skills/unblockd-design/SKILL.md` + `UI-REFERENCE.md`; keep both true when the UI changes.
 tests/                  stdlib unittest; tests/__init__.py points `UNBLOCKD_SYSTEM_DB` at a temp file per run (never ~/.unblockd); tests/contract.py = THE connector contract.
 tests/load.py           Load test (CORE-40), NOT a unittest module.

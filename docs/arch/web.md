@@ -13,3 +13,8 @@ Stdlib HTTP server and the REST API (`Handler._route`). Per-board routes live un
 - [notify](notify.md) — `main` starts the notifier thread only when `UNBLOCKD_WEBHOOK` is set; notify gets the Boards object and must not need the HTTP server
 - [ui](ui.md) — serves `static/index.html` at `/`; JSON field names in responses are the UI's contract, and a new Store operation needs a route here AND a `Remote` method in the CLI
 - [store](store.md) — unfiltered GET tickets keeps body + ETag in `web._BODY` keyed by `Store.board_sig()`; `/api/needs` keeps one body per `?board=` in `web._NEEDS`, keyed by each listed board's signature + `backend.events_after(None)` cursor + `prs` doc, and is built from `Store.needs` with the same keys (UI contract); `/architecture` is not cached (its notes are not in the signature)
+- [branches](branches.md) — `main` starts the branches thread (web.py:600) and `GET git` answers `branches.load(store.rt)` ({} for a database board) (web.py:403-404)
+- [pr-sync](pr-sync.md) — `main` starts the PR sync (web.py:598); `/api/needs` keys its cached body on the `prs` doc too (web.py:168), so a PR state change is never answered with a stale 304
+- [media](media.md) — `tickets/<id>/media` routes call `media.listing` / `resolve` + `read` / `add` / `remove` (web.py:281-294); a too-big upload is refused after `media.limits` (web.py:290); images are served only through `Handler._image` (nosniff, sandbox CSP) (web.py:308)
+- [system](system.md) — `UNBLOCKD_TOKEN` is read with `sy.env` (web.py:354, 584), so `UNBLOCKD_TOKEN_FILE` works and both set is refused
+- [connectors](connectors.md) — the start banner shows board locations only through `connectors.describe` (web.py:595), so no password reaches the log

@@ -239,5 +239,41 @@ class ArchTest(unittest.TestCase):
 			self.assertIn("problems", body)
 
 
+REPO = Path(__file__).resolve().parent.parent
+ARCH = REPO / "docs" / "arch"
+
+
+def _repo_notes() -> dict:
+	"""This repo's own notes, parsed by the same parser the Map uses: {key: _scan result}."""
+	keys = {p.stem for p in ARCH.glob("*.md")}
+	resolve = lambda raw, wiki: (k if (k := Path(raw).stem if not wiki else raw.strip()) in keys else None)
+	return {p.stem: kn._scan(p.read_text(encoding="utf-8"), p.stem, resolve) for p in sorted(ARCH.glob("*.md"))}
+
+
+class RepoArchTest(unittest.TestCase):
+	"""This repo's docs/arch: every module has a note, every note has an edge (DOCS-30)."""
+
+	def test_every_module_has_a_note(self):
+		from unblockd.store import _overlap
+		globs = [g for sc in _repo_notes().values() for g in sc["paths"]]
+		missing = []
+		for f in sorted((REPO / "unblockd").rglob("*.py")):
+			rel = f.relative_to(REPO).as_posix()
+			if f.name != "__init__.py" and not any(_overlap(rel, g) for g in globs):
+				missing.append(f"{rel}: add docs/arch/<name>.md with paths: {rel}")
+		if missing:
+			self.fail(f"{len(missing)} modules no architecture note covers:\n" + "\n".join(missing))
+
+	def test_every_note_has_an_edge(self):
+		notes = _repo_notes()
+		linked = set()
+		for key, sc in notes.items():
+			for _, _, targets, _ in sc["links"]:
+				if targets:
+					linked |= {key, *targets}
+		if alone := sorted(set(notes) - linked):
+			self.fail(f"docs/arch notes with no Connections edge in or out: {', '.join(alone)}: add a `- [name](name.md) — contract` line")
+
+
 if __name__ == "__main__":
 	unittest.main()
