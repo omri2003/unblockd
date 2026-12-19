@@ -15,6 +15,7 @@ RUN pip install --no-cache-dir -r requirements-images.txt
 COPY pyproject.toml README.md LICENSE ./
 COPY unblockd ./unblockd
 COPY static ./static
+COPY docs/reference.md ./docs/reference.md
 RUN pip install --no-cache-dir --no-deps . && rm -rf build *.egg-info
 # OpenShift pattern: runs as 1001, or any random UID it assigns (always in group 0), so group perms = owner perms.
 # No /data/tickets here: TICKETS_DIR is the first board, so an empty one would become the default "Tickets" board.

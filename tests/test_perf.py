@@ -63,6 +63,8 @@ BUDGETS = {
 	"/api/b/big/tickets/API-7": (1574, "1049 / 1045"),
 	"/api/b/big/tickets/API-7/context": (887, "574 / 591"),
 	"/api/b/big/tickets/API-7/context?content=0": (896, "577 / 597"),
+	"/api/b/big/tickets/API-7/context?ticket=1": (854, "569 / -"),  # FB-7: body + notes from the same store.get (Windows py3.13 only)
+	"/api/b/big/tickets/API-7/context?brief=1": (858, "572 / -"),  # FB-7: no doc text, outlines re-read the sent docs (Windows py3.13 only)
 	"/api/b/big/tickets/API-1/files/notes.txt": (51, "34 / 30"),
 	"/api/tickets": (66, "44 / 40"),  # the default board: "other", 5 tickets
 	"/": (2, "0 / 0"),
@@ -263,6 +265,8 @@ class PerfTest(unittest.TestCase):
 			print(f"\nfilesystem calls per warm GET ({sys.platform}, Python {sys.version.split()[0]}):", file=sys.stderr)
 			for path, n in got.items():
 				print(f"  {n:6}  {path}", file=sys.stderr)
+		ctx = "/api/b/big/tickets/API-7/context"
+		self.assertEqual(got[ctx + "?ticket=1"], got[ctx], "context?ticket=1 must read the ticket text from the same store.get: 0 extra filesystem calls")
 		for path, (budget, measured) in BUDGETS.items():
 			with self.subTest(route=path):
 				self.assertLessEqual(got[path], budget, f"GET {path} made {got[path]} filesystem calls, budget {budget} "

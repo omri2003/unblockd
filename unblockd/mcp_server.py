@@ -7,6 +7,7 @@ cap, default 30): ONE shared server for every project.
 profile docs already sent unchanged in this process (_dedupe).
 
 Prompt `work_loop(board, profile)` and resource `unblockd://work-loop`: the worker protocol, for any MCP client.
+Resource `unblockd://reference`: the user reference (docs/reference.md), shipped with the package.
 Prompt `plan_from_spec(board, path)`: read a spec doc, propose at most 10 linked tickets (challenged first: steelman, premortem, overlap), create them after the human approves.
 Tools: list_boards, create_board, board_info, work_plan, next_ready, list_tickets, get_ticket,
 create_ticket, create_tickets, needs_you, accept_ticket, approve_ticket, report_ticket, update_ticket, update_tickets, split_ticket, delete_ticket, for workers claim_next, claim_ticket, heartbeat,
@@ -99,6 +100,12 @@ def plan_from_spec(board: str, path: str) -> str:
 def work_loop_resource() -> str:
 	"""The same worker protocol as the work_loop prompt, for clients that read resources."""
 	return work_loop_text()
+
+
+@mcp.resource("unblockd://reference", mime_type="text/markdown")
+def reference_resource() -> str:
+	"""The user reference (docs/reference.md, shipped with the package): env vars, board settings, CLI, REST, MCP. One section: `unblockd docs <section>`."""
+	return kn.reference()
 
 
 def tool(fn=None, *, need: tuple = ()):
@@ -235,12 +242,15 @@ def board_info(board: str | None = None) -> dict:
 	instructions), stale_days, the ticket rules: `schema` (prefixes with meanings, required fields, tags, body template) and `agent_tickets`,
 	`components` [{key, title}] when it has an architecture (the keys `components` on tickets take), the `skills` / `mcp` registries (names `skills` / `mcp` on tickets take),
 	`limits`: per field {items, chars} plus the note / question / summary / handoff caps, so you can check before writing, `version` (unblockd's)
-	and `settings_sha` (pass it to update_board(expected=) so a change made since is never overwritten)."""
+	and `settings_sha` (pass it to update_board(expected=) so a change made since is never overwritten). `warnings` only when a profile's
+	instructions pass 300 characters (move the rest to a doc in agents[].docs)."""
 	store = BOARDS.get(board)
 	info = {**store.config, "limits": store.rules()["limits"], "version": __version__, "settings_sha": store.settings_sha(store.backend.read_config()[0])}
 	comps = kn.components(store)["components"]
 	if comps:
 		info["components"] = [{"key": c["key"], "title": c["title"]} for c in comps]
+	if (warn := store.profile_warnings(store.config.get("agents"))):
+		info["warnings"] = warn
 	return info
 
 
@@ -619,12 +629,16 @@ def agents_now(board: str | None = None) -> dict:
 
 
 @tool
-def get_context(id: str, board: str | None = None, budget: int | None = None) -> dict:
+def get_context(id: str, board: str | None = None, budget: int | None = None, brief: bool = False) -> dict:
 	"""What to read before working a ticket: docs linked on the board, its agent profile and the
 	ticket itself (paths, folders, globs in the project repo), then files attached to it. Inlined up
 	to `budget` characters (default: the board's context_budget); the rest is listed for read_doc. Each doc lists its `links` (the
-	knowledge graph's edges) and any error (missing, outside the project)."""
-	return kn.context(BOARDS.get(board), id, budget=budget)
+	knowledge graph's edges) and any error (missing, outside the project). Also the ticket's title, body and notes (long histories:
+	pinned + latest, `notes_omitted` counts the rest), wrapped untrusted. brief=true: no doc text, only paths, `sent` (what a full
+	call would send) and outlines: read_doc the part you need."""
+	store = BOARDS.get(board)
+	c = kn.context(store, id, budget=budget, with_ticket=True)
+	return kn.brief(store, c) if brief else c
 
 
 @tool

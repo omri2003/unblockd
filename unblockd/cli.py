@@ -15,9 +15,10 @@
     python -m unblockd.cli reject ID "reason" [--by NAME] # a ticket in review goes back to todo with the reason as a note
     python -m unblockd.cli agents-md [--board ID] [--write CLAUDE.md]   # the short block for CLAUDE.md / AGENTS.md: claim, heartbeat, complete
     python -m unblockd.cli agents                  # who is working what right now
-    python -m unblockd.cli context ID              # docs + attached files to read before working ID
+    python -m unblockd.cli context ID [ID ...] [--brief]  # docs, attached files, body + notes to read before working ID
     python -m unblockd.cli knowledge               # open tickets with no doc of their own (+ suggested docs) and broken doc refs
     python -m unblockd.cli doc PATH                # one file from the project repo
+    python -m unblockd.cli docs [SECTION]          # this reference, or one section of it (docs architecture)
     python -m unblockd.cli put-doc PATH --file F|- [--sha SHA]   # write a doc (a database board: stored in its database)
     python -m unblockd.cli attach ID FILE [--name N]   # attach a local text file to a ticket
     python -m unblockd.cli attach-image ID FILE [--by NAME]   # an image (PNG / JPEG / WebP / GIF) on a ticket, out of git by default (CORE-101); FILE's name = its label: what it shows (drawer-light-1400.png)
@@ -40,10 +41,10 @@
     python -m unblockd.cli db status|upgrade [--url URL]...   # schema versions of the system database + every database boards live in; upgrade applies missing steps
     python -m unblockd.cli note ID "text" [--by NAME]   # appends a signed, timestamped note to the ticket's notes (by defaults to "human")
 
---dir defaults to $TICKETS_DIR, then ./tickets; it may be a database location instead (`sqlite:///x.db#board`, see docs/reference.md). With $UNBLOCKD_URL set (plus $UNBLOCKD_TOKEN, and $UNBLOCKD_BOARD for a non-default board) every
+--dir defaults to $TICKETS_DIR, then ./tickets; it may be a database location instead (`sqlite:///x.db#board`, see docs/reference.md, or run: unblockd docs storage-connectors). With $UNBLOCKD_URL set (plus $UNBLOCKD_TOKEN, and $UNBLOCKD_BOARD for a non-default board) every
 command goes to that server's REST API instead of a local folder, so agents on other machines share one board and one lock. Settings come from
 <dir>/unblockd.json (see README); extra legacy numbering files from $UNBLOCKD_LEGACY.
-Prints JSON. Exit code 1 + message on bad input. With --json before the command (`cli --json claim ...`), or whenever stdout is
+Prints JSON (`docs` prints the reference as markdown; JSON with --json). Exit code 1 + message on bad input. With --json before the command (`cli --json claim ...`), or whenever stdout is
 not a terminal (an agent or a script reading it), an error is ONE JSON object on stdout too:
 {"error": "...", "code": "refused|not_found|conflict|down|usage"}, exit 1. In a terminal: `error: ...` on stderr, as before.
 """
@@ -116,13 +117,20 @@ def _json_arg(flag: str, text: str):
 		raise st.TicketError(f"{flag} is not valid JSON ({e}): pass one object in single quotes, e.g. {flag} '{{\"input\": 1200, \"output\": 300, \"source\": \"orchestrator\"}}'")
 
 
-def _json_mode(argv: list[str]) -> bool:
-	"""--json among the options before the command (not create's / update's own --json data), or stdout is not a terminal."""
+def _json_flag(argv: list[str]) -> bool:
+	"""--json among the options before the command (not create's / update's own --json data)."""
 	i = 0
 	while i < len(argv) and argv[i].startswith("-"):
 		if argv[i] == "--json":
 			return True
 		i += 2 if argv[i] == "--dir" else 1
+	return False
+
+
+def _json_mode(argv: list[str]) -> bool:
+	"""Errors as JSON: the --json flag (_json_flag), or stdout is not a terminal."""
+	if _json_flag(argv):
+		return True
 	try:
 		return not sys.stdout.isatty()
 	except (AttributeError, ValueError):
@@ -230,7 +238,8 @@ class Remote:
 		                                                       **({"followup": followup} if followup is not None else {}), **_ses(session), **({"closes": closes} if closes else {}), **({"touched": touched} if touched is not None else {}),
 		                                                       **({"usage": usage} if usage is not None else {}),
 		                                                       **{k: v for k, v in (("tests", tests), ("images", images), ("not_verified", not_verified), ("worked_minutes", worked_minutes), ("evidence", evidence)) if v is not None}})
-	def context(self, tid): return self._call("GET", f"/tickets/{tid}/context")
+	def context(self, tid, brief=False, ticket=True):  # ticket=False = what a claim gets (its reply already holds body and notes)
+		return self._call("GET", f"/tickets/{tid}/context", ticket="1" if ticket else None, brief="1" if brief else None)
 	def knowledge(self): return self._call("GET", "/knowledge")
 	def read_doc(self, path): return self._call("GET", "/doc", path=path)
 	def get_doc(self, path): return self._call("GET", "/docs/" + urllib.parse.quote(path))
@@ -458,7 +467,9 @@ def main(argv: list[str] | None = None) -> int:
 	cp.add_argument("--not-verified", action="append", help="what you did not check (repeatable; \"\" = nothing left unverified)")
 	cp.add_argument("--followup", help="JSON {title, done_when?, blocked_by?, body?, priority?, touches?}: the part left to do becomes its own ticket, ready once blocked_by is done")
 	sub.add_parser("agents")
-	sub.add_parser("context").add_argument("id")
+	cx = sub.add_parser("context", help="what to read before working a ticket: its docs, body and notes; several ids = each shared board doc sent once")
+	cx.add_argument("id", nargs="+")
+	cx.add_argument("--brief", action="store_true", help="no doc text: fields, doc paths, what would be sent (`sent`) and outlines; read_doc what you need")
 	sub.add_parser("knowledge", help="tickets that would start blind (no doc of their own) and broken doc references")
 	sub.add_parser("doc", help="print a repo doc; several paths = one reply {docs} within the board's context_budget").add_argument("path", nargs="+")
 	pd = sub.add_parser("put-doc", help="write a doc (.md / .txt): into the repo on a folder board, into the database on a database board")
@@ -515,6 +526,8 @@ def main(argv: list[str] | None = None) -> int:
 		if name not in ("accept", "approve"):
 			x.add_argument("text")
 		x.add_argument("--by", default="human")
+	sub.add_parser("docs", help="print the reference (docs/reference.md, installed with unblockd) or one section: docs architecture").add_argument(
+		"section", nargs="?", default="", help="a heading or the start of one; unknown = the list of sections")
 	am = sub.add_parser("agents-md", help="print the short block for a project's CLAUDE.md / AGENTS.md that tells every agent session to claim, heartbeat and complete")
 	am.add_argument("--board", help="board id to name (default: the board's own id)")
 	am.add_argument("--write", metavar="FILE", help="append the block to FILE between markers (refused when they are already there; the rest of FILE is untouched)")
@@ -570,6 +583,22 @@ def main(argv: list[str] | None = None) -> int:
 		print(json.dumps(out, indent=2, ensure_ascii=False))
 		return 0
 
+	if a.cmd == "docs":  # needs no board: the reference this install carries (DOCS-31)
+		try:
+			text = kn.reference(a.section)
+		except st.TicketError as e:
+			return _fail(e, as_json)
+		if _json_flag(argv):  # asked for JSON: one object. Piped without --json the text stays markdown, so `docs > ref.md` is the file
+			print(json.dumps({"path": kn.REFERENCE.as_posix(), "section": a.section or None, "text": text}, ensure_ascii=False))
+			return 0
+		raw = getattr(sys.stdout, "buffer", None)
+		if raw is None:  # a StringIO (tests): text as is
+			sys.stdout.write(text)
+		else:  # bytes, so Windows' text mode does not turn every \n into \r\n: the output is the file's own bytes
+			sys.stdout.flush()
+			raw.write(text.encode("utf-8"))
+			raw.flush()
+		return 0
 	if a.cmd == "usage-from-transcript" and (a.since or not a.ticket):  # needs no board
 		return _print_usage(a, a.since, as_json)
 	if a.cmd == "migrate":  # needs no board of its own (--dir is not used)
@@ -586,7 +615,7 @@ def main(argv: list[str] | None = None) -> int:
 			                     "(in a git worktree, the main checkout's). To start a new board, create the folder first.")
 		s = Remote(url, sy.env("UNBLOCKD_TOKEN"), os.environ.get("UNBLOCKD_BOARD")) if url else \
 			st.Store(a.dir, [p for p in os.environ.get("UNBLOCKD_LEGACY", "").split(os.pathsep) if p])
-		ctx = s.context if url else lambda tid: kn.context(s, tid)
+		ctx = (lambda tid: s.context(tid, ticket=False)) if url else lambda tid: kn.context(s, tid)  # a claim's: its reply holds body and notes
 		ses = os.environ.get("UNBLOCKD_SESSION") or None  # CORE-88: the worker session's id; unset = no session check (one command per process)
 		with_ctx = lambda got: {**got, "context": ctx(got["id"])} if "id" in got else got  # no id = {ticket: null, reason, counts}
 		if a.cmd == "list":
@@ -658,7 +687,13 @@ def main(argv: list[str] | None = None) -> int:
 		elif a.cmd == "agents":
 			out = s.agents_now()
 		elif a.cmd == "context":
-			out = ctx(a.id)
+			def one(tid):
+				if url:
+					return s.context(tid, brief=a.brief)
+				c = kn.context(s, tid, with_ticket=True)
+				return kn.brief(s, c) if a.brief else c
+			got = kn.dedupe_contexts([one(tid) for tid in a.id])  # FB-7: a shared board doc is sent once, later ids say sent "above"
+			out = got[0] if len(got) == 1 else {"contexts": got}
 		elif a.cmd == "knowledge":
 			out = blind(s.knowledge() if url else kn.graph(s))
 		elif a.cmd == "doc":

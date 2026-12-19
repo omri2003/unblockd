@@ -24,7 +24,7 @@ POST   tickets/<id>/approve              {"by"?}  review -> done, recording resu
 PATCH  tickets/<id>                      {...fields to change, "by"?}; If-Match: <rev> (optional) = 409 if the ticket was written since you read it; to done with no result = `warnings` (finish with complete)
 POST   tickets/<id>/report               {"by"?, "summary", "files"?, "refs"?}  a person adds the summary a done ticket was closed without (400 unless done with no summary)
 DELETE tickets/<id>                      ?agent= (holder rule), ?reason= (a human rejecting a proposal; logged)
-GET    meta                              statuses, priorities, fields, config (unblockd.json), version
+GET    meta                              statuses, priorities, fields, config (unblockd.json), version, warnings? (a profile's instructions over 300 chars)
 GET    agents                            who is working what right now + recent activity
 GET    activity?ticket=&limit=&since=    the claim / heartbeat / release / expired / complete / created / done log, newest first;
                                          since=<ISO time> keeps only newer events
@@ -44,7 +44,7 @@ POST   tickets/<id>/dismiss              {"by"?, "notes": [n, ...], "undo"?}  a 
 POST   tickets/<id>/reject               {"by"?, "reason"}  review -> todo with the reason as a note (400 unless status is review)
 POST   tickets/<id>/complete             {"agent", "summary", "files"?: [paths], "refs"?: [PR/commit/URL], "handoff"?: text, "principal"?, "followup"?: {title, done_when?, blocked_by?, body?, priority?, touches?}, "closes"?: [ids], "touched"?: [paths], "usage"?: {input, output, cache_read?, cache_write?, model?, source, from?, to?}, "tests"?: ["cmd -> last line"], "images"?: [paths], "not_verified"?: [...], "worked_minutes"?: int, "evidence"?: [{"before"?, "after", "caption"}] (images on the ticket, AI-72)}  also stored as the ticket's `result`; followup = the rest as a new ticket; closes = other tickets this work finished (done under it, all or nothing); touched = paths really edited (warns on ones outside touches, CORE-47)
 POST   tickets/<id>/split                {"titles": [...], "sequential"?, "by"?}  too big: make children, the parent waits on them -> {"parent", "children"}
-GET    tickets/<id>/context              docs + attached files to read before working it (?content=0: each doc's `sent` without its text; a sent doc over a third of the budget also gets `outline` + `outline_chars`; when a doc did not fit, `fits_budget` = the smallest budget that sends all)
+GET    tickets/<id>/context              docs + attached files to read before working it (?content=0: each doc's `sent` without its text; a sent doc over a third of the budget also gets `outline` + `outline_chars`; when a doc did not fit, `fits_budget` = the smallest budget that sends all; ?ticket=1: plus title, body and notes, wrapped untrusted; ?brief=1: no doc text, `sent` + outlines kept)
 GET    knowledge                         who reads what: tickets, docs, ticket->doc (with the tag / profile it came from) and doc->doc edges, the rules that send docs, plus no_docs / broken / hubs / orphans
 GET    files                             project file paths (no .git / node_modules / tickets/, capped at 3000): what the form suggests for docs and touches
 GET    tools                             worker tool sets: {all, default, base, colors, profiles: [{name, tools, tools_off, color, effective}]}
@@ -399,7 +399,8 @@ class Handler(BaseHTTPRequestHandler):
 				                        "config": store.config, "board": board or next(iter(BOARDS.all())), "version": __version__,
 				                        "settings_sha": store.settings_sha(store.backend.read_config()[0]),  # for PATCH config's expected
 				                        # UI-81: a slow Docker Desktop mount (files boards only; a database board has no folder)
-				                        "storage": files.storage(store.backend.dir, store.backend.key) if getattr(store.backend, "kind", "") == "files" else None})
+				                        "storage": files.storage(store.backend.dir, store.backend.key) if getattr(store.backend, "kind", "") == "files" else None,
+				                        **({"warnings": w} if (w := store.profile_warnings(store.config.get("agents"))) else {})})  # DOCS-33: long profile instructions
 			if method == "GET" and rest == ["git"]:  # how the board's checkout compares with origin (branches.py); {} fields when git evidence is off
 				d = branches.load(store.rt) if store.rt else {}
 				return self._send(200, {k: d.get(k) for k in ("source", "remote", "base", "checkout", "error", "since")})
@@ -468,8 +469,11 @@ class Handler(BaseHTTPRequestHandler):
 			if method == "GET" and rest == ["doc"]:
 				return self._send(200, kn.read_doc(store, q.get("path", "")))
 			if rest[:1] == ["tickets"] and len(rest) == 3 and rest[2] == "context" and method == "GET":
-				c = kn.context(store, rest[1], inline=q.get("inline") != "0")
-				if q.get("content") == "0":  # what would be sent, without the text (the Docs view's preview)
+				# ?ticket=1 adds title, body and lean notes (CLI / Remote ask for it; the UI never does, so its replies are unchanged)
+				c = kn.context(store, rest[1], inline=q.get("inline") != "0", with_ticket=q.get("ticket") == "1")
+				if q.get("brief") == "1":  # context --brief over REST: no doc text, `sent` + outlines kept (FB-7)
+					kn.brief(store, c)
+				elif q.get("content") == "0":  # what would be sent, without the text (the Docs view's preview)
 					for d in c["docs"]:
 						d.pop("content", None)
 					kn.preview_outlines(store, c)  # a sent doc with 2+ headings can be trimmed to sections (UI-72, UI-75)

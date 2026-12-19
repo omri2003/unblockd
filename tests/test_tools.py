@@ -149,5 +149,80 @@ class WorkLoopToolsTest(unittest.TestCase):
 			self.assertEqual(r["limits"]["fields"], st.LIMITS)
 
 
+class ReferenceDocsTest(unittest.TestCase):
+	"""DOCS-31: docs/reference.md ships with the package like static/ does, and `unblockd docs [section]` / unblockd://reference read it."""
+	ROOT = Path(__file__).resolve().parent.parent
+
+	def _cli(self, *argv) -> tuple[int, str]:
+		import io
+		from contextlib import redirect_stdout
+		from unblockd import cli
+		out = io.StringIO()
+		with redirect_stdout(out):
+			code = cli.main(["docs", *argv])
+		return code, out.getvalue()
+
+	def test_pyproject_and_dockerfile_ship_it_like_static(self):
+		py = (self.ROOT / "pyproject.toml").read_text(encoding="utf-8")
+		self.assertRegex(py, r'packages = \[[^\]]*"unblockd\.docs"')
+		self.assertIn('"unblockd.docs" = "docs"', py)  # package-dir
+		self.assertIn('"unblockd.docs" = ["reference.md"]', py)  # package-data
+		self.assertIn("COPY docs/reference.md ./docs/reference.md", (self.ROOT / "Dockerfile").read_text(encoding="utf-8"))
+
+	def test_cli_prints_the_reference_or_one_section(self):
+		from unblockd import knowledge as kn
+		self.assertTrue(kn.REFERENCE.is_file())
+		code, whole = self._cli()
+		self.assertEqual((code, whole), (0, kn.REFERENCE.read_text(encoding="utf-8")))
+		code, part = self._cli("Architecture")  # the start of "## Architecture: one note per component"
+		self.assertEqual(code, 0)
+		self.assertTrue(part.startswith("## Architecture: one note per component\n"))
+		self.assertIn("## Connections\n", part)  # a heading inside a ``` fence is not a section end
+		self.assertNotIn("## Skills and MCP servers", part)  # one section: it stops at the next ## heading
+		self.assertEqual(self._cli("architecture-one-note-per-component")[1], part)  # the full anchor too
+		self.assertTrue(self._cli("Storage connectors")[1].startswith("## Storage connectors\n"))
+
+	def test_output_is_the_file_bytes_and_json_on_request(self):
+		import subprocess
+		import sys
+		from unblockd import cli, knowledge as kn
+		want = kn.REFERENCE.read_text(encoding="utf-8").encode("utf-8")
+		r = subprocess.run([sys.executable, "-m", "unblockd.cli", "docs"], cwd=self.ROOT, capture_output=True, timeout=60)
+		self.assertEqual(r.returncode, 0, r.stderr)
+		self.assertNotIn(b"\r", r.stdout)  # Windows' text-mode stdout wrote \r\n for every line
+		self.assertEqual(r.stdout, want)
+		import io
+		from contextlib import redirect_stdout
+		out = io.StringIO()
+		with redirect_stdout(out):
+			self.assertEqual(cli.main(["--json", "docs", "Architecture"]), 0)
+		got = json.loads(out.getvalue())
+		self.assertEqual((got["path"], got["section"]), (kn.REFERENCE.as_posix(), "Architecture"))
+		self.assertTrue(got["text"].startswith("## Architecture: one note per component\n"))
+		out = io.StringIO()
+		with redirect_stdout(out):
+			self.assertEqual(cli.main(["--json", "docs"]), 0)
+		self.assertEqual(json.loads(out.getvalue())["section"], None)
+
+	def test_unknown_or_ambiguous_section_lists_the_headings(self):
+		code, out = self._cli("no-such-part")
+		self.assertEqual(code, 1)
+		err = json.loads(out)["error"]  # stdout is not a terminal here: one JSON error
+		self.assertIn("no section 'no-such-part'", err)
+		for top in ("boards", "architecture-one-note-per-component", "storage-connectors", "cli"):
+			self.assertIn(top, err)
+		self.assertNotIn("how-a-worker-picks-its-next-ticket", err)  # only the ## headings
+		from unblockd import knowledge as kn
+		with self.assertRaisesRegex(TicketError, r"'the' matches 2 headings \(the-board, the-system-database\)"):
+			kn.reference("the")
+
+	def test_messages_that_name_a_section_say_how_to_read_it_offline(self):
+		with tempfile.TemporaryDirectory() as d:
+			(Path(d) / "unblockd.json").write_text(json.dumps({"architecture": ""}), encoding="utf-8")
+			s = Store(d)
+			t = s.create({"title": "x"}, prefix="T")
+			with self.assertRaisesRegex(TicketError, r"or run: unblockd docs architecture\)"):
+				s.update(t["id"], {"components": ["api"]})
+
 if __name__ == "__main__":
 	unittest.main()
