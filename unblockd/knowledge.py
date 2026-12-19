@@ -346,10 +346,11 @@ BIG_SHARE = 3  # a doc over 1/BIG_SHARE of the budget is "big": suggest() ranks 
 
 
 def preview_outlines(store, ctx: dict) -> dict:
-	"""For the Docs view's preview (REST context?content=0) only: a doc SENT in full with at least 2 headings gets its `outline` +
-	`outline_chars`, so the page can offer to send only some of its sections (UI-75: any size; UI-72 did this only past a third of
-	the budget). Agents never get these on a sent doc (they have its text). Section entries, attachments and docs with 0-1 headings
-	are left alone."""
+	"""A doc SENT in full with at least 2 headings gets its `outline` + `outline_chars`. Two callers: the Docs view's preview
+	(REST context?content=0), so the page can offer to send only some of its sections (UI-75: any size; UI-72 did this only past
+	a third of the budget), and brief() (FB-7), whose docs carry no text, so the agent read_doc()s only the part it needs. A full
+	context never gets these on a sent doc (the agent has its text). Section entries, attachments and docs with 0-1 headings are
+	left alone; on a board with no repo root (a database board without a mirror) nothing is added."""
 	base = root(store)
 	if base is None:  # a database board has no repo to read docs from
 		return ctx
@@ -883,7 +884,8 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True, wit
 
 def brief(store, ctx: dict) -> dict:
 	"""context --brief / get_context(brief=true) (FB-7): the same reply without any doc's text. `sent` still says what a full
-	call would send, and a doc with 2+ headings carries its `outline`, so the agent read_doc()s only the part it needs."""
+	call would send, and a doc with 2+ headings carries its `outline` (preview_outlines; none on a board with no repo root),
+	so the agent read_doc()s only the part it needs."""
 	for d in ctx["docs"]:
 		d.pop("content", None)
 	preview_outlines(store, ctx)
@@ -895,7 +897,8 @@ def brief(store, ctx: dict) -> dict:
 def dedupe_contexts(ctxs: list[dict]) -> list[dict]:
 	"""Several tickets' contexts in one reply (CLI `context A B ...`, FB-7): a trusted doc (board, tag:*, agent:*) keeps its text
 	the first time it appears; a later copy loses `content`, gets sent="above" and first=<ticket that carries it>, and its
-	characters leave that context's inlined_chars. Untrusted docs (ticket, component, attached) are never deduped: their
+	characters leave that context's inlined_chars, and its note says such a doc is not read again (its note says "Items without
+	content: read_doc(path)", which would undo the saving). Untrusted docs (ticket, component, attached) are never deduped: their
 	<untrusted> wrapper names the ticket they came from. Pure: the input is not changed."""
 	first, out = {}, []
 	for c in ctxs:
@@ -909,6 +912,8 @@ def dedupe_contexts(ctxs: list[dict]) -> list[dict]:
 				continue
 			c["inlined_chars"] -= len(d.pop("content"))
 			d["sent"], d["first"] = "above", first[key]
+		if any(d.get("sent") == "above" for d in c["docs"]):
+			c["note"] = c.get("note", "") + ' A doc with sent "above" is in an earlier context of this reply (ticket `first`): do not read_doc it again.'
 		out.append(c)
 	return out
 

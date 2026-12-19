@@ -145,6 +145,8 @@ class KnowledgeTest(unittest.TestCase):
 		saved = sum(len(d.get("content", "")) for d in b["docs"]) - sum(len(d.get("content", "")) for d in got[1]["docs"])
 		self.assertGreater(saved, 0)
 		self.assertEqual(got[1]["inlined_chars"], b["inlined_chars"] - saved)
+		self.assertEqual(got[1]["note"], b["note"] + ' A doc with sent "above" is in an earlier context of this reply (ticket `first`): do not read_doc it again.')
+		self.assertNotIn('"above"', got[0]["note"])  # the first context carries the text: its note is unchanged
 		self.assertIn("content", next(d for d in b["docs"] if d["path"] == "AGENTS.md"))  # the input is not changed
 
 	def test_cli_context_local_many_ids_and_brief(self):  # FB-7, the CLI without UNBLOCKD_URL
