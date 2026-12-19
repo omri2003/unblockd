@@ -384,7 +384,8 @@ NEEDS_BODY = 6000  # Store.needs: chars of body (the description) sent per item
 NEEDS_NOTES = 10  # Store.needs: the newest notes sent per item (the panel shows the last 3 that are not the question itself)
 SKILL_KEYS, MCP_KEYS = {"path", "description"}, {"hint", "doc", "required"}
 PROFILE_KEYS = {"name", "pillars", "tags", "components", "model", "instructions", "docs", "skills", "mcp"}  # what the Agents panel edits (AI-51)
-PROFILE_TEXT_MAX = 4000  # a profile's instructions, chars
+PROFILE_TEXT_MAX = 4000  # a profile's instructions, chars (refused above)
+INSTRUCTIONS_SOFT = 300  # DOCS-33: above this a profile's instructions get a warning (never a refusal) pointing at agents[].docs
 PREVIEW_MAX = 50  # tickets listed per group by profile_preview
 STEP_KEEP = 30  # AI-62: durations kept per step label (newest), in the runtime doc `steps`
 STEP_MIN_RUNS = 3  # runs of a label before the board suggests an until for it
@@ -988,11 +989,21 @@ class Store:
 			raise TicketError(problems[0] if len(problems) == 1 else f"{len(problems)} problems, nothing saved: " + "; ".join(problems))
 		return {k: v for k, v in out.items() if v}
 
+	@staticmethod
+	def profile_warnings(agents) -> list[str]:
+		"""DOCS-33: one how-to-fix line per profile whose instructions pass INSTRUCTIONS_SOFT characters (a long instruction is one
+		JSON line, hard to read in a PR; agents[].docs already sends Markdown to that profile's workers). Pure: reads only `agents`."""
+		return [f"profile {a.get('name')}: instructions are {len(a['instructions'])} chars; keep one or two lines here and put the rest "
+		        "in a Markdown doc listed in agents[].docs (sent to that profile's workers)"
+		        for a in (agents if isinstance(agents, list) else []) if isinstance(a, dict)
+		        and isinstance(a.get("instructions"), str) and len(a["instructions"]) > INSTRUCTIONS_SOFT]
+
 	def set_profile(self, profile: dict, name: str | None = None, by: str = "human") -> dict:
 		"""AI-51: create (name None) or edit (name = the profile to change) one agent profile in unblockd.json, from the Agents panel.
 		A profile keeps its name (agent:<name> tags and worker names point at it): a different one is refused. Only that entry
 		changes; its tools / tools_off / lease_minutes stay. A worker is refused (settings are the owner's). Returns
-		profile_preview of the saved profile plus `config` (the board's settings now) and, for a board's first profile, `warnings`."""
+		profile_preview of the saved profile plus `config` (the board's settings now) and `warnings` for a board's first profile and
+		for instructions over INSTRUCTIONS_SOFT (saved anyway, DOCS-33)."""
 		by = str(by or "human").strip()[:40] or "human"
 		if self.profile_of(by):
 			raise TicketError(f"agent profiles are the owner's to change, and {by!r} is a worker: tell the human what to change (ask_human)")
@@ -1031,6 +1042,8 @@ class Store:
 		if not names and not name:
 			out["warnings"] = [f"this board now has an agent profile: a worker's name must start with a profile's ({p['name']}-1, "
 			                   f"{p['name']}-2), and claim refuses a name that matches none"]
+		if (long := self.profile_warnings([p])):
+			out["warnings"] = out.get("warnings", []) + long
 		return out
 
 	def delete_profile(self, name: str, by: str = "human") -> dict:
@@ -1108,7 +1121,8 @@ class Store:
 		nothing written; else only these keys change. A worker (a name that resolves to a profile) is refused: settings are the owner's.
 		expected = the `sha` an earlier reply (or board_info) gave: settings changed since = Conflict (409) with the current {sha, settings},
 		nothing written (two people editing different profiles of one `agents` list would otherwise lose one edit); none = last write wins.
-		Returns {changed: [keys that differ], settings: the board's own settings now, sha, warnings?}."""
+		Returns {changed: [keys that differ], settings: the board's own settings now, sha, warnings?} (warnings: a new id, and when
+		`agents` changed, each profile whose instructions pass INSTRUCTIONS_SOFT: saved anyway, DOCS-33)."""
 		by = str(by or "human").strip()[:40] or "human"
 		if self.profile_of(by):
 			raise TicketError(f"board settings are the owner's to change, and {by!r} is a worker: tell the human what to change (ask_human) or add_note")
@@ -1172,6 +1186,8 @@ class Store:
 		out = {"changed": changed, "settings": settings, "sha": self.settings_sha(settings)}
 		if "id" in changed:
 			out["warnings"] = [f"the board's id is now {self.config.get('id') or 'the project folder name'}: board=, UNBLOCKD_BOARD and /api/b/<board>/ must use it"]
+		if "agents" in changed and (long := self.profile_warnings(settings.get("agents"))):
+			out["warnings"] = out.get("warnings", []) + long
 		return out
 
 	def next_milestone(self) -> str | None:

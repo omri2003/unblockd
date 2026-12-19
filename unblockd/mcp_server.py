@@ -235,12 +235,15 @@ def board_info(board: str | None = None) -> dict:
 	instructions), stale_days, the ticket rules: `schema` (prefixes with meanings, required fields, tags, body template) and `agent_tickets`,
 	`components` [{key, title}] when it has an architecture (the keys `components` on tickets take), the `skills` / `mcp` registries (names `skills` / `mcp` on tickets take),
 	`limits`: per field {items, chars} plus the note / question / summary / handoff caps, so you can check before writing, `version` (unblockd's)
-	and `settings_sha` (pass it to update_board(expected=) so a change made since is never overwritten)."""
+	and `settings_sha` (pass it to update_board(expected=) so a change made since is never overwritten). `warnings` only when a profile's
+	instructions pass 300 characters (move the rest to a doc in agents[].docs)."""
 	store = BOARDS.get(board)
 	info = {**store.config, "limits": store.rules()["limits"], "version": __version__, "settings_sha": store.settings_sha(store.backend.read_config()[0])}
 	comps = kn.components(store)["components"]
 	if comps:
 		info["components"] = [{"key": c["key"], "title": c["title"]} for c in comps]
+	if (warn := store.profile_warnings(store.config.get("agents"))):
+		info["warnings"] = warn
 	return info
 
 

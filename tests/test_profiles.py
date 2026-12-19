@@ -117,6 +117,54 @@ class ProfilesTest(unittest.TestCase):
 		self.assertIn("researcher-1", v["warnings"][0])
 		self.assertNotIn("warnings", s.set_profile({"name": "frontend"}))
 
+	def test_long_instructions_warn_never_refuse(self):
+		"""DOCS-33: over INSTRUCTIONS_SOFT (300 chars) the profile is saved and the reply says how to fix it (agents[].docs)."""
+		from unblockd.store import INSTRUCTIONS_SOFT, PROFILE_TEXT_MAX
+		self.assertEqual(INSTRUCTIONS_SOFT, 300)
+		ok = self.s.set_profile({"name": "backend", "pillars": ["AI"], "instructions": "x" * 300}, "backend")
+		self.assertNotIn("warnings", ok)
+		got = self.s.set_profile({"name": "backend", "pillars": ["AI"], "instructions": "x" * 301}, "backend")
+		self.assertEqual(got["warnings"], ["profile backend: instructions are 301 chars; keep one or two lines here and put the rest "
+		                                   "in a Markdown doc listed in agents[].docs (sent to that profile's workers)"])
+		self.assertEqual(len(self.raw()["agents"][0]["instructions"]), 301)  # saved anyway
+		with self.assertRaisesRegex(TicketError, "instructions: up to 4000"):  # the hard cap is unchanged
+			self.s.set_profile({"name": "backend", "instructions": "x" * (PROFILE_TEXT_MAX + 1)}, "backend")
+		first = Store.profile_warnings([{"name": "a", "instructions": "y" * 400}, {"name": "b", "instructions": "z"}, {"name": "c"}, "junk"])
+		self.assertEqual(len(first), 1)
+		self.assertIn("profile a: instructions are 400 chars", first[0])
+		self.assertEqual(Store.profile_warnings(None), [])
+
+	def test_first_board_profile_and_long_instructions_both_warn(self):
+		(self.d / "unblockd.json").write_text(json.dumps({"title": "T"}), encoding="utf-8")
+		v = Store(self.d).set_profile({"name": "researcher", "instructions": "r" * 350})
+		self.assertEqual(len(v["warnings"]), 2)
+		self.assertIn("researcher-1", v["warnings"][0])
+		self.assertIn("agents[].docs", v["warnings"][1])
+
+	def test_example_board_has_no_long_instructions(self):
+		"""DOCS-33: the demo board follows the rule (one or two lines per profile; the rest in agents[].docs)."""
+		import shutil
+		ex = Path(self.tmp.name) / "ex"
+		shutil.copytree(Path(__file__).resolve().parent.parent / "example", ex)  # a copy: loading writes runtime files
+		agents = Store(ex / "tickets").config["agents"]
+		self.assertTrue(agents)
+		self.assertTrue(all(len(a.get("instructions", "")) <= 300 for a in agents))
+		self.assertEqual(Store.profile_warnings(agents), [])
+
+	def test_meta_warns_only_when_a_profile_is_over(self):
+		from unblockd import web
+		web.BOARDS = Boards([self.tmp.name])
+		srv = ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
+		threading.Thread(target=srv.serve_forever, daemon=True).start()
+		meta = lambda: json.loads(urllib.request.urlopen(f"http://127.0.0.1:{srv.server_port}/api/meta").read())
+		try:
+			self.assertNotIn("warnings", meta())
+			self.s.set_profile({"name": "backend", "pillars": ["AI"], "instructions": "x" * 301}, "backend")
+			self.assertIn("agents[].docs", meta()["warnings"][0])
+		finally:
+			srv.shutdown()
+			srv.server_close()
+
 	def test_rest_and_remote(self):
 		from unblockd import web
 		web.BOARDS = Boards([self.tmp.name])

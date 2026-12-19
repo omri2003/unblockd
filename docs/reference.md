@@ -93,6 +93,11 @@ restore_profile`). A worker's name is refused for all of them.
 ]
 ```
 
+Keep a profile's `instructions` to one or two lines and put the rest in a
+Markdown doc listed in its `docs` (sent to that profile's workers): over 300
+characters, saving it (Agents panel, `update_board`) and `board_info` / GET meta
+answer with a warning saying so; it is never refused below the 4,000-character cap.
+
 A ticket that routes to no profile (no pillar or tag a profile works, no
 `agent:` tag, not owned by a person) is never offered by `claim_next`, so
 create / update / batch create answer with a warning saying what to set, and

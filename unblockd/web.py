@@ -24,7 +24,7 @@ POST   tickets/<id>/approve              {"by"?}  review -> done, recording resu
 PATCH  tickets/<id>                      {...fields to change, "by"?}; If-Match: <rev> (optional) = 409 if the ticket was written since you read it; to done with no result = `warnings` (finish with complete)
 POST   tickets/<id>/report               {"by"?, "summary", "files"?, "refs"?}  a person adds the summary a done ticket was closed without (400 unless done with no summary)
 DELETE tickets/<id>                      ?agent= (holder rule), ?reason= (a human rejecting a proposal; logged)
-GET    meta                              statuses, priorities, fields, config (unblockd.json), version
+GET    meta                              statuses, priorities, fields, config (unblockd.json), version, warnings? (a profile's instructions over 300 chars)
 GET    agents                            who is working what right now + recent activity
 GET    activity?ticket=&limit=&since=    the claim / heartbeat / release / expired / complete / created / done log, newest first;
                                          since=<ISO time> keeps only newer events
@@ -399,7 +399,8 @@ class Handler(BaseHTTPRequestHandler):
 				                        "config": store.config, "board": board or next(iter(BOARDS.all())), "version": __version__,
 				                        "settings_sha": store.settings_sha(store.backend.read_config()[0]),  # for PATCH config's expected
 				                        # UI-81: a slow Docker Desktop mount (files boards only; a database board has no folder)
-				                        "storage": files.storage(store.backend.dir, store.backend.key) if getattr(store.backend, "kind", "") == "files" else None})
+				                        "storage": files.storage(store.backend.dir, store.backend.key) if getattr(store.backend, "kind", "") == "files" else None,
+				                        **({"warnings": w} if (w := store.profile_warnings(store.config.get("agents"))) else {})})  # DOCS-33: long profile instructions
 			if method == "GET" and rest == ["git"]:  # how the board's checkout compares with origin (branches.py); {} fields when git evidence is off
 				d = branches.load(store.rt) if store.rt else {}
 				return self._send(200, {k: d.get(k) for k in ("source", "remote", "base", "checkout", "error", "since")})

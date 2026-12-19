@@ -96,6 +96,7 @@ Owner decisions: do not re-argue them. Date, ticket, decision, one-line reason; 
   - New filter → a URL param (UI-REFERENCE "View in the URL"); new popover → `MENUS`; new shortcut → the `?` sheet AND the tooltip; shortcut keys taken: see UI-REFERENCE "Priority".
   - Server error text reaches people verbatim in toasts (`jf` throws `Error(server message)`): word refusals as how-to-fix (see Errors below).
   - UI-related traps stay in Traps below (they bite from both sides).
+- Profile `instructions` = one or two lines; the rest goes in a Markdown doc listed in that profile's `agents[].docs` (sent to its workers). Over `store.INSTRUCTIONS_SOFT` (300 chars) set_profile, update_board, board_info and GET meta warn, never refuse; `PROFILE_TEXT_MAX` (4000) stays the hard cap (DOCS-33).
 - Errors are `TicketError` with message saying how to fix it; HTTP 400/404, MCP tool error. Field errors (API-14): `_clean` collects EVERY refused field into one `N problems: ...` error, each worded by `store._field_problem` as `invalid <field>[<i>]: <rule>` (`done_when[1]: 251 chars, max 200`), never echoing input; numbers live in `store.LIMITS` (tests/test_tool_docs.py checks them against the `FIELDS` validators at edge), which board_info returns as `limits` with note / question / summary caps. `add_note(kind="progress")` = note. `Store.with_blockers(t)` adds `blockers` [{id, effective_status (or missing), title}] for get_ticket, REST `GET tickets/<id>` and CLI `get`.
 - Commits: author `omri2003 <omri2003@users.noreply.github.com>`. Run `python -m unittest` first.
 
