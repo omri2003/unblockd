@@ -87,6 +87,32 @@ class KnowledgeTest(unittest.TestCase):
 		self.assertEqual((ctx["notes"][0]["by"], ctx["notes"][0]["kind"]), ("omri", "decision"))
 		self.assertTrue(ctx["notes_omitted"].startswith("3 older notes not sent"))
 
+	def test_with_ticket_keeps_inlined_chars(self):  # FB-7 review: the notes count once overwrote the doc budget left
+		inl = lambda c: sum(len(d["content"]) for d in c["docs"] if "content" in d)  # wrappers included: same docs -> same sum
+		plain = kn.context(self.s, "CMB-1")
+		self.assertEqual(kn.context(self.s, "CMB-1", with_ticket=True)["inlined_chars"], plain["inlined_chars"])
+		self.assertLess(plain["inlined_chars"], kn.BUDGET)  # the bug reported the whole budget
+		for i in range(9):  # enough notes that some are omitted
+			self.s.add_note("CMB-1", "backend-1", f"step {i} " + "x" * 500)
+		ctx = kn.context(self.s, "CMB-1", with_ticket=True)
+		self.assertIn("notes_omitted", ctx)
+		self.assertEqual((ctx["inlined_chars"], inl(ctx)), (plain["inlined_chars"], inl(plain)))
+
+	def test_dedupe_inlined_chars_and_sections(self):  # FB-7 review: what is left = the text still sent; path#heading = its own doc
+		inl = lambda c: sum(len(d["content"]) for d in c["docs"] if "content" in d)
+		self.s.create({"title": "riposte", "pillar": "COMBAT"}, tid="CMB-2")
+		a, b = kn.context(self.s, "CMB-1", with_ticket=True), kn.context(self.s, "CMB-2", with_ticket=True)
+		got = kn.dedupe_contexts([a, b])
+		self.assertTrue(any(d.get("sent") == "above" for d in got[1]["docs"]))
+		self.assertEqual(b["inlined_chars"] - got[1]["inlined_chars"], inl(b) - inl(got[1]))  # drops exactly the text not sent
+		self.assertEqual(got[1]["inlined_chars"], inl(got[1]))  # CMB-2 has board docs only (raw, unwrapped): all sent above -> 0
+		doc = lambda tid, sec, text: {"path": "docs/x.md", "section": sec, "trust": "trusted", "source": "board", "content": text}
+		a = {"ticket": "A", "inlined_chars": 6, "docs": [doc("A", "One", "one...")]}
+		b = {"ticket": "B", "inlined_chars": 12, "docs": [doc("B", "Two", "two...")] + [doc("B", "One", "one...")]}
+		got = kn.dedupe_contexts([a, b])
+		self.assertEqual(got[1]["docs"][0]["content"], "two...")  # another section of the same file: still sent
+		self.assertEqual((got[1]["docs"][1].get("sent"), got[1]["inlined_chars"]), ("above", 6))
+
 	def test_claim_context_does_not_repeat_body_or_notes(self):  # FB-7: the claim reply carries them already
 		self.s.update("CMB-1", {"body": "the body"})
 		self.s.add_note("CMB-1", "omri", "a note")

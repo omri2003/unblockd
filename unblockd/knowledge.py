@@ -820,12 +820,12 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True, wit
 	out = {"ticket": tid}
 	if with_ticket:  # ticket text: untrusted, like guidelines; from the same store.get, so no extra read
 		pos = {id(n): i for i, n in enumerate(t.get("notes", []), 1)}  # note numbers as reply_to / supersedes count them
-		kept, left = store.lean_notes(t.get("notes", []))
+		kept, dropped = store.lean_notes(t.get("notes", []))  # not `left`: that is the doc budget inlined_chars reads
 		out |= {"title": t["title"], "body": wrap(t["body"], f"ticket {tid} body") if t.get("body") else "",
 		        "notes": [{"by": n.get("by", ""), "at": n.get("at", ""), "kind": n.get("kind", "note"),
 		                   "text": wrap(n.get("text", ""), f"ticket {tid} note {pos[id(n)]}")} for n in kept]}
-		if left:
-			out["notes_omitted"] = f"{left} older notes not sent (none of them pinned): get_ticket shows every note"
+		if dropped:
+			out["notes_omitted"] = f"{dropped} older notes not sent (none of them pinned): get_ticket shows every note"
 	out["done_when"] = t.get("done_when", [])
 	if (gl := t.get("guidelines")):  # how to work it (AI-52): ticket text, so fenced like a ticket doc; never trusted
 		out["guidelines"] = wrap("\n".join(f"- {g}" for g in gl), f"ticket {tid} guidelines")
@@ -882,11 +882,12 @@ def dedupe_contexts(ctxs: list[dict]) -> list[dict]:
 		for d in c["docs"]:
 			if d.get("trust") != "trusted" or "content" not in d:
 				continue
-			if d["path"] not in first:
-				first[d["path"]] = c["ticket"]
+			key = (d["path"], d.get("section"))  # path#heading entries: another section of the same file is another doc
+			if key not in first:
+				first[key] = c["ticket"]
 				continue
 			c["inlined_chars"] -= len(d.pop("content"))
-			d["sent"], d["first"] = "above", first[d["path"]]
+			d["sent"], d["first"] = "above", first[key]
 		out.append(c)
 	return out
 

@@ -113,6 +113,7 @@ def run_tool(boards: bd.Boards, default_board: str | None, name: str, args: dict
 		plan["unrouted"] = [_short(t) for t in plan["unrouted"]]
 		return plan
 	if name == "get_context":
+		# with_ticket stays False on purpose (FB-7): the chat has get_ticket for body and notes, so they would cost its budget twice
 		return kn.context(store, str(args.get("id", "")), budget=15_000)
 	if name == "read_doc":
 		if args.get("paths"):
