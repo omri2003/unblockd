@@ -24,6 +24,7 @@ Docs agents load every session (AGENTS.md, WORK_LOOP.md, board / profile docs, l
 - A model-native term over a paragraph, only when a strong model reliably knows it: idempotent, debounce, FLIP, fail-closed, invariant, memoize, fan-out, TOCTOU, steelman, premortem. Project terms (worker-shaped, principal, front door) are defined once.
 - Symbols for relations: `→` leads to, `=` is, `+` and, `|` or.
 - `key: value` lines, lists and tables over prose; sub-bullets for a long bullet (Claims split into lock, complete, principal, lease...).
+- docs/reference.md and docs/internals.md: no line over 1,500 characters outside code fences and tables (tests/test_tool_docs.py `WALL_MAX`). Split a longer one into bullets or a table under the same heading (a renamed heading breaks `path#heading` docs entries).
 - Front-door lists in one fixed order: MCP, CLI, REST, `Remote`.
 
 ## Shape

@@ -1,5 +1,6 @@
 """API-14: errors agents trip on. One error lists every refused field with its rule (no echo of the input), LIMITS match the
-validators, add_note takes "progress", tickets carry each blocker's status, board_info has the limits."""
+validators, add_note takes "progress", tickets carry each blocker's status, board_info has the limits. DOCS-38: no wall of text
+in the long docs agents read."""
 import json
 import tempfile
 import unittest
@@ -7,6 +8,12 @@ from pathlib import Path
 
 from unblockd import store as st
 from unblockd.store import Store, TicketError
+
+ROOT = Path(__file__).resolve().parent.parent
+# docs/writing-for-agents.md: "lists and tables over prose; sub-bullets for a long bullet". A line longer than this is a
+# wall of text: split it into bullets under the same heading (headings stay, so path#heading sections still resolve).
+WALL_MAX = 1500
+WALL_DOCS = ("docs/reference.md", "docs/internals.md")
 
 
 class ToolDocsTest(unittest.TestCase):
@@ -82,6 +89,25 @@ class ToolDocsTest(unittest.TestCase):
 		finally:
 			mcp_server.BOARDS = old
 		self.assertEqual(info["limits"]["fields"]["done_when"], {"items": 20, "chars": 200})
+
+
+class DocsShapeTest(unittest.TestCase):
+	def test_no_wall_of_text(self):
+		walls = []
+		for rel in WALL_DOCS:
+			fence = None
+			for n, line in enumerate((ROOT / rel).read_text(encoding="utf-8").splitlines(), 1):
+				head = line.lstrip()
+				if fence:
+					if head.startswith(fence):
+						fence = None
+					continue
+				if head.startswith(("```", "~~~")):
+					fence = head[:3]
+					continue
+				if not head.startswith("|") and len(line) > WALL_MAX:
+					walls.append(f"{rel}:{n} ({len(line)} chars)")
+		self.assertEqual(walls, [], f"lines over {WALL_MAX} chars: split each into bullets or a table under the same heading")
 
 
 if __name__ == "__main__":
