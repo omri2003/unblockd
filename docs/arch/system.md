@@ -9,4 +9,4 @@ unblockd's own data, separate from every board: organisations, named connectors 
 - [SQL](sql.md) — the system database uses the SQL connector's connection class `sql._Conn` (system.py:112-116), so SQLite WAL and Postgres behave the same as for boards
 - [upgrade](upgrade.md) — schema `STEPS` (system.py:38-48) are applied by `upgrade.sql(c, "us_meta", ...)` on first connection (system.py:136-138); never edit a released step
 - [connectors](connectors.md) — `add_connector` and `add_board` validate locations with `is_db` / `split` and word errors with `describe`, so a password never reaches a message (system.py:245-257, 285-300); `connector_url` puts the decrypted password back only for connecting (system.py:175-186)
-- [s3](s3.md) — `add_connector` parses an `s3://` URL with `s3.Bucket` so a missing host, bucket or key id is refused when added (system.py:252-254)
+- [s3](s3.md) — `add_connector` tells a bucket by `s3.is_s3` and parses it with `s3.Bucket`, so a missing host, bucket or key id is refused when added; a refused URL is shown through `s3.redact` (system.py:252-257)

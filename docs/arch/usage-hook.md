@@ -6,4 +6,4 @@ Token usage for `complete(usage=)`, summed from a Claude Code transcript (a mode
 
 ## Connections
 - [CLI](cli.md) — the hook reads the live claim through `cli.Remote` when `UNBLOCKD_URL` is set (usage.py:106-116); `usage-from-transcript` calls `summarize` and prints the JSON `complete --usage` takes (cli.py:99-111); the CLI form of complete is recognised by its words, so the `complete ID` argument order is a contract (usage.py:87-103)
-- [store](store.md) — without `UNBLOCKD_URL` the claim is read with `store.Store(board)` (usage.py:111); `summarize` returns exactly `store.USAGE_KEYS` (usage.py:76-84, store.py:195), which complete validates before anything changes (store.py:3882-3889)
+- [store](store.md) — without `UNBLOCKD_URL` the claim is read with `store.Store(board)` (usage.py:113); `summarize` returns only keys in `store.USAGE_KEYS`, `model` only when a model ran (usage.py:73-84, store.py:195), which complete validates before anything changes (store.py:3882-3889)

@@ -280,6 +280,17 @@ class RepoArchTest(unittest.TestCase):
 		if alone := sorted(set(notes) - linked):
 			self.fail(f"docs/arch notes with no Connections edge in or out: {', '.join(alone)}: add a `- [name](name.md) — contract` line")
 
+	def test_map_shows_no_problems(self):
+		"""What the Map would flag on this repo's notes: an edge with no contract text, a `paths` glob that matches no file, a link to no note."""
+		with tempfile.TemporaryDirectory() as d:
+			s = Store(Path(d) / "tickets")
+			with mock.patch.object(s.backend, "project_root", return_value=REPO):
+				v = kn.architecture(s)
+		self.assertEqual(v["folder"], "docs/arch")
+		self.assertGreater(len(v["components"]), 20)
+		p = v["problems"]
+		self.assertEqual({k: p[k] for k in ("no_contract", "dead_paths", "broken_links")}, {"no_contract": [], "dead_paths": [], "broken_links": []})
+
 
 def _drift():
 	"""scripts/arch_drift.py, loaded the way CI runs it (a script, not a package module)."""
