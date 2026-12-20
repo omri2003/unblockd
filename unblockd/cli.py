@@ -457,7 +457,7 @@ def main(argv: list[str] | None = None) -> int:
 	cp.add_argument("--handoff", help="what tickets waiting on this one must know")
 	cp.add_argument("--touched", action="append", help="a path you really edited (repeatable): ones outside the ticket's touches, or in another doing ticket's, are warned about")
 	cp.add_argument("--closes", action="append", help="another open ticket this work also finished: it goes to done under this one (repeatable; all or nothing)")
-	cp.add_argument("--usage", help="JSON {input, output, cache_read?, cache_write?, model?, source, from?, to?}: token counters MEASURED by a hook, orchestrator or person (usage-from-transcript prints one); never estimate")
+	cp.add_argument("--usage", help="JSON {input, output, cache_read?, cache_write?, model?, source, from?, to?, opened?, opened_bash?}: token counters MEASURED by a hook, orchestrator or person (usage-from-transcript prints one); never estimate")
 	cp.add_argument("--worked-minutes", type=int, help="how long the work took, when the claim also covered waiting (default: from your first heartbeat)")
 	cp.add_argument("--test", action="append", help="evidence: a command and its last line, e.g. 'python -m unittest -> OK' (repeatable)")
 	cp.add_argument("--image", action="append", help="evidence: a screenshot path (repeatable)")

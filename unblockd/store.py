@@ -193,7 +193,8 @@ FIELDS = {
 
 RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified", "evidence"}  # evidence = before / after image pairs (AI-72)  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
 CLOSES_MAX = 20  # tickets one complete(closes=) may close (AI-57)
-USAGE_KEYS = {"input", "output", "cache_read", "cache_write", "model", "source", "from", "to"}  # complete(usage=) (AI-65)
+USAGE_KEYS = {"input", "output", "cache_read", "cache_write", "model", "source", "from", "to", "opened", "opened_bash"}  # complete(usage=) (AI-65, AI-107)
+OPENED_MAX, OPENED_CHARS = 30, 3000  # usage.opened / opened_bash: docs read during the claim (AI-107), each list and all paths together
 USAGE_COUNTERS = ("input", "output", "cache_read", "cache_write")
 EVIDENCE_EXEMPT = "no-evidence"  # the tag that exempts a ticket when require_evidence is true (CORE-23)
 FOLLOWUP_KEYS = {"title", "done_when", "blocked_by", "body", "priority", "touches"}  # what complete(followup=) takes; the rest is copied (AI-60)
@@ -3577,7 +3578,7 @@ class Store:
 		complete too). result.closes lists them, each one's result.under = this id.
 		touched = the paths the work really edited (CORE-47): stored as result.touched; the ones outside the ticket's touches as
 		result.outside, and the reply warns about them and about any other doing ticket whose touches meet one of them.
-		usage = {input, output, cache_read?, cache_write?, model?, source, from?, to?} (AI-65): token counters MEASURED outside the model
+		usage = {input, output, cache_read?, cache_write?, model?, source, from?, to?, opened?, opened_bash?} (AI-65, AI-107: docs read): token counters MEASURED outside the model
 		(a Claude Code hook summing the transcript, an orchestrator, a person), stored as result.usage; a worker never guesses it.
 		tests = ["<command> -> <its last line>"], images = [screenshot paths], not_verified = [what was not checked] (CORE-23): stored in
 		`result` when given; required on a board with require_evidence (tests or images, and not_verified, [] allowed).
@@ -3924,10 +3925,21 @@ def _check_result_input(op: str, summary, files, refs, handoff) -> None:
 		raise TicketError("handoff must be text up to 2000 chars: what the tickets that wait on this one need to know")
 
 
+def opened_path(x: str) -> str:
+	"""One usage.opened path, cleaned (forward slashes, no ./), or TicketError: the usage hook calls it too, so the hook never
+	sends a path complete would refuse (AI-107)."""
+	x = x.strip().replace("\\", "/")
+	while x.startswith("./"):
+		x = x[2:]
+	if not x or x.startswith("/") or ":" in x or "\n" in x or "'" in x or ".." in x.split("/"):
+		raise TicketError("is not a repo-relative path: no leading /, drive letter, colon, quote or ..")
+	return x
+
+
 def _check_usage(u) -> dict:
 	"""complete(usage=), checked before anything changes (AI-65): counters are ints >= 0 (input and output required), source says who
 	measured them, from / to = the window summed (UTC ISO). Returns the cleaned dict, absent keys left out."""
-	how = "usage = {input, output, cache_read?, cache_write?, model?, source, from?, to?}: counters measured outside the model (hook, orchestrator, person); leave it out rather than estimate"
+	how = "usage = {input, output, cache_read?, cache_write?, model?, source, from?, to?, opened?, opened_bash?}: counters measured outside the model (hook, orchestrator, person); leave it out rather than estimate"
 	if not isinstance(u, dict):
 		raise TicketError(f"usage must be an object: {how}")
 	if bad := sorted(set(u) - USAGE_KEYS):
@@ -3958,6 +3970,23 @@ def _check_usage(u) -> dict:
 			except ValueError:
 				raise TicketError(f"usage.{k} must be a UTC ISO time, e.g. 2026-11-22T10:00:00Z")
 			out[k] = str(v)
+	chars = 0
+	for k in ("opened", "opened_bash"):  # AI-107: repo-relative doc paths the harness saw the worker read
+		if (v := u.get(k)) is None:
+			continue
+		if not isinstance(v, list) or len(v) > OPENED_MAX or not all(isinstance(x, str) for x in v):
+			raise TicketError(f"usage.{k} must be a list of up to {OPENED_MAX} repo-relative paths")
+		clean = []
+		for i, x in enumerate(v):
+			try:
+				clean.append(opened_path(x))
+			except TicketError as e:
+				raise TicketError(f"usage.{k}[{i}] {e}") from None
+		chars += sum(map(len, clean))
+		if clean:
+			out[k] = clean
+	if chars > OPENED_CHARS:
+		raise TicketError(f"usage.opened and opened_bash are {chars} chars together, the limit is {OPENED_CHARS}: keep the first ones")
 	if "from" in out and "to" in out and _ts(out["from"]) > _ts(out["to"]):
 		raise TicketError("usage.from is after usage.to: the window summed runs from the claim to the complete")
 	return out

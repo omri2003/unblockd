@@ -1780,7 +1780,7 @@ def _expand_kept(store, entry: str, base: Path | None) -> list:
 
 def graph(store) -> dict:
 	"""Who reads what, without inlining anything: every open ticket -> the docs context() would give it.
-	{tickets, docs, reads: [{ticket, doc, via, from}], links: [{from, to}], rules, budget, no_docs, broken, hubs, orphans}.
+	{tickets, docs, reads: [{ticket, doc, via, from}], links: [{from, to}], rules, budget, no_docs, broken, hubs, orphans, opened}.
 	- `via` = board | tag | profile | component | ticket | file (component = a note from the Map, `from` = its key) (first source wins per ticket, like context()'s dedupe; tag = docs_by_tag);
 	  `from` = which tag or profile (null for the others).
 	- `rules` = [{via: board|tag|profile, from, docs, tickets}]: each rule in unblockd.json that sends docs, everything it sends (expanded,
@@ -1793,6 +1793,8 @@ def graph(store) -> dict:
 	- `broken` = [{path, error, via, tickets}]: refs that are missing / outside the project / not text / too big. An image (IMAGE_EXT) is not
 	  broken: it is a doc node with `image: true` and its size, sent to agents as a path.
 	- `hubs` = the HUBS most-read docs (>= 2 tickets), board-wide docs excluded (everyone reads those by design).
+	- `opened` (AI-107) = {tickets: how many tickets (done ones too) carry result.usage.opened, docs: {path: how many of those
+	  opened it}}: what workers read, from the usage hook, not what they were sent. A share is docs[path] / tickets, never / all tickets.
 	- `suggest` = {ticket: [{path, size, score, why, too_big?, outline?}]} for `no_docs` tickets: docs that name what the ticket touches (suggest()).
 	- skills (UI-77): read `via: skill` (`from` = board | profile | ticket, `skill` = name), node `kind: skill` + `skill` + size (stat only:
 	  never read, never inlined, outside the budget), rules `{via: skill, source: board|profile, from: profile name|null, docs, tickets}`;
@@ -1847,8 +1849,12 @@ def graph(store) -> dict:
 			cache[entry] = _expand_kept(store, entry, base)
 		return cache[entry]
 
-	everyone = store.list()
+	everyone, measured, opened = store.list(), 0, {}
 	for t in everyone:
+		if isinstance(op := (((t.get("result") or {}).get("usage") or {}).get("opened")), list):  # AI-107: what the hook saw read
+			measured += 1
+			for rel in {x for x in op if isinstance(x, str)}:  # a hand-edited ticket may hold anything
+				opened[rel] = opened.get(rel, 0) + 1
 		if t["status"] == "done":
 			continue
 		tickets.append({k: t.get(k) for k in ("id", "title", "pillar", "agent", "priority")} | {"status": t["effective_status"]})
@@ -1943,4 +1949,5 @@ def graph(store) -> dict:
 	return {"tickets": tickets, "docs": sorted(docs.values(), key=lambda d: d["path"]), "reads": reads, "links": links, "rules": rules,
 	        "budget": budget, "no_docs": no_docs, "broken": broken, "suggest": suggest(store, no_docs, opn, rules, budget),
 	        "hubs": [{"path": d["path"], "readers": d["readers"]} for d in hubs],
-	        "orphans": sorted(r for r, d in docs.items() if d.get("linked_only"))}
+	        "orphans": sorted(r for r, d in docs.items() if d.get("linked_only")),
+	        "opened": {"tickets": measured, "docs": dict(sorted(opened.items(), key=lambda kv: (-kv[1], kv[0])))}}

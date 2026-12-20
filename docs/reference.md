@@ -224,7 +224,7 @@ complete(id, agent, summary)   or   release(id, agent, reason)
   orphaned, or work on a branch) whose touches meet one of them. Never refused. `files` alone is not checked. A claim reply carries
   `overlapping` [{id, title, agent (live claim's, or null), files, branch}] = the other doing tickets whose touches meet the claimed
   one's (with no live claim in the way, or on another branch, the claim is allowed; this says who else is in those files).
-- **Token usage** (AI-65): `complete(..., usage={input, output, cache_read?, cache_write?, model?, source, from?, to?})` (MCP arg, CLI
+- **Token usage** (AI-65): `complete(..., usage={input, output, cache_read?, cache_write?, model?, source, from?, to?, opened?, opened_bash?})` (MCP arg, CLI
   `--usage '<json>'`, REST body key, `Remote.complete(usage=)`) stores token counters as `result.usage`, written only by that
   complete (heartbeats never touch the ticket file). Counters are whole numbers >= 0 (`input` and `output` required; `cache_read` /
   `cache_write` = prompt-cache reads and writes, kept apart because a cache read costs about a tenth of fresh input), `source` says who
@@ -253,6 +253,18 @@ complete(id, agent, summary)   or   release(id, agent, reason)
   --transcript SESSION.jsonl [--since ISO] [--until ISO]` prints the same JSON for any Claude Code-shaped transcript; otherwise pass
   `--usage` with your own measured counters and your own `source`. Not verified against a live Claude Code session: whether
   `updatedInput` is applied when the hook sets no `permissionDecision` (the hook leaves permissions to your normal flow).
+
+  **Docs the worker read** (AI-107): the hook also adds `opened`, the `.md` / `.txt` files the claim's tool calls read (Read, Grep on
+  one file, unblockd `read_doc`), and `opened_bash`, doc paths in the parts of a Bash or PowerShell command that print or search a
+  file (`cat`, `sed -n`, `head`, `tail`, `grep`, `rg`, `diff`, `Get-Content`, `Select-String` ...; heredoc bodies, `sed -i`, `echo`
+  and git commands are not reads; a command over 20,000 chars is not scanned): lower confidence, kept apart. Both are repo-relative
+  to the project holding the hook's `cwd` (the nearest folder with `.git`, else the `cwd` itself), first read
+  first, at most 30 each and 3,000 chars together. Left out: paths that are not a file in the project, docs outside it, paths
+  complete would refuse (a colon, a quote, `..`), docs the claim edits or writes with a tool, and docs under
+  the ticket's `touches` or in the complete's `files`: those are the work, not what was read to do it. `GET /knowledge` (MCP
+  `knowledge_graph`) then reports `opened` = {tickets: how many tickets carry `usage.opened`, docs: {path: how many of them opened
+  it}}. Divide by `tickets`, never by the whole board: a ticket completed without the hook says nothing. What it cannot see: a doc
+  that `context()` inlined was read without a tool call, so `opened` undercounts docs that were sent in full.
 - **Release outcome and work time** (AI-40): `release(..., outcome=stuck|failed_check|handoff)` (MCP arg, CLI `--outcome`, REST body
   key, `Remote.release`) is logged on the `release` event; a `handoff` is not a failed attempt (`previous_attempts`, the 3-failures
   stuck rule leave it out; the others carry `release_outcome`). `complete(..., worked_minutes=N)` (CLI `--worked-minutes`) logs how
@@ -424,7 +436,7 @@ alone). The work loop uses it for every context doc without content and every sk
 - **Skills** (from the `skills` registry: `use_skills`, `agents[].skills`, a ticket's own) have one band of their own, last, with a diamond marker: each skill's file, name, size in tokens and readers, and "not inlined".
   - The agent harness loads a skill itself (it is a folder with its own files and scripts), so a worker gets only its name and path, never its text, and it never counts against `context_budget` or shows as too big; a ticket's preview lists its skills under **Skills**, below its docs and outside the budget bar.
   - A skill file that went missing shows as a broken reference.
-- Same data: `GET /knowledge` (each read's `from` = the tag or profile; a skill is a read with `via: skill`, `from` = board, profile or ticket, and `skill` = its name, a doc node with `kind: skill`, and a `rules` entry `{via: skill, source, from}` per board / profile that names skills; `rules`, `budget`, `suggest` = {ticket: [{path, size, score, why: [{touch, kind: path|file|folder, name, where: heading|link|text, count}], too_big?, outline?, sections? (the anchors of the sections naming the files), weak?}]}), MCP `knowledge_graph`; the preview is `GET tickets/<id>/context?content=0` (each doc's `sent`: full, too_big, budget or error; `fits_budget` when one did not fit).
+- Same data: `GET /knowledge` (`opened` = docs workers read, from the usage hook, above; each read's `from` = the tag or profile; a skill is a read with `via: skill`, `from` = board, profile or ticket, and `skill` = its name, a doc node with `kind: skill`, and a `rules` entry `{via: skill, source, from}` per board / profile that names skills; `rules`, `budget`, `suggest` = {ticket: [{path, size, score, why: [{touch, kind: path|file|folder, name, where: heading|link|text, count}], too_big?, outline?, sections? (the anchors of the sections naming the files), weak?}]}), MCP `knowledge_graph`; the preview is `GET tickets/<id>/context?content=0` (each doc's `sent`: full, too_big, budget or error; `fits_budget` when one did not fit).
 
 **Map view** (header switch, or `m`): the architecture notes as a diagram. On by default (`architecture: "docs/arch"`, used when that folder exists); with no notes yet it shows **Add your first component**.
 - Components are cards with their open tickets by state (doing, ready, pending, review); darker = more open work, amber outline = being worked on, a red dot = a problem (a `paths` glob that matches no file, a broken link, an edge with no contract).
