@@ -1,6 +1,6 @@
 """Score the docs a claim sends against the docs workers went on to open (a replay, not a live run).
 
-python scripts/docs_eval.py --dir tickets --truth opened.json [--budget N] [--seed N] [--board-repo PATH] [--json]
+python scripts/docs_eval.py --dir tickets --truth opened.json [--repo PATH] [--budget N] [--seed N] [--board-repo PATH] [--json]
 
 --truth: {"claims": [{"ticket": "CORE-12", "ts": "<claim time, ISO>", "ended_by": "complete/release" | "next claim" | ...,
 "needs": [{"path": "docs/reference.md", "how": "read", "kind": "edit", "sections": ["api"]}]}]}. Repo-relative paths a
@@ -12,9 +12,11 @@ caller: transcripts are private and stay out of this repo.
 
 --dir is copied to a temp folder outside any git checkout and replayed there (claims expire on read, and a board inside a
 linked git worktree shares the main checkout's runtime folder: a replay in place could write the real board's claims);
-repo docs are still read from this repo. For each claim whose ticket still exists, knowledge.context() is run on the board
+repo docs are read from --repo (default: this repo; a --dir outside it is refused unless --repo names the repo it belongs to).
+For each claim whose ticket still exists, knowledge.context() is run on the board
 as it is NOW (the code and config being scored; --board-repo: the board as it was at the claim's `ts`, from that board
-repo's git history, rows tagged board: at_claim | now) and compared with what was opened. A path counts only when git
+repo's git history, rows tagged board: at_claim | now; a historic config today's rules refuse is replayed "now" and counted
+in board.config_refused) and compared with what was opened. A path counts only when git
 tracks it (scratch files are not docs; needs_untracked counts the ones dropped).
 - full: sent whole with its text, or a section of it holding a truth section, or preloaded: CLAUDE.md, CLAUDE.local.md,
   .claude/CLAUDE.md and their @imports (4 hops, outside code, as Claude Code loads them)
@@ -100,8 +102,9 @@ def indexed(pre: dict[str, str], known: set[str]) -> set[str]:
 
 
 def tracked(root: Path) -> set[str]:
-	r = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True, timeout=30, check=True)
-	return set(r.stdout.split())
+	"""Repo-relative paths git tracks. -z: NUL-separated and unquoted, so a path with a space or a non-ASCII name stays whole."""
+	r = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, text=True, encoding="utf-8", timeout=30, check=True)
+	return {p for p in r.stdout.split("\0") if p}
 
 
 def needs_of(c: dict) -> list[dict]:
@@ -309,8 +312,9 @@ def _cost(rows, preloaded_chars: int) -> dict:
 	        "resent_mean": round(sum(r["resent"] for r in rows) / len(rows)) if rows else 0}
 
 
-def open_board(d: Path, root: Path = ROOT):
-	"""A Store on the board folder `d` (a copy: open_copy, or a snapshot), reading repo docs from `root`. Refuses a folder
+def open_board(d: Path, root: Path = ROOT, name: str | None = None):
+	"""A Store on the board folder `d` (a copy: open_copy, or a snapshot), reading repo docs from `root`; `name` = the board
+	folder's name in that repo (default d's own), so skill paths are checked against <root>/<name>. Refuses a folder
 	whose runtime state lives elsewhere (inside a linked git worktree it is the main checkout's: a replay there would sweep
 	and write the real board's claims)."""
 	from unblockd import store as store_mod
@@ -326,7 +330,7 @@ def open_board(d: Path, root: Path = ROOT):
 		raise SystemExit(f"docs_eval: {d} keeps its runtime state in {b.rt} (a linked git worktree shares the main checkout's): "
 		                 "replay a copy outside any git checkout (open_copy)")
 	check = store_mod._check_caps  # the board's skill paths are checked against the repo, not the temp folder
-	store_mod._check_caps = lambda cfg, _dir: check(cfg, root / "tickets")
+	store_mod._check_caps = lambda cfg, _dir: check(cfg, root / (name or Path(d).name))
 	try:
 		with contextlib.redirect_stderr(io.StringIO()):
 			return Store(backend=b)
@@ -335,17 +339,20 @@ def open_board(d: Path, root: Path = ROOT):
 
 
 def open_copy(src: Path, tmp: Path, root: Path = ROOT):
-	"""Copy the board folder `src` to <tmp>/tickets (no .git, no runtime state) and open it there: open_board."""
-	d = Path(tmp) / "tickets"
+	"""Copy the board folder `src` to <tmp>/<its name> (no .git, no runtime state) and open it there: open_board."""
+	d = Path(tmp) / Path(src).resolve().name
 	shutil.copytree(src, d, ignore=shutil.ignore_patterns(".git", ".unblockd"))
 	return open_board(d, root)
 
 
-def boards_at(board_repo: Path, current, tmp: Path, root: Path = ROOT):
+def boards_at(board_repo: Path, current, tmp: Path, root: Path = ROOT, name: str = "tickets"):
 	"""store_for(claim) -> (store, tag): the board at the last commit of `board_repo` before the claim's ts (repo docs still
-	as they are now), "at_claim"; the current board, "now", when the claim has no ts or that board lacks the ticket. Counts in
-	store_for.stats."""
-	stores, stats = {}, {"at_claim": 0, "fallback_now": 0}
+	as they are now), "at_claim"; the current board, "now", when the claim has no ts or that board lacks the ticket
+	(fallback_now), or when today's rules refuse that commit's config (config_refused: an old board may hold a setting a
+	later release tightened; one bad commit must not end the whole replay). `name` = the board folder's name in `root`.
+	Counts in store_for.stats."""
+	from unblockd.errors import TicketError
+	stores, stats = {}, {"at_claim": 0, "fallback_now": 0, "config_refused": 0}
 
 	def store_for(c):
 		ts = c.get("ts")
@@ -355,13 +362,19 @@ def boards_at(board_repo: Path, current, tmp: Path, root: Path = ROOT):
 			stats["fallback_now"] += 1
 			return current, "now"
 		if rev not in stores:
-			d = tmp / rev / "tickets"
+			d = tmp / rev / name
 			d.mkdir(parents=True)
 			tar = subprocess.run(["git", "archive", "--format=tar", rev], cwd=board_repo, capture_output=True, check=True).stdout
 			with tarfile.open(fileobj=io.BytesIO(tar)) as tf:
 				tf.extractall(d, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
-			stores[rev] = open_board(d, root)
+			try:
+				stores[rev] = open_board(d, root, name)  # Store() loads and checks the config
+			except TicketError:
+				stores[rev] = None
 		s = stores[rev]
+		if s is None:
+			stats["config_refused"] += 1
+			return current, "now"
 		if not (Path(s.backend.dir) / f"{c['ticket']}.json").is_file():
 			stats["fallback_now"] += 1
 			return current, "now"
@@ -375,18 +388,24 @@ def main(argv=None) -> int:
 	ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
 	ap.add_argument("--dir", default="tickets", help="the board folder; replayed on a temp copy, never in place")
 	ap.add_argument("--truth", required=True)
+	ap.add_argument("--repo", help="the repo whose docs the board's tickets name (default: this repo; needed when --dir is not "
+	                                "<this repo>/<folder>)")
 	ap.add_argument("--budget", type=int)
 	ap.add_argument("--seed", type=int, default=0, help="seed of the random-section control and the bootstrap")
 	ap.add_argument("--board-repo", help="replay each claim on the board as it was at its ts (this git repo's history)")
 	ap.add_argument("--json", action="store_true", help="print every row too")
 	a = ap.parse_args(argv)
+	repo = Path(a.repo).resolve() if a.repo else ROOT
+	if not a.repo and Path(a.dir).resolve().parent != ROOT.resolve():
+		raise SystemExit(f"docs_eval: --dir {a.dir} is not a folder of {ROOT}, whose docs would be scored against it: pass "
+		                 "--repo <the repo that board's tickets belong to>")
 	truth = json.loads(Path(a.truth).read_text(encoding="utf-8"))
 	claims = truth["claims"]
 	with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-		store = open_copy(Path(a.dir), Path(tmp) / "now")
-		store_for = boards_at(Path(a.board_repo), store, Path(tmp) / "at") if a.board_repo else None
+		store = open_copy(Path(a.dir), Path(tmp) / "now", repo)
+		store_for = boards_at(Path(a.board_repo), store, Path(tmp) / "at", repo, Path(a.dir).resolve().name) if a.board_repo else None
 		with contextlib.redirect_stderr(io.StringIO()):
-			out = score(store, claims, ROOT, a.budget, a.seed, store_for=store_for)
+			out = score(store, claims, repo, a.budget, a.seed, store_for=store_for)
 		if store_for:
 			out["board"] = store_for.stats
 	if truth.get("meta"):  # the truth builder's own counts (dropped paths, resolved sections), passed through

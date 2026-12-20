@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from unblockd.errors import TicketError
 from unblockd.store import Store
 
 REPO = Path(__file__).resolve().parent.parent
@@ -170,6 +171,44 @@ class DocsEvalTest(unittest.TestCase):
 			self.assertTrue(x["full"], anchor)
 		self.assertEqual(sec.span("docs/dup.md", "notes"), (3, 6))  # context() cuts the FIRST Notes for #notes
 
+	def test_bootstrap_resamples_tickets_not_needs_and_is_seeded(self):
+		"""ci95 resamples tickets (a ticket's needs move together): 2 tickets of 10 needs, one all hit, one all missed, spans
+		[0, 1]; the same 20 outcomes as 20 one-need tickets (what need-level resampling would see) give a narrow interval."""
+		need = lambda got: {"how": "read", "kind": "consult", "got": got}
+		clustered = [{"ticket": "A", "needs": [need("full")] * 10}, {"ticket": "B", "needs": [need(None)] * 10}]
+		flat = [{"ticket": f"T{i}", "needs": [need("full" if i < 10 else None)]} for i in range(20)]
+		c, f = self.ev._recall(clustered, seed=3)["consult"], self.ev._recall(flat, seed=3)["consult"]
+		self.assertEqual((c["recall"]["full"], f["recall"]["full"]), (0.5, 0.5))
+		self.assertEqual(c["ci95"]["full"], [0.0, 1.0])
+		lo, hi = f["ci95"]["full"]
+		self.assertTrue(0.2 <= lo < 0.5 < hi <= 0.8, (lo, hi))
+		self.assertEqual(self.ev._recall(flat, seed=3)["consult"]["ci95"], f["ci95"])  # same seed, same interval
+		self.assertEqual(self.ev._recall(clustered, seed=3)["consult"]["ci95"], c["ci95"])
+
+	def test_tracked_keeps_paths_with_spaces_and_non_ascii_names(self):
+		for rel in ("docs/my notes.md", "docs/caf\u00e9.md"):
+			(self.repo / rel).write_text("# x\n", encoding="utf-8")
+		subprocess.run(["git", "add", "docs"], cwd=self.repo, check=True)
+		got = self.ev.tracked(self.repo)
+		self.assertTrue({"docs/my notes.md", "docs/caf\u00e9.md", "AGENTS.md", "docs/a.md"} <= got, got)
+		self.assertNotIn("scratch.md", got)
+		self.assertNotIn("docs/my", got)
+
+	def test_skill_paths_are_checked_against_the_real_board_folder_name(self):
+		(self.repo / "tickets" / "s.md").write_text("# s\n", encoding="utf-8")  # a doc in a folder that is NOT the board here
+		board = self.repo / "board"
+		board.mkdir()
+		for t in self.repo.joinpath("tickets").glob("T-*.json"):
+			(board / t.name).write_bytes(t.read_bytes())
+		(board / "s.md").write_text("# s\n", encoding="utf-8")
+		cfg = lambda p: (board / "unblockd.json").write_text(json.dumps({"skills": {"s": {"path": p}}}), encoding="utf-8")
+		cfg("tickets/s.md")
+		s = self.ev.open_copy(board, Path(self.tmp.name) / "c1", self.repo)
+		self.assertEqual(Path(s.backend.dir).name, "board")
+		cfg("board/s.md")  # inside the board folder, which tickets can write to
+		with self.assertRaisesRegex(TicketError, "inside the tickets folder"):
+			self.ev.open_copy(board, Path(self.tmp.name) / "c2", self.repo)
+
 	def test_boards_at_tags_rows_and_restores_check_caps_when_the_store_fails(self):
 		from unblockd import store as store_mod
 		from unblockd.errors import TicketError
@@ -186,14 +225,16 @@ class DocsEvalTest(unittest.TestCase):
 		                           {"ticket": "T-1", "needs": [{"path": "docs/a.md", "how": "read"}]}], self.repo, store_for=sf)
 		self.assertEqual([x["board"] for x in r["rows"]], ["at_claim", "now"])
 		self.assertEqual(r["recall"]["at_claim"]["consult"]["needed"], 1)
-		self.assertEqual(sf.stats, {"at_claim": 1, "fallback_now": 1})
+		self.assertEqual(sf.stats, {"at_claim": 1, "fallback_now": 1, "config_refused": 0})
 		(br / "unblockd.json").write_text(json.dumps({"session_tickets": -1}), encoding="utf-8")
 		git("add", ".")
 		git("commit", "-q", "-m", "bad config")
 		check = store_mod._check_caps
 		sf = self.ev.boards_at(br, self.s, Path(self.tmp.name) / "at2", root=self.repo)
-		with self.assertRaises(TicketError):
-			sf({"ticket": "T-1", "ts": "2090-01-01T00:00:00Z"})
+		# a historic config today's rules refuse: replayed on the board as it is now, counted, never the end of the replay
+		self.assertEqual(sf({"ticket": "T-1", "ts": "2090-01-01T00:00:00Z"}), (self.s, "now"))
+		self.assertEqual(sf({"ticket": "T-2", "ts": "2090-01-02T00:00:00Z"}), (self.s, "now"))  # same commit: not re-opened
+		self.assertEqual(sf.stats, {"at_claim": 0, "fallback_now": 0, "config_refused": 2})
 		self.assertIs(store_mod._check_caps, check)
 
 	def test_main_replays_a_copy_never_a_linked_worktree_board_in_place(self):
@@ -218,10 +259,13 @@ class DocsEvalTest(unittest.TestCase):
 		truth.write_text(json.dumps({"claims": [{"ticket": "T-1", "needs": [{"path": "README.md", "how": "read"}]}]}), encoding="utf-8")
 		buf = io.StringIO()
 		with contextlib.redirect_stdout(buf):
-			self.assertEqual(self.ev.main(["--dir", str(wt / "tickets"), "--truth", str(truth)]), 0)
+			self.assertEqual(self.ev.main(["--dir", str(wt / "tickets"), "--truth", str(truth), "--repo", str(self.repo)]), 0)
 		self.assertEqual(json.loads(buf.getvalue())["claims"], 1)
 		self.assertEqual(stamp(), before)
 		self.assertFalse((wt / "tickets" / ".unblockd").exists())
+		with self.assertRaises(SystemExit) as e:  # a board of another repo scored against this repo's docs: refused
+			self.ev.main(["--dir", str(wt / "tickets"), "--truth", str(truth)])
+		self.assertIn("--repo", str(e.exception))
 
 
 if __name__ == "__main__":
