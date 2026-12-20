@@ -308,6 +308,13 @@ class KnowledgeTest(unittest.TestCase):
 		self.assertEqual(s.update_board({"docs_preloaded": ["AGENTS.md"]}, by="omri")["settings"]["docs_preloaded"], ["AGENTS.md"])
 		self.assertEqual(kn.context(s, "CMB-1")["docs"][0]["sent"], "preloaded")
 
+	def test_docs_preloaded_folder_still_loads_the_board(self):  # AI-100: a folder is not refused (no disk check), it matches nothing
+		(self.repo / "docs").mkdir(exist_ok=True)
+		s = self._preload(["docs"])
+		self.assertEqual(s.config["docs_preloaded"], ["docs"])
+		self.assertEqual(s.get("CMB-1")["id"], "CMB-1")
+		self.assertNotIn("preloaded", [d["sent"] for d in kn.context(s, "CMB-1")["docs"]])
+
 	def test_complete_stores_a_result_and_dependents_get_it_as_upstream(self):
 		self.s.create({"title": "riposte", "pillar": "COMBAT", "blocked_by": ["CMB-1"]}, tid="CMB-2")
 		self.s.create({"title": "unrelated", "pillar": "COMBAT", "blocked_by": ["CMB-1"]}, tid="CMB-3")

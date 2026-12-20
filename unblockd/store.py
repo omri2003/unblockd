@@ -493,7 +493,7 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 	dp = cfg["docs_preloaded"]
 	if not (isinstance(dp, list) and len(dp) <= PRELOADED_MAX and all(isinstance(x, str) and _preloaded_path(x) for x in dp)):
 		raise TicketError(f"{CONFIG_FILE}: docs_preloaded is a list of up to {PRELOADED_MAX} repo paths of whole docs your workers' harness already loads, "
-		                  "e.g. [\"AGENTS.md\"] when CLAUDE.md says @AGENTS.md: one file each, relative to the repo (no folder or trailing /, "
+		                  "e.g. [\"AGENTS.md\"] when CLAUDE.md says @AGENTS.md: single files, relative to the repo (a folder matches nothing; no trailing /, "
 		                  f"no glob * ? [, no leading / or drive letter, no .., no #section, up to {PRELOADED_PATH_MAX} characters each)")
 	dbt = cfg["docs_by_tag"]
 	if not isinstance(dbt, dict):
