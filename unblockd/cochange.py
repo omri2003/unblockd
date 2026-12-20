@@ -2,7 +2,8 @@
 
 For each file F: P(big doc D changes | F changes) over the commits that touched F. A ticket's files (its touches, matched
 against the files git tracks, and its result's files) then name the docs it will probably have to update, each with the
-sections most likely affected. context() lists them as `update`: pointers, never text.
+sections most likely affected. context() lists them as `update`: pointers, never text. A ticket with no touches uses the
+files its own text names instead (text_files: tracked files only, never folders, at most TEXT_MAX).
 
 The model is built once per HEAD (one `git log` and one `git ls-tree`) and kept in memory, a failed build too (retried only
 when HEAD moves); HEAD itself is asked at most once per HEAD_TTL seconds per project folder. No git, no commits, or a database
@@ -28,6 +29,7 @@ HEAD_TTL = 30.0          # seconds one `git rev-parse HEAD` answer is reused per
 UPDATE_MAX = 5           # docs listed per ticket
 NAMED_MAX = 2            # of those, docs the ticket itself names (touches, result files): the rest stay for co-change docs
 SECTIONS = 3             # section anchors per doc
+TEXT_MAX = 3             # files a ticket with no touches names in its text (title, done_when, body), used as its files here
 GIT_TIMEOUT = 30
 RETRY_S = 600.0          # a failed build (git log timed out on a cold disk) is tried again after this long, even if HEAD stands still
 
@@ -173,6 +175,35 @@ def files_of(t: dict, m: dict) -> tuple[list[str], list[str]]:
 	return list(out), [f for f in dict.fromkeys(res) if f in m["have"]]
 
 
+def text_files(t: dict, m: dict) -> list[str]:
+	"""Files a ticket's text names, for a ticket with no touches: tokens of its title, done_when and body (in that order, so the
+	short fields lead), each a tracked file (`unblockd/store.py`) or a bare file name only one tracked file has (`store.py`), as
+	knowledge.touch_suggestions reads them; folders and globs are left out (a folder would tie in every file under it). Matched
+	against model `m` (git's tracked files at HEAD), so no repo walk; at most TEXT_MAX, in order of first mention."""
+	from .knowledge import PATH_TOKEN  # noqa: PLC0415  one token rule with suggested_touches (CORE-78)
+	if (names := m.get("names")) is None:  # file name -> its one tracked path, None when two share it; built whole, then published
+		names = {}  # (web threads share the model: a half-filled map would call a shared name unique)
+		for f in m["tracked"]:
+			n = f.rsplit("/", 1)[-1]
+			names[n] = None if n in names else f
+		m["names"] = names
+	out = []
+	for text in [t.get("title") or "", *map(str, t.get("done_when") or []), t.get("body") or ""]:
+		for tok in PATH_TOKEN.findall(text if isinstance(text, str) else ""):
+			tok = tok.rstrip(".,:;-").removeprefix("./")
+			if tok in m["have"]:
+				p = tok
+			elif "/" not in tok and "." in tok[1:] and names.get(tok):
+				p = names[tok]
+			else:
+				continue
+			if p not in out:
+				out.append(p)
+				if len(out) >= TEXT_MAX:
+					return out
+	return out
+
+
 def query_words(t: dict) -> set[str]:
 	"""What the ticket is about: words of its title, body, done_when and tags."""
 	text = " ".join([t.get("title") or "", t.get("body") or "", *map(str, t.get("done_when") or []), *map(str, t.get("tags") or [])])
@@ -243,8 +274,11 @@ def _named(root: Path, path: str, m: dict, named: set) -> bool:
 def update(root: Path | None, t: dict) -> list[dict]:
 	"""context()'s `update`: the docs this ticket's change often updates, at most UPDATE_MAX: up to NAMED_MAX docs in its touches
 	or its result's files (big ones, or named exactly), then big docs that changed in at least RATE of the commits that changed
-	one of its files (best rate first). Each {path, why, sections: [path#slug], trust: "trusted"} (repo file names and git
-	history, no ticket text). [] without git history."""
+	one of its files (best rate first). A ticket with no touches uses the files its text names (text_files) instead, labelled
+	"named in the ticket", never "in touches": only a big doc among them takes a named slot (a small one named in passing is
+	cheap to open, and no claim to edit it). Each {path, why, sections: [path#slug], trust:
+	"trusted"}: tracked file names, git counts and doc headings only; ticket text picks which files, but none of it is copied in.
+	[] without git history."""
 	if root is None or not (m := model(root)):
 		return []
 	mine, res = files_of(t, m)
@@ -255,18 +289,19 @@ def update(root: Path | None, t: dict) -> list[dict]:
 		if path not in seen and len(out) < UPDATE_MAX:
 			seen.add(path)
 			out.append({"path": path, "why": why})
-	cands = [(f, "in touches") for f in mine] + [(f, "in the result's files") for f in res]
+	said = [] if t.get("touches") else [f for f in text_files(t, m) if f not in mine and f not in res]
+	cands = [(f, "in touches") for f in mine] + [(f, "in the result's files") for f in res] + [(f, "named in the ticket") for f in said]
 	for exact in (True, False):  # docs the ticket names by their exact path first, then big docs found under a folder or glob touch
 		for f, why in cands:
 			if (f in named) == exact and len(out) < NAMED_MAX and f not in seen and _named(root, f, m, named):
 				add(f, why)
 	best = {}
-	for f in dict.fromkeys(mine + res):
+	for f in dict.fromkeys(mine + res + said):
 		for d, k, n in m["pairs"].get(f, []):
 			if d not in best or (k / n, k) > (best[d][1] / best[d][2], best[d][1]):
 				best[d] = (f, k, n)
 	for d, (f, k, n) in sorted(best.items(), key=lambda kv: (-kv[1][1] / kv[1][2], -kv[1][1], kv[0])):
-		add(d, f"often changes with {f} ({k} of {n} commits)")
+		add(d, f"often changes with {f}{' (named in the ticket)' if f in said else ''} ({k} of {n} commits)")
 	words = query_words(t)
 	for e in out:
 		e["sections"] = [f"{e['path']}#{s}" for s in sections(root / e["path"], words)]

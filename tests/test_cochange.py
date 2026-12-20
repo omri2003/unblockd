@@ -93,6 +93,20 @@ class CoChangeTest(unittest.TestCase):
 		self.assertEqual(cochange.files_of({"touches": ["A.py", "*.PY"]}, m)[0], [])
 		self.assertEqual(cochange.update(self.root, {"title": "x", "touches": ["nothing/here.py"]}), [])
 
+	def test_a_ticket_without_touches_uses_the_files_its_text_names(self):
+		t = {"title": "Fix the route", "body": "Unlike small.md and gen/, the handler in a.py is wrong.", "done_when": ["x"]}
+		got = cochange.update(self.root, t)
+		self.assertEqual([(e["path"], e["why"]) for e in got], [("docs/ref.md", "often changes with a.py (named in the ticket) (4 of 6 commits)")])
+		self.assertNotIn("in touches", json.dumps(got))
+		m = cochange.model(self.root)
+		self.assertEqual(cochange.text_files(t, m), ["small.md", "a.py"])  # files only: the folder gen/ is left out
+		self.assertEqual(cochange.text_files({"title": "f1.py, b.py", "done_when": ["c.py"], "body": "a.py f2.py"}, m),
+		                 ["gen/f1.py", "b.py", "c.py"])  # title, done_when, then body; a bare name one file has; TEXT_MAX
+		self.assertEqual(cochange.text_files({"title": "A.py ./b.py. nothing.py *.py"}, m), ["b.py"])  # case-sensitive; no globs
+		named = cochange.update(self.root, {"title": "x", "body": "see ref.md"})  # a big doc named in the text takes a named slot
+		self.assertEqual([(e["path"], e["why"]) for e in named], [("docs/ref.md", "named in the ticket")])
+		self.assertEqual(cochange.update(self.root, {"title": "x", "body": "a.py", "touches": ["c.py"]}), [])  # touches win: text unused
+
 	def test_sections_rank_leaf_headings_heading_words_twice_and_skip_duplicate_slugs(self):
 		p = self.root / "docs" / "ref.md"
 		self.assertEqual(cochange.sections(p, {"claims", "heartbeat"}), ["claims"])  # the first Claims (a leaf); the second shares its slug
