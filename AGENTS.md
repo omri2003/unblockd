@@ -111,6 +111,7 @@ Owner decisions: do not re-argue them. Date, ticket, decision, one-line reason; 
    light, dark and 390 px wide; check zero page errors and `scrollWidth === 390` on mobile.
 4. Chat without key: point `ANTHROPIC_BASE_URL` at tiny fake server (pattern in tests/test_chat.py) and set `ANTHROPIC_API_KEY=x`.
 5. Say what you did NOT verify (real Docker, real API key, real MCP client, touch devices).
+6. A measured gain (hints, ranking, eval) needs a dumb control beside it, e.g. "always the most common answer": AI-101's co-change hints tied "always the 2 most-changed docs" (AI-106).
 
 ## Traps that already bit
 
