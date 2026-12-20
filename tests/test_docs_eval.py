@@ -267,6 +267,32 @@ class DocsEvalTest(unittest.TestCase):
 			self.ev.main(["--dir", str(wt / "tickets"), "--truth", str(truth)])
 		self.assertIn("--repo", str(e.exception))
 
+	def test_a_nested_board_keeps_its_path_in_the_repo(self):
+		board = self.repo / "sub" / "tickets"  # like example/tickets: not directly under the repo
+		board.mkdir(parents=True)
+		for t in self.repo.joinpath("tickets").glob("T-*.json"):
+			(board / t.name).write_bytes(t.read_bytes())
+		(self.repo / "sub" / "s.md").write_text("# s\n", encoding="utf-8")  # the board's project is sub/, as Store sees it in place
+		(board / "unblockd.json").write_text(json.dumps({"skills": {"s": {"path": "s.md"}}}), encoding="utf-8")
+		truth = Path(self.tmp.name) / "truth.json"
+		truth.write_text(json.dumps({"claims": [{"ticket": "T-1", "needs": [{"path": "docs/a.md", "how": "read"}]}]}), encoding="utf-8")
+		buf = io.StringIO()  # named sub/tickets, s.md is found in sub/ (a bare "tickets" looked for <repo>/s.md and refused the config)
+		with contextlib.redirect_stdout(buf):
+			self.assertEqual(self.ev.main(["--dir", str(board), "--truth", str(truth), "--repo", str(self.repo)]), 0)
+		self.assertEqual(json.loads(buf.getvalue())["claims"], 1)
+		with self.assertRaisesRegex(TicketError, "not a text file"):
+			self.ev.open_copy(board, Path(self.tmp.name) / "c0", self.repo)  # the old bare name
+		s = self.ev.open_copy(board, Path(self.tmp.name) / "c", self.repo, "sub/tickets")
+		self.assertEqual(Path(s.backend.dir).resolve(), (Path(self.tmp.name) / "c" / "sub" / "tickets").resolve())
+		# a nested board of THIS repo (example/tickets) is inside it: replayed, not refused
+		buf = io.StringIO()
+		with contextlib.redirect_stdout(buf):
+			self.assertEqual(self.ev.main(["--dir", str(REPO / "example" / "tickets"), "--truth", str(truth)]), 0)
+		self.assertIn("claims", json.loads(buf.getvalue()))
+		with self.assertRaises(SystemExit) as e:
+			self.ev.main(["--dir", str(self.repo / "tickets"), "--truth", str(truth)])
+		self.assertIn("is not inside", str(e.exception))
+
 
 if __name__ == "__main__":
 	unittest.main()

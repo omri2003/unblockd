@@ -314,7 +314,7 @@ def _cost(rows, preloaded_chars: int) -> dict:
 
 def open_board(d: Path, root: Path = ROOT, name: str | None = None):
 	"""A Store on the board folder `d` (a copy: open_copy, or a snapshot), reading repo docs from `root`; `name` = the board
-	folder's name in that repo (default d's own), so skill paths are checked against <root>/<name>. Refuses a folder
+	folder's path in that repo, POSIX, nested or not (default d's own name), so skill paths are checked against <root>/<name>. Refuses a folder
 	whose runtime state lives elsewhere (inside a linked git worktree it is the main checkout's: a replay there would sweep
 	and write the real board's claims)."""
 	from unblockd import store as store_mod
@@ -338,19 +338,22 @@ def open_board(d: Path, root: Path = ROOT, name: str | None = None):
 		store_mod._check_caps = check
 
 
-def open_copy(src: Path, tmp: Path, root: Path = ROOT):
-	"""Copy the board folder `src` to <tmp>/<its name> (no .git, no runtime state) and open it there: open_board."""
-	d = Path(tmp) / Path(src).resolve().name
+def open_copy(src: Path, tmp: Path, root: Path = ROOT, name: str | None = None):
+	"""Copy the board folder `src` to <tmp>/<name> (its path in `root`, e.g. example/tickets; default its own name; no .git,
+	no runtime state) and open it there: open_board."""
+	name = name or Path(src).resolve().name
+	d = Path(tmp) / name
 	shutil.copytree(src, d, ignore=shutil.ignore_patterns(".git", ".unblockd"))
-	return open_board(d, root)
+	return open_board(d, root, name)
 
 
 def boards_at(board_repo: Path, current, tmp: Path, root: Path = ROOT, name: str = "tickets"):
 	"""store_for(claim) -> (store, tag): the board at the last commit of `board_repo` before the claim's ts (repo docs still
 	as they are now), "at_claim"; the current board, "now", when the claim has no ts or that board lacks the ticket
 	(fallback_now), or when today's rules refuse that commit's config (config_refused: an old board may hold a setting a
-	later release tightened; one bad commit must not end the whole replay). `name` = the board folder's name in `root`.
-	Counts in store_for.stats."""
+	later release tightened; one bad commit must not end the whole replay). `name` = the board folder's path in `root`
+	(POSIX, e.g. example/tickets). Counts in store_for.stats: at_claim, fallback_now, and config_refused = claims replayed
+	"now" because their commit's config is refused (each such claim counts, not each commit)."""
 	from unblockd.errors import TicketError
 	stores, stats = {}, {"at_claim": 0, "fallback_now": 0, "config_refused": 0}
 
@@ -389,21 +392,24 @@ def main(argv=None) -> int:
 	ap.add_argument("--dir", default="tickets", help="the board folder; replayed on a temp copy, never in place")
 	ap.add_argument("--truth", required=True)
 	ap.add_argument("--repo", help="the repo whose docs the board's tickets name (default: this repo; needed when --dir is not "
-	                                "<this repo>/<folder>)")
+	                                "inside this repo)")
 	ap.add_argument("--budget", type=int)
 	ap.add_argument("--seed", type=int, default=0, help="seed of the random-section control and the bootstrap")
 	ap.add_argument("--board-repo", help="replay each claim on the board as it was at its ts (this git repo's history)")
 	ap.add_argument("--json", action="store_true", help="print every row too")
 	a = ap.parse_args(argv)
-	repo = Path(a.repo).resolve() if a.repo else ROOT
-	if not a.repo and Path(a.dir).resolve().parent != ROOT.resolve():
-		raise SystemExit(f"docs_eval: --dir {a.dir} is not a folder of {ROOT}, whose docs would be scored against it: pass "
+	repo = Path(a.repo).resolve() if a.repo else ROOT.resolve()
+	d = Path(a.dir).resolve()
+	inside = d != repo and d.is_relative_to(repo)
+	if not a.repo and not inside:
+		raise SystemExit(f"docs_eval: --dir {a.dir} is not inside {ROOT}, whose docs would be scored against it: pass "
 		                 "--repo <the repo that board's tickets belong to>")
+	name = d.relative_to(repo).as_posix() if inside else d.name  # example/tickets: skill paths, the copy and the snapshots keep it
 	truth = json.loads(Path(a.truth).read_text(encoding="utf-8"))
 	claims = truth["claims"]
 	with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-		store = open_copy(Path(a.dir), Path(tmp) / "now", repo)
-		store_for = boards_at(Path(a.board_repo), store, Path(tmp) / "at", repo, Path(a.dir).resolve().name) if a.board_repo else None
+		store = open_copy(d, Path(tmp) / "now", repo, name)
+		store_for = boards_at(Path(a.board_repo), store, Path(tmp) / "at", repo, name) if a.board_repo else None
 		with contextlib.redirect_stderr(io.StringIO()):
 			out = score(store, claims, repo, a.budget, a.seed, store_for=store_for)
 		if store_for:
