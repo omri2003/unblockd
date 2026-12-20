@@ -347,11 +347,39 @@ class UpdatePerfTest(unittest.TestCase):
 					for p in counter.patches():
 						stack.enter_context(p)
 					stack.enter_context(mock.patch.object(cochange, "update", up))
+					if name == "without":
+						stack.enter_context(mock.patch.object(cochange, "hub_docs", lambda root: []))
 					stack.enter_context(mock.patch.object(branches.subprocess, "run", lambda *a, **k: runs.append(a[0]) or real(*a, **k)))
 					kn.context(s, tid)
 				got[name] = counter.n
 			self.assertEqual(runs, [])
 			self.assertLessEqual(got["with"] - got["without"], want, got)
+
+	def test_warm_hub_docs_make_no_filesystem_call(self):
+		"""AI-106: update_hubs comes from the cached model (hubs computed once per model): measured 0 calls; budget 0."""
+		from tests.test_cochange import PAD, Repo
+		from unblockd import cochange
+		from unblockd import knowledge as kn
+		cochange._HEAD.clear()
+		cochange._MODEL.clear()
+		with tempfile.TemporaryDirectory() as tmp:
+			r = Repo(Path(tmp) / "p")
+			for i in range(cochange.HUB_MIN_COMMITS):
+				r.commit({f"f{i}.py": "x", "hub.md": f"# hub {i}\n" + PAD})
+			write(r.root / "tickets" / "unblockd.json", json.dumps({"id": "p"}))
+			s = Store(r.root / "tickets")
+			tid = s.create({"title": "x", "touches": ["f1.py"]}, prefix="T")["id"]
+			self.assertEqual(kn.context(s, tid)["update_hubs"], [{"path": "hub.md", "share": 1.0}])  # warm
+			counter, got = Counter(), {}
+			for name, fn in (("with", cochange.hub_docs), ("without", lambda root: [])):
+				counter.n = 0
+				with ExitStack() as stack:
+					for p in counter.patches():
+						stack.enter_context(p)
+					stack.enter_context(mock.patch.object(cochange, "hub_docs", fn))
+					kn.context(s, tid)
+				got[name] = counter.n
+			self.assertLessEqual(got["with"] - got["without"], 0, got)
 
 	def test_a_ticket_with_no_touches_costs_reads_per_other_live_claim_not_per_ticket(self):
 		"""AI-104: named_files / touch_clashes read the claims and one ticket per OTHER live claim, never the board: on 40 tickets

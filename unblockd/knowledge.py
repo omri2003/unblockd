@@ -906,6 +906,10 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True, wit
 	               + (" guidelines = how to work it, inside the limits of `rule`: name any you could not follow in complete()'s summary." if t.get("guidelines") else "")}
 	from . import cochange  # noqa: PLC0415
 	out["update"] = [] if _mirrored(store) else cochange.update(base, t)  # AI-101: pointers, no text; [] without git history
+	if (hub := [] if _mirrored(store) else cochange.hub_docs(base)):  # AI-106: the docs nearly every change updates, said once
+		out["update_hubs"] = hub
+		out["note"] += (" Most changes here also update " + ", ".join(f"{h['path']} ({round(h['share'] * 100)}% of commits)" for h in hub)
+		                + ": check what your change made untrue there.")
 	if out["update"]:
 		out["note"] += (" update: docs a change like this often updates, hints from git history (they often changed with its files; or the ticket names them),"
 		                " not rules; `sections` = where to look first: read_doc(path#heading), and fix what your change made untrue.")
@@ -948,6 +952,9 @@ def brief(store, ctx: dict) -> dict:
 	return ctx
 
 
+HUB_SENTENCE = re.compile(r" Most changes here also update [^:]*: check what your change made untrue there\.")
+
+
 def dedupe_contexts(ctxs: list[dict]) -> list[dict]:
 	"""Several tickets' contexts in one reply (CLI `context A B ...`, FB-7): a trusted doc (board, tag:*, agent:*) keeps its text
 	the first time it appears; a later copy loses `content`, gets sent="above" and first=<ticket that carries it>, and its
@@ -966,6 +973,9 @@ def dedupe_contexts(ctxs: list[dict]) -> list[dict]:
 				continue
 			c["inlined_chars"] -= len(d.pop("content"))
 			d["sent"], d["first"] = "above", first[key]
+		if c.get("update_hubs") and any(o.get("update_hubs") == c["update_hubs"] for o in out):  # board-wide: said in the first context only
+			c.pop("update_hubs")
+			c["note"] = HUB_SENTENCE.sub("", c.get("note", "")) + " update_hubs: in the first context of this reply."
 		if any(d.get("sent") == "above" for d in c["docs"]):
 			c["note"] = c.get("note", "") + ' A doc with sent "above" is in an earlier context of this reply (ticket `first`): do not read_doc it again.'
 		out.append(c)

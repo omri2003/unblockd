@@ -22,7 +22,7 @@ tracks it (scratch files are not docs; needs_untracked counts the ones dropped).
   .claude/CLAUDE.md and their @imports (4 hops, outside code, as Claude Code loads them)
 - partial: + a section of it sent with text, not known to hold what was needed (no section truth, or a miss)
 - listed: + named without text (path + outline: one read_doc away), or a file in the folder of a skill the context names
-  (descriptors only, UI-77: SKILL.md leads to its own files), or an `update` entry (AI-101; its anchors are section entries)
+  (descriptors only, UI-77: SKILL.md leads to its own files), or an `update` entry (AI-101; its anchors are section entries) or an `update_hubs` one (AI-106)
 - indexed: + named by a preloaded file (a path, or a `<name>` template such as docs/arch/<component>.md)
 Each is reported for consult and edit needs (strong: read, doc, bash, written) and grep-only ones, for every claim, without
 windows that ended at the next claim (an orchestrator claiming several tickets: its window holds other tickets' reads) and,
@@ -30,7 +30,7 @@ with --board-repo, for the claims replayed on the board as it was; ci95 = ticket
 - sections: needs with section truth, in the same classes; hit = a path#heading entry whose section holds a truth heading
   (full = with text, listed = any); random = as many headings drawn at random (seeded), random_chars = random headings up
   to the same total chars: the score a blind pick gets.
-- cost: chars = inlined_chars, mean over every claim (zero-need ones included); update_chars_mean = the JSON of the `update`
+- cost: chars = inlined_chars, mean over every claim (zero-need ones included); update_chars_mean = the JSON of `update` + `update_hubs`
   pointers (no text, so outside inlined_chars); preloaded_chars = what the harness loads
   every session (HTML comments stripped, as Claude Code does), so chars_mean_incl_preloaded shows that moving text into a
   preloaded file is not free; per_covered_need = all chars / strong needs the context itself added in full (not
@@ -182,7 +182,7 @@ def score(store, claims: list[dict], root: Path, budget: int | None = None, seed
 			continue
 		whole = {d["path"] for d in ctx["docs"] if "content" in d and "#" not in d["path"]}
 		part = {d["path"].partition("#")[0] for d in ctx["docs"] if "content" in d and "#" in d["path"]}
-		named = {d["path"].partition("#")[0] for d in ctx["docs"]} | {u["path"] for u in ctx.get("update", [])}  # update: named, no text (AI-101)
+		named = {d["path"].partition("#")[0] for d in ctx["docs"]} | {u["path"] for u in ctx.get("update", []) + ctx.get("update_hubs", [])}  # update (AI-101) and its hubs (AI-106): named, no text
 		skills = [Path(k["path"]).parent.as_posix() + "/" for k in ctx.get("capabilities", {}).get("skills", [])]
 		needs = []
 		for n in needs_of(c):
@@ -200,7 +200,7 @@ def score(store, claims: list[dict], root: Path, budget: int | None = None, seed
 			needs.append(need)
 		resent = sum(len(d["content"]) for d in ctx["docs"] if "content" in d and d["path"].partition("#")[0] in pre)
 		rows.append({"ticket": c["ticket"], "ended_by": c.get("ended_by", ""), "board": board, "chars": ctx["inlined_chars"],
-		             "update_chars": len(json.dumps(ctx.get("update", []))) if ctx.get("update") else 0, "resent": resent, "needs": needs})
+		             "update_chars": len(json.dumps(ctx.get("update", []) + ctx.get("update_hubs", []))) if ctx.get("update") or ctx.get("update_hubs") else 0, "resent": resent, "needs": needs})
 	misses = {}
 	for r in rows:
 		for n in r["needs"]:

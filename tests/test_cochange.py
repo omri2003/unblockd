@@ -10,6 +10,7 @@ from unblockd import cochange, knowledge as kn
 from unblockd.store import Store
 
 FILLER = "filler words keep this doc big enough\n" * 600  # ~23k bytes: over MIN_DOC
+PAD = "a small doc, over MIN_MD\n" * 50  # ~1.2k bytes: a doc, not a big one
 
 REF = ("# Reference\n\n"
        "## Server\n\n### Routes\nThe REST routes and the http handler.\n\n### Healthz\nThe health check.\n\n"
@@ -42,7 +43,7 @@ def history(r: Repo):
 	over MAX_COMMIT_FILES ties them all and is left out."""
 	n = iter(range(10_000))
 	edit = lambda: REF + f"\nedit {next(n)}\n"
-	r.commit({"docs/ref.md": edit(), "b.py": "0", "small.md": "# s\n"})
+	r.commit({"docs/ref.md": edit(), "b.py": "0", "small.md": "# s\n" + PAD, "tiny.md": "# t\n"})
 	for i in range(4):
 		r.commit({"a.py": f"a{i}", "docs/ref.md": edit()})
 	r.commit({"a.py": "a5"})
@@ -69,6 +70,7 @@ class CoChangeTest(unittest.TestCase):
 	def test_model_keeps_pairs_over_the_rate_and_count_and_skips_huge_commits(self):
 		m = cochange.build(self.root)
 		self.assertEqual(m["big"].keys(), {"docs/ref.md"})  # small.md is under MIN_DOC
+		self.assertEqual(m["docs"].keys(), {"docs/ref.md", "small.md"})  # tiny.md is under MIN_MD
 		self.assertEqual(m["pairs"], {"a.py": [("docs/ref.md", 4, 6)]})  # b.py: 3 of 11 < RATE; c.py: 2 < MIN_CO; small.md: 1
 		self.assertEqual((m["n"]["b.py"], m["n"]["c.py"]), (11, 2))  # the huge commit counted nowhere
 		self.assertNotIn("gen/f0.py", m["n"])
@@ -83,7 +85,10 @@ class CoChangeTest(unittest.TestCase):
 
 	def test_touches_globs_docs_in_touches_and_result_files(self):
 		t = {"title": "x", "touches": ["small.md", "?.py"], "result": {"files": ["docs/ref.md", "gone.py"]}}
-		got = cochange.update(self.root, t)
+		self.assertEqual(cochange.UPDATE_MAX, 1)
+		self.assertEqual([e["path"] for e in cochange.update(self.root, t)], ["small.md"])  # one slot: the doc named exactly
+		with mock.patch.object(cochange, "UPDATE_MAX", 5):
+			got = cochange.update(self.root, t)
 		self.assertEqual([(e["path"], e["why"]) for e in got], [("small.md", "in touches"), ("docs/ref.md", "in the result's files")])
 		m = cochange.model(self.root)
 		mine, res = cochange.files_of(t, m)
@@ -106,6 +111,32 @@ class CoChangeTest(unittest.TestCase):
 		named = cochange.update(self.root, {"title": "x", "body": "see ref.md"})  # a big doc named in the text takes a named slot
 		self.assertEqual([(e["path"], e["why"]) for e in named], [("docs/ref.md", "named in the ticket")])
 		self.assertEqual(cochange.update(self.root, {"title": "x", "body": "a.py", "touches": ["c.py"]}), [])  # touches win: text unused
+
+	def test_hub_docs_are_said_once_and_never_take_the_tickets_slot(self):
+		r = Repo(Path(self.tmp.name) / "h")
+		for i in range(cochange.HUB_MIN_COMMITS):  # hub.md changes in every counted commit, notes/a.md with a.py only
+			r.commit({f"f{i}.py": "x", "hub.md": f"# hub {i}\n" + PAD, **({"a.py": f"a{i}", "notes/a.md": f"# a {i}\n" + PAD} if i % 7 == 0 else {})})
+		r.commit({**{f"gen/g{i}.py": "x" for i in range(cochange.MAX_COMMIT_FILES)}, "z.md": "# z\n" + PAD})  # too big: not counted
+		root = r.root.resolve()
+		m = cochange.model(root)
+		self.assertEqual(m["commits"], cochange.HUB_MIN_COMMITS)  # the share's denominator = the commits n counts
+		self.assertEqual(cochange.hubs(m), [("hub.md", 1.0)])  # notes/a.md: 3 of 20 = 0.15, under HUB_SHARE
+		self.assertEqual(cochange.hub_docs(root), [{"path": "hub.md", "share": 1.0}])
+		got = cochange.update(root, {"title": "x", "touches": ["a.py"]})
+		self.assertEqual([e["path"] for e in got], ["notes/a.md"])  # the hub changed with a.py too, but is said once, not here
+		self.assertEqual(cochange.update(root, {"title": "x", "touches": ["hub.md"]}), [])  # named, but a hub: update_hubs has it
+		(root / "tickets").mkdir()
+		(root / "tickets" / "unblockd.json").write_text(json.dumps({"id": "h"}), encoding="utf-8")
+		st = Store(root / "tickets")
+		ctx = kn.context(st, st.create({"title": "x", "touches": ["a.py"]}, prefix="T")["id"])
+		self.assertEqual((ctx["update_hubs"], [e["path"] for e in ctx["update"]]), ([{"path": "hub.md", "share": 1.0}], ["notes/a.md"]))
+		self.assertIn("Most changes here also update hub.md (100% of commits)", ctx["note"])
+		two = kn.dedupe_contexts([ctx, ctx])  # board-wide: a several-ticket reply says it once
+		self.assertEqual(two[0]["update_hubs"], ctx["update_hubs"])
+		self.assertNotIn("update_hubs", two[1])
+		self.assertNotIn("Most changes here", two[1]["note"])
+		self.assertIn("update_hubs: in the first context", two[1]["note"])
+		self.assertTrue(cochange.VENDOR_RE.search("/Vendor/x/README.md"))
 
 	def test_sections_rank_leaf_headings_heading_words_twice_and_skip_duplicate_slugs(self):
 		p = self.root / "docs" / "ref.md"
@@ -192,17 +223,19 @@ class CoChangeTest(unittest.TestCase):
 
 	def test_named_docs_are_capped_big_or_exact_and_inside_the_folder(self):
 		r = Repo(Path(self.tmp.name) / "n")
-		r.commit({"notes/a.md": "# a\n", "notes/b.md": "# b\n", "notes/big.md": REF, "x.md": "# x\n", "y.md": "# y\n", "z.md": "# z\n"})
+		r.commit({"notes/a.md": "# a\n" + PAD, "notes/b.md": "# b\n" + PAD, "notes/big.md": REF, "x.md": "# x\n" + PAD, "y.md": "# y\n" + PAD,
+		          "z.md": "# z\n" + PAD, "vendor/lib/README.md": "# v\n" + PAD})
 		root = r.root.resolve()
+		self.enterContext(mock.patch.object(cochange, "UPDATE_MAX", 5))  # the order below; the default is one slot
+		self.assertNotIn("vendor/lib/README.md", cochange.model(root)["docs"])  # someone else's docs
 		got = cochange.update(root, {"title": "x", "touches": ["notes"]})
 		self.assertEqual([e["path"] for e in got], ["notes/big.md"])  # a folder touch lists its big docs only
 		got = cochange.update(root, {"title": "x", "touches": ["x.md", "y.md"], "result": {"files": ["z.md"]}})
-		self.assertEqual([(e["path"], e["why"]) for e in got], [("x.md", "in touches"), ("y.md", "in touches")])  # NAMED_MAX
-		self.assertEqual(cochange.NAMED_MAX, 2)
+		self.assertEqual([(e["path"], e["why"]) for e in got], [("x.md", "in touches"), ("y.md", "in touches"), ("z.md", "in the result's files")])
 		r.commit({"notes/big2.md": REF + "\n"})
 		cochange._HEAD.clear()
 		got = cochange.update(root, {"title": "x", "touches": ["notes", "y.md"]})
-		self.assertEqual([e["path"] for e in got], ["y.md", "notes/big.md"])  # a doc named exactly comes before a folder's big docs
+		self.assertEqual([e["path"] for e in got], ["y.md", "notes/big.md", "notes/big2.md"])  # a doc named exactly comes before a folder's big docs
 		real = kn._inside
 
 		def fence(base, rel):  # what _inside says of a symlink out of the folder (the real one runs below where symlinks work)

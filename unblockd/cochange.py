@@ -1,9 +1,11 @@
 """Docs a change usually updates, mined from the project's git history (AI-101).
 
-For each file F: P(big doc D changes | F changes) over the commits that touched F. A ticket's files (its touches, matched
-against the files git tracks, and its result's files) then name the docs it will probably have to update, each with the
-sections most likely affected. context() lists them as `update`: pointers, never text. A ticket with no touches uses the
-files its own text names instead (text_files: tracked files only, never folders, at most TEXT_MAX).
+For each file F: P(doc D changes | F changes) over the commits that touched F. A ticket's files (its touches, matched
+against the files git tracks, and its result's files) then name the doc it will probably have to update, with the sections
+most likely affected. context() lists it as `update`: pointers, never text. Hub docs (changed in HUB_SHARE of all
+commits) change with nearly every file, so they are said once, as `update_hubs`, and never take the per-ticket slot
+(AI-106). A ticket with no touches uses the files its own text names instead (text_files: tracked files only, never
+folders, at most TEXT_MAX).
 
 The model is built once per HEAD (one `git log` and one `git ls-tree`) and kept in memory, a failed build too (retried only
 when HEAD moves); HEAD itself is asked at most once per HEAD_TTL seconds per project folder. No git, no commits, or a database
@@ -20,14 +22,18 @@ import threading
 import time
 from pathlib import Path
 
-MIN_DOC = 20_000         # bytes: a doc this big is not read whole by habit (a third of the default context budget, knowledge.BIG_SHARE), so it needs the pointer + sections; smaller docs are cheap to open whole
+MIN_DOC = 20_000         # bytes: a "big" doc, not read whole by habit (a third of the default context budget, knowledge.BIG_SHARE): only a big one takes a named slot from a folder touch or the ticket's text
+MIN_MD = 1_000           # bytes: a .md this size or more is a doc co-change can name. The 20 KB floor left out the per-component notes, the only docs where co-change beat "the most edited docs" (AI-106)
+VENDOR = ("vendor", "node_modules", "third_party", "site-packages")  # folders whose docs are someone else's: never named
+HUB_SHARE = 0.2          # a doc changed in at least this share of the counted commits is a hub: said once (hub_docs), not per ticket
+HUB_MAX = 2
+HUB_MIN_COMMITS = 20     # fewer counted commits: no hubs (a share of a handful is noise)
 RATE = 0.3               # P(D changes | F changes) at least this...
 MIN_CO = 3               # ...over at least this many commits that changed both (fewer = noise)
 MAX_COMMIT_FILES = 30    # bigger commits (mass renames, reformat, merges of branches) are left out: they tie every file to every doc (Zimmermann et al. 2005 drop such transactions too)
 MAX_COMMITS = 5000       # newest commits read; older history is about code that has moved on
 HEAD_TTL = 30.0          # seconds one `git rev-parse HEAD` answer is reused per folder (the hint may lag a commit by that much)
-UPDATE_MAX = 5           # docs listed per ticket
-NAMED_MAX = 2            # of those, docs the ticket itself names (touches, result files): the rest stay for co-change docs
+UPDATE_MAX = 1           # docs listed per ticket, hubs apart: a second one was right 4 times in 14 in the replay (AI-106)
 SECTIONS = 3             # section anchors per doc
 TEXT_MAX = 3             # files a ticket with no touches names in its text (title, done_when, body), used as its files here
 GIT_TIMEOUT = 30
@@ -37,6 +43,7 @@ _HEAD: dict[str, tuple[float, str | None, str]] = {}  # folder -> (when asked, H
 _MODEL: dict[str, tuple[str, dict | None, float]] = {}   # folder -> (HEAD sha, model or None = that build failed, when built): a failure is retried when HEAD moves or after RETRY_S
 HITS_MAX = 4096                                    # touches remembered per model (files_of)
 GLOB = re.compile(r"[*?\[]")
+VENDOR_RE = re.compile("/(" + "|".join(VENDOR) + ")/", re.I)  # Vendor/, Third_Party/ too
 _SEC: dict[str, tuple[tuple, dict]] = {}          # doc file -> ((mtime_ns, size), section index)
 _BUILD = threading.Lock()                          # one build per process at a time (web threads asking at once)
 WORD = re.compile(r"[a-z][a-z0-9_]{2,}")
@@ -78,31 +85,35 @@ def head(root: Path) -> str | None:
 def build(root: Path, rev: str = "HEAD", prefix: str | None = None) -> dict:
 	"""The co-change model of `rev`'s history, paths relative to `root` (a sub-folder of the repo reads only its own files;
 	`prefix` = its path in the repo, asked of git when None):
-	{tracked: [files at rev], big: {doc: bytes}, n: {file: commits}, pairs: {file: [(doc, together, commits of file)]}}
+	{tracked: [files at rev], docs: {.md >= MIN_MD outside VENDOR: bytes}, big: {the docs >= MIN_DOC: bytes}, n: {file: commits},
+	commits: commits counted (a hub's share is over these, the same ones n counts), pairs: {file: [(doc, together, commits of file)]}}
 	with only the pairs that pass RATE and MIN_CO, best rate first. A commit's size (MAX_COMMIT_FILES) counts every file it
 	changed, in or out of `root`. Symlinks are not tracked files here (their target may be anywhere)."""
 	if prefix is None:
 		prefix = _git(root, "rev-parse", "--show-prefix").strip("\n")
-	tracked, big = [], {}
+	tracked, docs = [], {}
 	for line in _git(root, "ls-tree", "-r", "-l", "-z", rev).split("\0"):
 		meta, _, path = line.partition("\t")
 		parts = meta.split()
 		if len(parts) != 4 or parts[1] != "blob" or parts[0] == "120000":
 			continue
 		tracked.append(path)
-		if path.lower().endswith(".md") and parts[3].isdigit() and int(parts[3]) >= MIN_DOC:
-			big[path] = int(parts[3])
-	n, co = {}, {}
+		if path.lower().endswith(".md") and parts[3].isdigit() and int(parts[3]) >= MIN_MD and not VENDOR_RE.search("/" + path):
+			docs[path] = int(parts[3])
+	n, co, counted = {}, {}, 0
 	log = _git(root, "log", "-z", "--no-merges", "--name-only", "--format=%x01", f"-n{MAX_COMMITS}", rev)
 	for chunk in log.split("\x01"):
 		every = [f for f in chunk.removeprefix("\0").removeprefix("\n").split("\0") if f]  # full paths, verbatim (-z)
 		if not every or len(every) > MAX_COMMIT_FILES:
 			continue
 		files = {f[len(prefix):] for f in every if f.startswith(prefix)}
-		docs = files & big.keys()
+		if not files:
+			continue
+		counted += 1
+		hit = files & docs.keys()
 		for f in files:
 			n[f] = n.get(f, 0) + 1
-			for d in docs:
+			for d in hit:
 				if d != f:
 					row = co.setdefault(f, {})
 					row[d] = row.get(d, 0) + 1
@@ -111,7 +122,28 @@ def build(root: Path, rev: str = "HEAD", prefix: str | None = None) -> dict:
 		keep = sorted(((d, k, n[f]) for d, k in row.items() if k >= MIN_CO and k / n[f] >= RATE), key=lambda x: (-x[1] / x[2], -x[1], x[0]))
 		if keep:
 			pairs[f] = keep
-	return {"tracked": tracked, "sorted": sorted(tracked), "have": set(tracked), "big": big, "n": n, "pairs": pairs, "hits": {}}
+	big = {d: b for d, b in docs.items() if b >= MIN_DOC}
+	return {"tracked": tracked, "sorted": sorted(tracked), "have": set(tracked), "docs": docs, "big": big, "n": n, "commits": counted,
+	        "pairs": pairs, "hits": {}}
+
+
+def hubs(m: dict) -> list[tuple[str, float]]:
+	"""[(doc, share of the counted commits that changed it)] for docs changed in at least HUB_SHARE of them, most first, at most
+	HUB_MAX; none under HUB_MIN_COMMITS. A hub changes with nearly every file, so per ticket it is the same hint every time: on this
+	repo "always name the 2 most edited docs" tied the per-ticket hints (AI-106). It is said once (hub_docs) and update() names the rest."""
+	if (got := m.get("hub_list")) is not None:  # once per model: update() and hub_docs() both ask on every context
+		return got
+	c = m.get("commits") or 0
+	ranked = sorted(((d, m["n"].get(d, 0) / c) for d in m["docs"]), key=lambda x: (-x[1], x[0])) if c >= HUB_MIN_COMMITS else []
+	got = m["hub_list"] = [(d, s) for d, s in ranked if s >= HUB_SHARE][:HUB_MAX]
+	return got
+
+
+def hub_docs(root: Path | None) -> list[dict]:
+	"""context()'s `update_hubs`: [{path, share}] (share = of the counted commits, 2 decimals); [] without git history."""
+	if root is None or not (m := model(root)):
+		return []
+	return [{"path": d, "share": round(s, 2)} for d, s in hubs(m)]
 
 
 def model(root: Path) -> dict | None:
@@ -258,11 +290,11 @@ def sections(path: Path, words: set[str], k: int = SECTIONS) -> list[str]:
 
 
 def _named(root: Path, path: str, m: dict, named: set) -> bool:
-	"""A doc the ticket itself names worth listing: a .md that is big (MIN_DOC) or named exactly (not just one of a folder's
-	files), and inside `root` once symlinks are resolved."""
+	"""A doc the ticket itself names worth listing: a doc (MIN_MD, outside VENDOR) that is big (MIN_DOC) or named exactly (not
+	just one of a folder's files), and inside `root` once symlinks are resolved."""
 	from .errors import TicketError  # noqa: PLC0415
 	from .knowledge import _inside  # noqa: PLC0415
-	if not path.lower().endswith(".md") or (path not in m["big"] and path not in named):
+	if path not in m["docs"] or (path not in m["big"] and path not in named):
 		return False
 	try:
 		_inside(root.resolve(), path)
@@ -272,9 +304,9 @@ def _named(root: Path, path: str, m: dict, named: set) -> bool:
 
 
 def update(root: Path | None, t: dict) -> list[dict]:
-	"""context()'s `update`: the docs this ticket's change often updates, at most UPDATE_MAX: up to NAMED_MAX docs in its touches
-	or its result's files (big ones, or named exactly), then big docs that changed in at least RATE of the commits that changed
-	one of its files (best rate first). A ticket with no touches uses the files its text names (text_files) instead, labelled
+	"""context()'s `update`: the docs this ticket's change often updates, hubs left out (update_hubs says them once), at most
+	UPDATE_MAX: docs in its touches or its result's files (named exactly first, then big ones under a folder or glob touch), then
+	docs that changed in at least RATE of the commits that changed one of its files (best rate first). A ticket with no touches uses the files its text names (text_files) instead, labelled
 	"named in the ticket", never "in touches": only a big doc among them takes a named slot (a small one named in passing is
 	cheap to open, and no claim to edit it). Each {path, why, sections: [path#slug], trust:
 	"trusted"}: tracked file names, git counts and doc headings only; ticket text picks which files, but none of it is copied in.
@@ -283,7 +315,7 @@ def update(root: Path | None, t: dict) -> list[dict]:
 		return []
 	mine, res = files_of(t, m)
 	named = {_norm(x) for x in t.get("touches") or []} | set(res)
-	out, seen = [], set()
+	out, seen = [], {d for d, _ in hubs(m)}  # hubs are said once, in update_hubs
 
 	def add(path, why):
 		if path not in seen and len(out) < UPDATE_MAX:
@@ -293,7 +325,7 @@ def update(root: Path | None, t: dict) -> list[dict]:
 	cands = [(f, "in touches") for f in mine] + [(f, "in the result's files") for f in res] + [(f, "named in the ticket") for f in said]
 	for exact in (True, False):  # docs the ticket names by their exact path first, then big docs found under a folder or glob touch
 		for f, why in cands:
-			if (f in named) == exact and len(out) < NAMED_MAX and f not in seen and _named(root, f, m, named):
+			if (f in named) == exact and f not in seen and _named(root, f, m, named):
 				add(f, why)
 	best = {}
 	for f in dict.fromkeys(mine + res + said):
