@@ -77,17 +77,20 @@ class CoChangeTest(unittest.TestCase):
 	def test_update_names_the_doc_with_its_rate_and_ranked_sections(self):
 		t = {"title": "New REST route for the health check", "body": "Add a route to the http handler.", "touches": ["a.py"]}
 		got = cochange.update(self.root, t)
-		self.assertEqual(got, [{"path": "docs/ref.md", "why": "usually changes with a.py (4 of 6 commits)",
-		                        "sections": ["docs/ref.md#routes", "docs/ref.md#healthz"]}])
+		self.assertEqual(got, [{"path": "docs/ref.md", "why": "often changes with a.py (4 of 6 commits)",
+		                        "sections": ["docs/ref.md#routes", "docs/ref.md#healthz"], "trust": "trusted"}])
 		self.assertNotIn("must", json.dumps(got))
 
 	def test_touches_globs_docs_in_touches_and_result_files(self):
 		t = {"title": "x", "touches": ["small.md", "?.py"], "result": {"files": ["docs/ref.md", "gone.py"]}}
 		got = cochange.update(self.root, t)
 		self.assertEqual([(e["path"], e["why"]) for e in got], [("small.md", "in touches"), ("docs/ref.md", "in the result's files")])
-		mine, res = cochange.files_of(t, cochange.model(self.root)["tracked"])
+		m = cochange.model(self.root)
+		mine, res = cochange.files_of(t, m)
 		self.assertEqual((sorted(mine), res), (["a.py", "b.py", "c.py", "small.md"], ["docs/ref.md"]))  # gone.py: not tracked
-		self.assertEqual(len(cochange.files_of({"touches": ["gen"]}, cochange.model(self.root)["tracked"])[0]), cochange.MAX_COMMIT_FILES)  # a folder
+		self.assertEqual(len(cochange.files_of({"touches": ["gen"]}, m)[0]), cochange.MAX_COMMIT_FILES)  # a folder
+		self.assertEqual(cochange.files_of({"touches": ["./gen/", "GEN", "ge", "gen/f1.py"]}, m)[0][:2], ["gen/f0.py", "gen/f1.py"])  # case-sensitive, whole names
+		self.assertEqual(cochange.files_of({"touches": ["A.py", "*.PY"]}, m)[0], [])
 		self.assertEqual(cochange.update(self.root, {"title": "x", "touches": ["nothing/here.py"]}), [])
 
 	def test_sections_rank_leaf_headings_heading_words_twice_and_skip_duplicate_slugs(self):
@@ -120,8 +123,8 @@ class CoChangeTest(unittest.TestCase):
 		real, runs = branches.subprocess.run, []  # unblockd's own git runs (the test's commits are left out)
 		with mock.patch.object(branches.subprocess, "run", lambda *a, **k: ("safe.directory=*" in a[0] and runs.append(a[0])) or real(*a, **k)):
 			c = kn.context(s, tid)
-			self.assertEqual(c["update"], [{"path": "docs/ref.md", "why": "usually changes with a.py (4 of 6 commits)", "sections": ["docs/ref.md#claims"]}])
-			self.assertIn("usually updates", c["note"])
+			self.assertEqual(c["update"], [{"path": "docs/ref.md", "why": "often changes with a.py (4 of 6 commits)", "sections": ["docs/ref.md#claims"], "trust": "trusted"}])
+			self.assertIn("often updates, hints from git history", c["note"])
 			self.assertNotIn("must", c["note"].rpartition("update:")[2])
 			self.assertNotIn("content", c["update"][0])
 			self.assertEqual(kn.read_doc(s, c["update"][0]["sections"][0])["content"].splitlines()[0], "### Claims")
@@ -135,6 +138,91 @@ class CoChangeTest(unittest.TestCase):
 			self.assertEqual(len(runs), first + 3)  # HEAD moved: rebuilt once
 			kn.context(s, tid)
 			self.assertEqual(len(runs), first + 3)
+
+	def test_a_failed_build_is_remembered_until_head_moves(self):
+		from unblockd.branches import GitError
+		calls = []
+
+		def boom(*a):
+			calls.append(a)
+			raise GitError("git log: timed out")
+		with mock.patch.object(cochange, "build", boom):
+			self.assertIsNone(cochange.model(self.root))
+			self.assertEqual(cochange.update(self.root, {"title": "x", "touches": ["a.py"]}), [])
+			self.assertEqual(len(calls), 1)  # same HEAD: no second build (it would hold _BUILD up to GIT_TIMEOUT again)
+			self.r.commit({"a.py": "moved on"})
+			cochange._HEAD.clear()
+			self.assertIsNone(cochange.model(self.root))
+			self.assertEqual(len(calls), 2)  # HEAD moved: tried again
+		cochange._HEAD.clear()
+		self.r.commit({"a.py": "again"})
+		self.assertIsNotNone(cochange.model(self.root))
+		with self.assertRaisesRegex(GitError, r"^git log: "):  # the command is named, not "git -c" (no -c before it any more)
+			cochange._git(self.root, "log", "--no-such-flag")
+
+	def test_paths_are_verbatim_and_a_commit_counts_every_file_outside_the_folder_too(self):
+		r = Repo(Path(self.tmp.name) / "q")
+		big = REF + "\n"
+		for i in range(3):
+			r.commit({"sub/é x.py": f"{i}", "sub/docs/ü.md": big + f"{i}\n"})
+		r.commit({"sub/é x.py": "w", "sub/docs/ü.md": big + "w\n", **{f"out/f{i}": "x" for i in range(cochange.MAX_COMMIT_FILES)}})
+		m = cochange.build((r.root / "sub").resolve())
+		self.assertEqual(m["pairs"], {"é x.py": [("docs/ü.md", 3, 3)]})  # quoted paths would match nothing; the 4th commit has 32 files
+		self.assertIn("é x.py", m["tracked"])
+		self.assertEqual(cochange.update((r.root / "sub").resolve(), {"title": "x", "touches": ["é x.py"]})[0]["why"],
+		                 "often changes with é x.py (3 of 3 commits)")
+
+	def test_named_docs_are_capped_big_or_exact_and_inside_the_folder(self):
+		r = Repo(Path(self.tmp.name) / "n")
+		r.commit({"notes/a.md": "# a\n", "notes/b.md": "# b\n", "notes/big.md": REF, "x.md": "# x\n", "y.md": "# y\n", "z.md": "# z\n"})
+		root = r.root.resolve()
+		got = cochange.update(root, {"title": "x", "touches": ["notes"]})
+		self.assertEqual([e["path"] for e in got], ["notes/big.md"])  # a folder touch lists its big docs only
+		got = cochange.update(root, {"title": "x", "touches": ["x.md", "y.md"], "result": {"files": ["z.md"]}})
+		self.assertEqual([(e["path"], e["why"]) for e in got], [("x.md", "in touches"), ("y.md", "in touches")])  # NAMED_MAX
+		self.assertEqual(cochange.NAMED_MAX, 2)
+		real = kn._inside
+
+		def fence(base, rel):  # what _inside says of a symlink out of the folder (the real one runs below where symlinks work)
+			if rel == "x.md":
+				raise kn.TicketError("'x.md' is outside the project folder")
+			return real(base, rel)
+		with mock.patch.object(kn, "_inside", fence):
+			got = cochange.update(root, {"title": "x", "touches": ["x.md", "y.md"]})
+		self.assertEqual([e["path"] for e in got], ["y.md"])
+		outside = Path(self.tmp.name) / "outside.md"
+		outside.write_text("# o\n", encoding="utf-8")
+		(root / "x.md").unlink()
+		try:
+			(root / "x.md").symlink_to(outside)
+		except OSError:
+			self.skipTest("no symlinks here (Windows without developer mode)")
+		got = cochange.update(root, {"title": "x", "touches": ["x.md", "y.md"]})
+		self.assertEqual([e["path"] for e in got], ["y.md"])  # x.md resolves outside the project folder
+
+	def test_touch_matching_is_bounded_on_a_big_tree(self):
+		"""Review of AI-101: every touch used to be fnmatch'ed both ways against every tracked file (~1.5 s per touch at 50k
+		paths). Now: an exact path is a set hit, a folder a bisect range, a glob compiled once; no tracked name is a pattern."""
+		import fnmatch
+		tracked = [f"pkg{i % 50}/mod{i}/file{i}.py" for i in range(20_000)]
+		m = {"tracked": tracked, "sorted": sorted(tracked), "have": set(tracked), "hits": {}}
+		real, compiled = fnmatch.translate, []
+
+		def count(p):
+			compiled.append(p)
+			return real(p)
+		touches = ["pkg7", "pkg7/mod7/file7.py", "pkg3/*/file3*.py", "nowhere/x.py", "pkg1?/mod1?/*"]
+		with mock.patch.object(fnmatch, "translate", count), \
+		     mock.patch.object(fnmatch, "fnmatch", side_effect=AssertionError("fnmatch per file")), \
+		     mock.patch.object(fnmatch, "fnmatchcase", side_effect=AssertionError("fnmatch per file")):
+			mine, _ = cochange.files_of({"touches": touches}, m)
+			self.assertEqual(compiled, ["pkg3/*/file3*.py", "pkg1?/mod1?/*"])  # one compile per glob touch
+			cochange.files_of({"touches": touches}, m)
+			self.assertEqual(len(compiled), 2)  # remembered per model (per HEAD)
+		self.assertEqual(len([f for f in mine if f.startswith("pkg7/")]), 400)
+		self.assertIn("pkg3/mod3/file3.py", mine)
+		self.assertIn("pkg13/mod13/file13.py", mine)
+		self.assertNotIn("nowhere/x.py", mine)
 
 	def test_a_database_board_gets_no_update(self):
 		(self.root / "tickets").mkdir()

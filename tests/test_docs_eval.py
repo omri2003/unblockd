@@ -116,7 +116,7 @@ class DocsEvalTest(unittest.TestCase):
 	def test_update_entries_count_as_listed_and_their_anchors_as_sections(self):
 		from unittest import mock
 		from unblockd import cochange
-		up = [{"path": "docs/big.md", "why": "usually changes with x.py (3 of 4 commits)", "sections": ["docs/big.md#three", "docs/big.md#four"]}]
+		up = [{"path": "docs/big.md", "why": "often changes with x.py (3 of 4 commits)", "sections": ["docs/big.md#three", "docs/big.md#four"]}]
 		claims = [{"ticket": "T-1", "needs": [{"path": "docs/big.md", "how": "written", "kind": "edit", "sections": ["three"]},
 		                                      {"path": "docs/b.md", "how": "read", "kind": "edit", "sections": []}]}]
 		with mock.patch.object(cochange, "update", lambda root, t: [dict(u) for u in up]):

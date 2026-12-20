@@ -4,12 +4,14 @@ For each file F: P(big doc D changes | F changes) over the commits that touched 
 against the files git tracks, and its result's files) then name the docs it will probably have to update, each with the
 sections most likely affected. context() lists them as `update`: pointers, never text.
 
-The model is built once per HEAD (one `git log` and one `git ls-tree`) and kept in memory; HEAD itself is asked at most once
-per HEAD_TTL seconds per project folder. No git, no commits, or a database board (its docs live in the database) = no model and
-no entries, never an error.
+The model is built once per HEAD (one `git log` and one `git ls-tree`) and kept in memory, a failed build too (retried only
+when HEAD moves); HEAD itself is asked at most once per HEAD_TTL seconds per project folder. No git, no commits, or a database
+board (its docs live in the database) = no model and no entries, never an error.
 """
 from __future__ import annotations
 
+import bisect
+import fnmatch
 import math
 import os
 import re
@@ -24,11 +26,14 @@ MAX_COMMIT_FILES = 30    # bigger commits (mass renames, reformat, merges of bra
 MAX_COMMITS = 5000       # newest commits read; older history is about code that has moved on
 HEAD_TTL = 30.0          # seconds one `git rev-parse HEAD` answer is reused per folder (the hint may lag a commit by that much)
 UPDATE_MAX = 5           # docs listed per ticket
+NAMED_MAX = 2            # of those, docs the ticket itself names (touches, result files): the rest stay for co-change docs
 SECTIONS = 3             # section anchors per doc
 GIT_TIMEOUT = 30
 
-_HEAD: dict[str, tuple[float, str | None]] = {}   # folder -> (when asked, HEAD sha or None = not a repo / no commits)
-_MODEL: dict[str, tuple[str, dict]] = {}          # folder -> (HEAD sha, model)
+_HEAD: dict[str, tuple[float, str | None, str]] = {}  # folder -> (when asked, HEAD sha or None = not a repo / no commits, folder's path in the repo)
+_MODEL: dict[str, tuple[str, dict | None]] = {}   # folder -> (HEAD sha, model or None = that build failed: retried when HEAD moves)
+HITS_MAX = 4096                                    # touches remembered per model (files_of)
+GLOB = re.compile(r"[*?\[]")
 _SEC: dict[str, tuple[tuple, dict]] = {}          # doc file -> ((mtime_ns, size), section index)
 _BUILD = threading.Lock()                          # one build per process at a time (web threads asking at once)
 WORD = re.compile(r"[a-z][a-z0-9_]{2,}")
@@ -40,44 +45,57 @@ yet very about above below over under after before again here once both few nor 
 
 
 def _git(cwd: Path, *args: str) -> str:
+	"""Every path-listing call here uses -z, so paths come back verbatim (no core.quotepath needed)."""
 	from .branches import _git as run  # noqa: PLC0415  one git runner (safe.directory, no prompts, timeouts, GitError)
-	return run(cwd, "-c", "core.quotepath=off", *args, timeout=GIT_TIMEOUT)
+	return run(cwd, *args, timeout=GIT_TIMEOUT)
 
 
-def head(root: Path) -> str | None:
-	"""HEAD's sha of the repo holding `root`, or None (not a repo, no commits, no git binary). Reused for HEAD_TTL seconds."""
+def _head(root: Path) -> tuple[str | None, str]:
+	"""(HEAD's sha of the repo holding `root` or None (not a repo, no commits, no git binary), `root`'s path in that repo
+	("" = the top, else ending in /)). One `git rev-parse`, reused for HEAD_TTL seconds."""
 	from .branches import GitError  # noqa: PLC0415
 	k, now = str(root), time.monotonic()
 	got = _HEAD.get(k)
 	if got and now - got[0] < HEAD_TTL:
-		return got[1]
+		return got[1], got[2]
 	try:
-		sha = _git(root, "rev-parse", "--verify", "-q", "HEAD").strip() or None
+		pre, _, sha = _git(root, "rev-parse", "--show-prefix", "--verify", "-q", "HEAD").partition("\n")
+		sha = sha.strip() or None
 	except GitError:
-		sha = None
-	_HEAD[k] = (now, sha)
-	return sha
+		pre, sha = "", None
+	_HEAD[k] = (now, sha, pre)
+	return sha, pre
 
 
-def build(root: Path, rev: str = "HEAD") -> dict:
-	"""The co-change model of `rev`'s history, paths relative to `root` (a sub-folder of the repo reads only its own files):
+def head(root: Path) -> str | None:
+	"""HEAD's sha of the repo holding `root`, or None (not a repo, no commits, no git binary). Reused for HEAD_TTL seconds."""
+	return _head(root)[0]
+
+
+def build(root: Path, rev: str = "HEAD", prefix: str | None = None) -> dict:
+	"""The co-change model of `rev`'s history, paths relative to `root` (a sub-folder of the repo reads only its own files;
+	`prefix` = its path in the repo, asked of git when None):
 	{tracked: [files at rev], big: {doc: bytes}, n: {file: commits}, pairs: {file: [(doc, together, commits of file)]}}
-	with only the pairs that pass RATE and MIN_CO, best rate first."""
+	with only the pairs that pass RATE and MIN_CO, best rate first. A commit's size (MAX_COMMIT_FILES) counts every file it
+	changed, in or out of `root`. Symlinks are not tracked files here (their target may be anywhere)."""
+	if prefix is None:
+		prefix = _git(root, "rev-parse", "--show-prefix").strip("\n")
 	tracked, big = [], {}
 	for line in _git(root, "ls-tree", "-r", "-l", "-z", rev).split("\0"):
 		meta, _, path = line.partition("\t")
 		parts = meta.split()
-		if len(parts) != 4 or parts[1] != "blob":
+		if len(parts) != 4 or parts[1] != "blob" or parts[0] == "120000":
 			continue
 		tracked.append(path)
 		if path.lower().endswith(".md") and parts[3].isdigit() and int(parts[3]) >= MIN_DOC:
 			big[path] = int(parts[3])
 	n, co = {}, {}
-	log = _git(root, "log", "--no-merges", "--relative", "--name-only", "--format=%x01", f"-n{MAX_COMMITS}", rev)
+	log = _git(root, "log", "-z", "--no-merges", "--name-only", "--format=%x01", f"-n{MAX_COMMITS}", rev)
 	for chunk in log.split("\x01"):
-		files = {f for f in chunk.splitlines() if f}
-		if not files or len(files) > MAX_COMMIT_FILES:
+		every = [f for f in chunk.removeprefix("\0").removeprefix("\n").split("\0") if f]  # full paths, verbatim (-z)
+		if not every or len(every) > MAX_COMMIT_FILES:
 			continue
+		files = {f[len(prefix):] for f in every if f.startswith(prefix)}
 		docs = files & big.keys()
 		for f in files:
 			n[f] = n.get(f, 0) + 1
@@ -90,13 +108,13 @@ def build(root: Path, rev: str = "HEAD") -> dict:
 		keep = sorted(((d, k, n[f]) for d, k in row.items() if k >= MIN_CO and k / n[f] >= RATE), key=lambda x: (-x[1] / x[2], -x[1], x[0]))
 		if keep:
 			pairs[f] = keep
-	return {"tracked": tracked, "big": big, "n": n, "pairs": pairs}
+	return {"tracked": tracked, "sorted": sorted(tracked), "have": set(tracked), "big": big, "n": n, "pairs": pairs, "hits": {}}
 
 
 def model(root: Path) -> dict | None:
 	"""build() of HEAD, rebuilt only when HEAD moved; None = no git history here."""
 	from .branches import GitError  # noqa: PLC0415
-	sha = head(root)
+	sha, pre = _head(root)
 	if sha is None:
 		return None
 	k = str(root)
@@ -108,23 +126,48 @@ def model(root: Path) -> dict | None:
 		if got and got[0] == sha:
 			return got[1]
 		try:
-			m = build(root, sha)
+			m = build(root, sha, pre)
 		except GitError:
-			return None
+			m = None  # remembered for this sha: a git log that timed out must not hold _BUILD again on every context
 		_MODEL[k] = (sha, m)
 		return m
 
 
-def files_of(t: dict, tracked: list[str]) -> tuple[list[str], list[str]]:
-	"""(the ticket's repo files: touches matched against `tracked` (a path, a folder or a glob), the result's files)."""
-	from .store import _overlap  # noqa: PLC0415
-	have, out = set(tracked), []
+def _norm(p) -> str:
+	return str(p).replace("\\", "/").strip().strip("/").removeprefix("./")
+
+
+def _hits(p: str, m: dict) -> tuple[str, ...]:
+	"""Tracked files one touch names: itself, the files under it (a folder), or the files its glob matches. Case-sensitive like
+	git; a tracked name is never used as a pattern; a folder is a range of the sorted list (bisect), a glob compiled once."""
+	if p in m["have"]:
+		return (p,)
+	if not p:
+		return ()
+	if GLOB.search(p):
+		match = re.compile(fnmatch.translate(p)).match
+		return tuple(f for f in m["tracked"] if match(f))
+	srt, pre = m["sorted"], p + "/"
+	out, i = [], bisect.bisect_left(srt, pre)
+	while i < len(srt) and srt[i].startswith(pre):
+		out.append(srt[i])
+		i += 1
+	return tuple(out)
+
+
+def files_of(t: dict, m: dict) -> tuple[list[str], list[str]]:
+	"""(the ticket's repo files: touches matched against model `m`'s tracked files (a path, a folder or a glob), the result's
+	files that git tracks). Each touch's files are remembered in the model (per HEAD), at most HITS_MAX touches."""
+	memo, out = m.setdefault("hits", {}), {}
 	for touch in t.get("touches") or []:
-		p = str(touch).replace("\\", "/").strip().strip("/").removeprefix("./")
-		hits = [p] if p in have else [f for f in tracked if _overlap(p, f)]
-		out += [f for f in hits if f not in out]
-	res = [str(f).replace("\\", "/").strip().removeprefix("./") for f in ((t.get("result") or {}).get("files") or [])]
-	return out, [f for f in dict.fromkeys(res) if f in have]
+		p = _norm(touch)
+		if (got := memo.get(p)) is None:
+			if len(memo) >= HITS_MAX:
+				memo.clear()
+			got = memo[p] = _hits(p, m)
+		out.update(dict.fromkeys(got))
+	res = (_norm(f) for f in ((t.get("result") or {}).get("files") or []))
+	return list(out), [f for f in dict.fromkeys(res) if f in m["have"]]
 
 
 def query_words(t: dict) -> set[str]:
@@ -180,33 +223,47 @@ def sections(path: Path, words: set[str], k: int = SECTIONS) -> list[str]:
 	return [slug for _, _, slug in sorted(scored)[:k]]
 
 
+def _named(root: Path, path: str, m: dict, named: set) -> bool:
+	"""A doc the ticket itself names worth listing: a .md that is big (MIN_DOC) or named exactly (not just one of a folder's
+	files), and inside `root` once symlinks are resolved."""
+	from .errors import TicketError  # noqa: PLC0415
+	from .knowledge import _inside  # noqa: PLC0415
+	if not path.lower().endswith(".md") or (path not in m["big"] and path not in named):
+		return False
+	try:
+		_inside(root.resolve(), path)
+	except TicketError:
+		return False
+	return True
+
+
 def update(root: Path | None, t: dict) -> list[dict]:
-	"""context()'s `update`: the docs this ticket's change usually updates, at most UPDATE_MAX: docs in its touches, then docs in
-	its result's files, then big docs that changed in at least RATE of the commits that changed one of its files (best rate
-	first). Each {path, why, sections: [path#slug]}. [] without git history."""
+	"""context()'s `update`: the docs this ticket's change often updates, at most UPDATE_MAX: up to NAMED_MAX docs in its touches
+	or its result's files (big ones, or named exactly), then big docs that changed in at least RATE of the commits that changed
+	one of its files (best rate first). Each {path, why, sections: [path#slug], trust: "trusted"} (repo file names and git
+	history, no ticket text). [] without git history."""
 	if root is None or not (m := model(root)):
 		return []
-	mine, res = files_of(t, m["tracked"])
+	mine, res = files_of(t, m)
+	named = {_norm(x) for x in t.get("touches") or []} | set(res)
 	out, seen = [], set()
 
 	def add(path, why):
 		if path not in seen and len(out) < UPDATE_MAX:
 			seen.add(path)
 			out.append({"path": path, "why": why})
-	for f in mine:
-		if f.lower().endswith(".md"):
-			add(f, "in touches")
-	for f in res:
-		if f.lower().endswith(".md"):
-			add(f, "in the result's files")
+	for f, why in [(f, "in touches") for f in mine] + [(f, "in the result's files") for f in res]:
+		if len(out) < NAMED_MAX and f not in seen and _named(root, f, m, named):
+			add(f, why)
 	best = {}
 	for f in dict.fromkeys(mine + res):
 		for d, k, n in m["pairs"].get(f, []):
 			if d not in best or (k / n, k) > (best[d][1] / best[d][2], best[d][1]):
 				best[d] = (f, k, n)
 	for d, (f, k, n) in sorted(best.items(), key=lambda kv: (-kv[1][1] / kv[1][2], -kv[1][1], kv[0])):
-		add(d, f"usually changes with {f} ({k} of {n} commits)")
+		add(d, f"often changes with {f} ({k} of {n} commits)")
 	words = query_words(t)
 	for e in out:
-		e["sections"] = [f"{e['path']}#{s}" for s in sections(root / e["path"], words)] if e["path"].lower().endswith(".md") else []
+		e["sections"] = [f"{e['path']}#{s}" for s in sections(root / e["path"], words)]
+		e["trust"] = "trusted"
 	return out

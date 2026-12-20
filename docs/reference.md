@@ -367,11 +367,11 @@ each doc marked `trust: trusted` (board / tag (`docs_by_tag`) / profile docs) or
 graph's edges) and an error for anything missing. A doc or attachment that is not valid UTF-8 (often a file saved as Windows-1252) is still
 inlined, with each bad byte as U+FFFD so the reply stays valid UTF-8, and gets a `warning` naming the first bad byte; `read_doc` adds the same `warning`.
 A context also carries `update`: up to 5 docs the change will probably have to update, as pointers without text,
-`{path, why, sections}`. `why` is `in touches`, `in the result's files`, or `usually changes with <file> (k of n commits)`:
+`{path, why, sections, trust}`. `why` is `in touches`, `in the result's files` (at most 2 of those: a big doc, or one named exactly), or `often changes with <file> (k of n commits)`:
 from the project's git history, a tracked `.md` of at least 20,000 bytes that changed in at least 30% (and at least 3) of
 the commits that changed one of the ticket's files (its `touches`, matched against the files git tracks, and its result's
 files). `sections` = up to 3 `path#heading` anchors for `read_doc`: the doc's innermost headings whose words best match the
-ticket's title, body, `done_when` and tags. It is a hint, not a rule. Without git history (a database board, a repo with no
+ticket's title, body, `done_when` and tags. `trust` is `trusted` (repo file names and git history, no ticket text). It is a hint, not a rule. Without git history (a database board, a repo with no
 commits, no `git` binary) `update` is `[]`. The history is read once per commit checked out (HEAD is checked at most every 30 s). The drawer's **Knowledge**
 list shows the same; click a doc to read it and follow its links. Paths can't
 leave the project folder; only text files are read or attached.
