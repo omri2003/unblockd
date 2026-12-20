@@ -29,9 +29,10 @@ UPDATE_MAX = 5           # docs listed per ticket
 NAMED_MAX = 2            # of those, docs the ticket itself names (touches, result files): the rest stay for co-change docs
 SECTIONS = 3             # section anchors per doc
 GIT_TIMEOUT = 30
+RETRY_S = 600.0          # a failed build (git log timed out on a cold disk) is tried again after this long, even if HEAD stands still
 
 _HEAD: dict[str, tuple[float, str | None, str]] = {}  # folder -> (when asked, HEAD sha or None = not a repo / no commits, folder's path in the repo)
-_MODEL: dict[str, tuple[str, dict | None]] = {}   # folder -> (HEAD sha, model or None = that build failed: retried when HEAD moves)
+_MODEL: dict[str, tuple[str, dict | None, float]] = {}   # folder -> (HEAD sha, model or None = that build failed, when built): a failure is retried when HEAD moves or after RETRY_S
 HITS_MAX = 4096                                    # touches remembered per model (files_of)
 GLOB = re.compile(r"[*?\[]")
 _SEC: dict[str, tuple[tuple, dict]] = {}          # doc file -> ((mtime_ns, size), section index)
@@ -118,18 +119,20 @@ def model(root: Path) -> dict | None:
 	if sha is None:
 		return None
 	k = str(root)
+	def fresh(got):
+		return got and got[0] == sha and (got[1] is not None or time.monotonic() - got[2] < RETRY_S)
 	got = _MODEL.get(k)
-	if got and got[0] == sha:
+	if fresh(got):
 		return got[1]
 	with _BUILD:
 		got = _MODEL.get(k)
-		if got and got[0] == sha:
+		if fresh(got):
 			return got[1]
 		try:
 			m = build(root, sha, pre)
 		except GitError:
-			m = None  # remembered for this sha: a git log that timed out must not hold _BUILD again on every context
-		_MODEL[k] = (sha, m)
+			m = None  # remembered for RETRY_S: a git log that timed out must not hold _BUILD again on every context
+		_MODEL[k] = (sha, m, time.monotonic())
 		return m
 
 
@@ -252,9 +255,11 @@ def update(root: Path | None, t: dict) -> list[dict]:
 		if path not in seen and len(out) < UPDATE_MAX:
 			seen.add(path)
 			out.append({"path": path, "why": why})
-	for f, why in [(f, "in touches") for f in mine] + [(f, "in the result's files") for f in res]:
-		if len(out) < NAMED_MAX and f not in seen and _named(root, f, m, named):
-			add(f, why)
+	cands = [(f, "in touches") for f in mine] + [(f, "in the result's files") for f in res]
+	for exact in (True, False):  # docs the ticket names by their exact path first, then big docs found under a folder or glob touch
+		for f, why in cands:
+			if (f in named) == exact and len(out) < NAMED_MAX and f not in seen and _named(root, f, m, named):
+				add(f, why)
 	best = {}
 	for f in dict.fromkeys(mine + res):
 		for d, k, n in m["pairs"].get(f, []):

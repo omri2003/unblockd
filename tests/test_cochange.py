@@ -154,6 +154,10 @@ class CoChangeTest(unittest.TestCase):
 			cochange._HEAD.clear()
 			self.assertIsNone(cochange.model(self.root))
 			self.assertEqual(len(calls), 2)  # HEAD moved: tried again
+			sha, m, when = cochange._MODEL[str(self.root)]
+			cochange._MODEL[str(self.root)] = (sha, m, when - cochange.RETRY_S - 1)
+			self.assertIsNone(cochange.model(self.root))
+			self.assertEqual(len(calls), 3)  # same HEAD, but RETRY_S later: tried again (a cold-disk timeout must not stick for days)
 		cochange._HEAD.clear()
 		self.r.commit({"a.py": "again"})
 		self.assertIsNotNone(cochange.model(self.root))
@@ -181,6 +185,10 @@ class CoChangeTest(unittest.TestCase):
 		got = cochange.update(root, {"title": "x", "touches": ["x.md", "y.md"], "result": {"files": ["z.md"]}})
 		self.assertEqual([(e["path"], e["why"]) for e in got], [("x.md", "in touches"), ("y.md", "in touches")])  # NAMED_MAX
 		self.assertEqual(cochange.NAMED_MAX, 2)
+		r.commit({"notes/big2.md": REF + "\n"})
+		cochange._HEAD.clear()
+		got = cochange.update(root, {"title": "x", "touches": ["notes", "y.md"]})
+		self.assertEqual([e["path"] for e in got], ["y.md", "notes/big.md"])  # a doc named exactly comes before a folder's big docs
 		real = kn._inside
 
 		def fence(base, rel):  # what _inside says of a symlink out of the folder (the real one runs below where symlinks work)

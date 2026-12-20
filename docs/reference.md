@@ -367,7 +367,7 @@ each doc marked `trust: trusted` (board / tag (`docs_by_tag`) / profile docs) or
 graph's edges) and an error for anything missing. A doc or attachment that is not valid UTF-8 (often a file saved as Windows-1252) is still
 inlined, with each bad byte as U+FFFD so the reply stays valid UTF-8, and gets a `warning` naming the first bad byte; `read_doc` adds the same `warning`.
 A context also carries `update`: up to 5 docs the change will probably have to update, as pointers without text,
-`{path, why, sections, trust}`. `why` is `in touches`, `in the result's files` (at most 2 of those: a big doc, or one named exactly), or `often changes with <file> (k of n commits)`:
+`{path, why, sections, trust}`. `why` is `in touches`, `in the result's files` (at most 2 of those: one named exactly first, then a big doc under a folder; touches match case-sensitively, like git, even on Windows), or `often changes with <file> (k of n commits)`:
 from the project's git history, a tracked `.md` of at least 20,000 bytes that changed in at least 30% (and at least 3) of
 the commits that changed one of the ticket's files (its `touches`, matched against the files git tracks, and its result's
 files). `sections` = up to 3 `path#heading` anchors for `read_doc`: the doc's innermost headings whose words best match the
