@@ -293,7 +293,7 @@ class KnowledgeTest(unittest.TestCase):
 	def test_docs_preloaded_is_checked(self):  # AI-100
 		(self.repo / "docs").mkdir(exist_ok=True)
 		for bad in ("AGENTS.md", ["../x.md"], ["AGENTS.md#traps"], [""], [3], ["x" * 201], ["a.md"] * 31, ["docs/*.md"], ["a?.md"], ["[ab].md"],
-		            ["docs/"], ["docs"], ["/etc/AGENTS.md"], ["\\\\srv\\a.md"], ["C:/repo/AGENTS.md"], ["c:AGENTS.md"]):
+		            ["docs/"], [" AGENTS.md"], ["AGENTS.md "], ["/etc/AGENTS.md"], ["\\\\srv\\a.md"], ["C:/repo/AGENTS.md"], ["c:AGENTS.md"]):
 			with self.assertRaisesRegex(TicketError, r'docs_preloaded is a list of up to 30 repo paths.*e\.g\. \["AGENTS\.md"\]'):
 				self._preload(bad).config
 		cfg = json.loads((self.s.dir / "unblockd.json").read_text(encoding="utf-8"))

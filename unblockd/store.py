@@ -403,14 +403,13 @@ PRELOADED_MAX = 30  # paths in docs_preloaded (AI-100)
 PRELOADED_PATH_MAX = 200  # characters per docs_preloaded path
 
 
-def _preloaded_path(x: str, tickets_dir: Path | None) -> bool:
+def _preloaded_path(x: str) -> bool:
 	"""One docs_preloaded entry: a repo-relative path of ONE file, matched exactly by context() (so a glob, a folder or an absolute
-	path would silently match nothing). A folder board checks its repo (the folder holding tickets/) for a folder of that name."""
-	if not (0 < len(x) <= PRELOADED_PATH_MAX) or ".." in x or "#" in x or any(c in x for c in "*?["):
+	path would silently match nothing). Checks the string only: a check on disk would run on every config load, and one entry that
+	later became a folder would stop the board from opening."""
+	if not (0 < len(x) <= PRELOADED_PATH_MAX) or x != x.strip() or ".." in x or "#" in x or any(c in x for c in "*?["):
 		return False
-	if x[0] in "/\\" or x[-1] in "/\\" or re.match(r"[A-Za-z]:", x):
-		return False
-	return tickets_dir is None or not (Path(tickets_dir).parent / x).is_dir()
+	return not (x[0] in "/\\" or x[-1] in "/\\" or re.match(r"[A-Za-z]:", x))
 
 
 def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict:
@@ -492,7 +491,7 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 	if not (isinstance(cfg["docs"], list) and all(isinstance(x, str) for x in cfg["docs"])):
 		raise TicketError(f"{CONFIG_FILE}: docs is a list of repo paths")
 	dp = cfg["docs_preloaded"]
-	if not (isinstance(dp, list) and len(dp) <= PRELOADED_MAX and all(isinstance(x, str) and _preloaded_path(x, tickets_dir) for x in dp)):
+	if not (isinstance(dp, list) and len(dp) <= PRELOADED_MAX and all(isinstance(x, str) and _preloaded_path(x) for x in dp)):
 		raise TicketError(f"{CONFIG_FILE}: docs_preloaded is a list of up to {PRELOADED_MAX} repo paths of whole docs your workers' harness already loads, "
 		                  "e.g. [\"AGENTS.md\"] when CLAUDE.md says @AGENTS.md: one file each, relative to the repo (no folder or trailing /, "
 		                  f"no glob * ? [, no leading / or drive letter, no .., no #section, up to {PRELOADED_PATH_MAX} characters each)")
