@@ -112,6 +112,22 @@ class DocsEvalTest(unittest.TestCase):
 		again = self.ev.score(self.s, claims, self.repo, seed=3)["sections"]
 		self.assertEqual(again, s)  # seeded: the control is the same every run
 
+	def test_update_entries_count_as_listed_and_their_anchors_as_sections(self):
+		from unittest import mock
+		from unblockd import cochange
+		up = [{"path": "docs/big.md", "why": "usually changes with x.py (3 of 4 commits)", "sections": ["docs/big.md#three", "docs/big.md#four"]}]
+		claims = [{"ticket": "T-1", "needs": [{"path": "docs/big.md", "how": "written", "kind": "edit", "sections": ["three"]},
+		                                      {"path": "docs/b.md", "how": "read", "kind": "edit", "sections": []}]}]
+		with mock.patch.object(cochange, "update", lambda root, t: [dict(u) for u in up]):
+			r = self.ev.score(self.s, claims, self.repo, seed=1)
+		e = r["recall"]["all"]["edit"]
+		self.assertEqual((e["needed"], e["full"], e["listed"]), (2, 0, 1))  # big.md named by update (no text); b.md only indexed
+		s = r["sections"]["edit"]
+		self.assertEqual((s["with_section_entries"], s["hit_full"], s["hit_listed"]), (1, 0, 1))  # anchors: listed, never full
+		self.assertAlmostEqual(s["random_hit"], 0.4, delta=0.15)  # 2 random headings of 5
+		self.assertEqual(r["cost"]["update_chars_mean"], len(json.dumps(up)))
+		self.assertEqual(r["cost"]["chars_mean"], r["rows"][0]["chars"])  # pointers are not inlined text
+
 	def test_preloaded_follows_imports_up_to_the_hop_limit(self):
 		d = Path(self.tmp.name) / "hops"
 		(d / "docs").mkdir(parents=True)

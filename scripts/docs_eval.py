@@ -20,7 +20,7 @@ tracks it (scratch files are not docs; needs_untracked counts the ones dropped).
   .claude/CLAUDE.md and their @imports (4 hops, outside code, as Claude Code loads them)
 - partial: + a section of it sent with text, not known to hold what was needed (no section truth, or a miss)
 - listed: + named without text (path + outline: one read_doc away), or a file in the folder of a skill the context names
-  (descriptors only, UI-77: SKILL.md leads to its own files)
+  (descriptors only, UI-77: SKILL.md leads to its own files), or an `update` entry (AI-101; its anchors are section entries)
 - indexed: + named by a preloaded file (a path, or a `<name>` template such as docs/arch/<component>.md)
 Each is reported for consult and edit needs (strong: read, doc, bash, written) and grep-only ones, for every claim, without
 windows that ended at the next claim (an orchestrator claiming several tickets: its window holds other tickets' reads) and,
@@ -28,7 +28,8 @@ with --board-repo, for the claims replayed on the board as it was; ci95 = ticket
 - sections: needs with section truth, in the same classes; hit = a path#heading entry whose section holds a truth heading
   (full = with text, listed = any); random = as many headings drawn at random (seeded), random_chars = random headings up
   to the same total chars: the score a blind pick gets.
-- cost: chars = inlined_chars, mean over every claim (zero-need ones included); preloaded_chars = what the harness loads
+- cost: chars = inlined_chars, mean over every claim (zero-need ones included); update_chars_mean = the JSON of the `update`
+  pointers (no text, so outside inlined_chars); preloaded_chars = what the harness loads
   every session (HTML comments stripped, as Claude Code does), so chars_mean_incl_preloaded shows that moving text into a
   preloaded file is not free; per_covered_need = all chars / strong needs the context itself added in full (not
   preloaded); resent = chars of inlined docs that were preloaded anyway (budget spent twice).
@@ -178,7 +179,7 @@ def score(store, claims: list[dict], root: Path, budget: int | None = None, seed
 			continue
 		whole = {d["path"] for d in ctx["docs"] if "content" in d and "#" not in d["path"]}
 		part = {d["path"].partition("#")[0] for d in ctx["docs"] if "content" in d and "#" in d["path"]}
-		named = {d["path"].partition("#")[0] for d in ctx["docs"]}
+		named = {d["path"].partition("#")[0] for d in ctx["docs"]} | {u["path"] for u in ctx.get("update", [])}  # update: named, no text (AI-101)
 		skills = [Path(k["path"]).parent.as_posix() + "/" for k in ctx.get("capabilities", {}).get("skills", [])]
 		needs = []
 		for n in needs_of(c):
@@ -196,7 +197,7 @@ def score(store, claims: list[dict], root: Path, budget: int | None = None, seed
 			needs.append(need)
 		resent = sum(len(d["content"]) for d in ctx["docs"] if "content" in d and d["path"].partition("#")[0] in pre)
 		rows.append({"ticket": c["ticket"], "ended_by": c.get("ended_by", ""), "board": board, "chars": ctx["inlined_chars"],
-		             "resent": resent, "needs": needs})
+		             "update_chars": len(json.dumps(ctx.get("update", []))) if ctx.get("update") else 0, "resent": resent, "needs": needs})
 	misses = {}
 	for r in rows:
 		for n in r["needs"]:
@@ -222,6 +223,7 @@ def _section_score(ctx, path, truth: set[int], sec: Sections, rnd: random.Random
 	headings (random), and headings up to the same total chars (random_chars, at least one)."""
 	inside = lambda ab: ab is not None and any(ab[0] <= t < ab[1] for t in truth)
 	entries = [d for d in ctx["docs"] if d["path"].partition("#")[0] == path and "#" in d["path"]]
+	entries += [{"path": a} for u in ctx.get("update", []) if u["path"] == path for a in u.get("sections", [])]  # anchors, no text (AI-101)
 	spans = [(sec.span(path, d["path"].partition("#")[2]), "content" in d) for d in entries]
 	out = {"whole": any(d["path"] == path and "content" in d for d in ctx["docs"]), "entries": len(entries),
 	       "full": any(inside(ab) and has for ab, has in spans), "listed": any(inside(ab) for ab, _ in spans)}
@@ -300,7 +302,8 @@ def _cost(rows, preloaded_chars: int) -> dict:
 	chars = sum(r["chars"] for r in rows)
 	sent = sum(1 for r in rows for n in r["needs"] if n["how"] in STRONG and n["added"])
 	mean = round(chars / len(rows)) if rows else 0
-	return {"chars_mean": mean, "preloaded_chars": preloaded_chars, "chars_mean_incl_preloaded": mean + preloaded_chars,
+	return {"chars_mean": mean, "update_chars_mean": round(sum(r.get("update_chars", 0) for r in rows) / len(rows)) if rows else 0,
+	        "preloaded_chars": preloaded_chars, "chars_mean_incl_preloaded": mean + preloaded_chars,
 	        "zero_need_claims": sum(not any(n["how"] in STRONG for n in r["needs"]) for r in rows),
 	        "chars_per_covered_need": round(chars / sent) if sent else None,
 	        "resent_mean": round(sum(r["resent"] for r in rows) / len(rows)) if rows else 0}

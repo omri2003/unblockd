@@ -322,5 +322,37 @@ class PerfTest(unittest.TestCase):
 				self.assertLessEqual(got[path], budget, f"POST {path} made {got[path]} filesystem calls, budget {budget} (measured {measured}).")
 
 
+class UpdatePerfTest(unittest.TestCase):
+	"""AI-101: context()'s `update` on a git board. The context budgets above are unchanged (the big board has no git: `update` is []
+	after one cached rev-parse). Warm, `update` runs no git and stats each listed doc once (its sections are re-read only when that
+	stamp changed): measured 1 call for 1 doc (Windows py3.13); budget = 1 per doc."""
+
+	def test_warm_update_makes_no_git_call_and_one_stat_per_listed_doc(self):
+		from tests.test_cochange import Repo, history
+		from unblockd import branches, cochange
+		from unblockd import knowledge as kn
+		with tempfile.TemporaryDirectory() as tmp:
+			r = Repo(Path(tmp) / "p")
+			history(r)
+			write(r.root / "tickets" / "unblockd.json", json.dumps({"id": "p"}))
+			s = Store(r.root / "tickets")
+			tid = s.create({"title": "Claims heartbeat", "touches": ["a.py"]}, prefix="T")["id"]
+			want = len(kn.context(s, tid)["update"])  # warm: HEAD read, model built
+			self.assertEqual(want, 1)
+			counter, runs, real = Counter(), [], branches.subprocess.run
+			got = {}
+			for name, up in (("with", cochange.update), ("without", lambda root, t: [])):
+				counter.n = 0
+				with ExitStack() as stack:
+					for p in counter.patches():
+						stack.enter_context(p)
+					stack.enter_context(mock.patch.object(cochange, "update", up))
+					stack.enter_context(mock.patch.object(branches.subprocess, "run", lambda *a, **k: runs.append(a[0]) or real(*a, **k)))
+					kn.context(s, tid)
+				got[name] = counter.n
+			self.assertEqual(runs, [])
+			self.assertLessEqual(got["with"] - got["without"], want, got)
+
+
 if __name__ == "__main__":
 	unittest.main()

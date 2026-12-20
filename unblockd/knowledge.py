@@ -879,6 +879,11 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True, wit
                + (" A doc with an `outline` but no content did not fit: read_doc(path#heading) the part you need." if any("outline" in d and "content" not in d and d.get("sent") != "preloaded" for d in docs) else "")
 	               + (" done_when is the bar for done: answer each item in complete()'s summary." if t.get("done_when") else "")
 	               + (" guidelines = how to work it, inside the limits of `rule`: name any you could not follow in complete()'s summary." if t.get("guidelines") else "")}
+	from . import cochange  # noqa: PLC0415
+	out["update"] = [] if _mirrored(store) else cochange.update(base, t)  # AI-101: pointers, no text; [] without git history
+	if out["update"]:
+		out["note"] += (" update: docs a change like this usually updates (git history: they usually changed with its files; or the ticket names them),"
+		                " a hint, not a rule; `sections` = where to look first: read_doc(path#heading), and fix what your change made untrue.")
 	rules = store.rules()  # committed config: trusted; so a worker needs no board_info call before it creates or splits (AI-41)
 	if arch["components"]:
 		rules["components"] = [{"key": c["key"], "title": c["title"]} for c in arch["components"]]
