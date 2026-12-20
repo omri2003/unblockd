@@ -50,6 +50,7 @@ DEFAULT_CONFIG = {
 	# Knowledge every ticket on this board comes with: repo paths, folders or globs (see knowledge.py).
 	"docs": [],  # ["AGENTS.md", "docs/HANDOFF.md"]
 	"docs_by_tag": {},  # {"map": ["docs/MAP_BRIEF.md"]}: read only by tickets with that tag (trusted like board docs)
+	"docs_preloaded": [],  # ["AGENTS.md"]: docs the workers' harness already loads (CLAUDE.md's @AGENTS.md): context() names them, outline only, 0 budget (AI-100)
 	"architecture": "docs/arch",  # repo-relative folder of component notes (one .md per component, see knowledge.components); on when the folder exists, None = off
 	# Capabilities the agent harness provides. unblockd only DECLARES them (never starts a server, never stores a secret): the registry is the allow-list,
 	# agents[].skills/mcp, use_skills/use_mcp (every ticket on the board) and a ticket's skills/mcp field select from it by name.
@@ -398,6 +399,19 @@ def load_config(tickets_dir: Path) -> dict:
 	return config_from(*FileBackend(tickets_dir).read_config(), Path(tickets_dir))
 
 
+PRELOADED_MAX = 30  # paths in docs_preloaded (AI-100)
+PRELOADED_PATH_MAX = 200  # characters per docs_preloaded path
+
+
+def _preloaded_path(x: str) -> bool:
+	"""One docs_preloaded entry: a repo-relative path of ONE file, matched exactly by context() (so a glob, a folder or an absolute
+	path would silently match nothing). Checks the string only: a check on disk would run on every config load, and one entry that
+	later became a folder would stop the board from opening."""
+	if not (0 < len(x) <= PRELOADED_PATH_MAX) or x != x.strip() or ".." in x or "#" in x or any(c in x for c in "*?["):
+		return False
+	return not (x[0] in "/\\" or x[-1] in "/\\" or re.match(r"[A-Za-z]:", x))
+
+
 def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict:
 	"""DEFAULT_CONFIG overlaid with a board's own settings (`user`, None = none), validated. `where` names them in errors;
 	tickets_dir = a files board's folder (skill / mcp doc paths are checked inside its project), None for other connectors."""
@@ -476,6 +490,11 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 			raise TicketError(f"{CONFIG_FILE}: owner {o['name']}: kind must be \"human\" or \"agent\" (got {o.get('kind')!r})")
 	if not (isinstance(cfg["docs"], list) and all(isinstance(x, str) for x in cfg["docs"])):
 		raise TicketError(f"{CONFIG_FILE}: docs is a list of repo paths")
+	dp = cfg["docs_preloaded"]
+	if not (isinstance(dp, list) and len(dp) <= PRELOADED_MAX and all(isinstance(x, str) and _preloaded_path(x) for x in dp)):
+		raise TicketError(f"{CONFIG_FILE}: docs_preloaded is a list of up to {PRELOADED_MAX} repo paths of whole docs your workers' harness already loads, "
+		                  "e.g. [\"AGENTS.md\"] when CLAUDE.md says @AGENTS.md: one file each, relative to the repo (no folder or trailing /, "
+		                  f"no glob * ? [, no leading / or drive letter, no .., no #section, up to {PRELOADED_PATH_MAX} characters each)")
 	dbt = cfg["docs_by_tag"]
 	if not isinstance(dbt, dict):
 		raise TicketError(f"{CONFIG_FILE}: docs_by_tag is an object of tag -> list of repo paths, e.g. {{\"map\": [\"docs/MAP_BRIEF.md\"]}}")
@@ -1075,7 +1094,8 @@ class Store:
 		return {"deleted": name, "profile": gone, "config": self.config}
 
 	def restore_profile(self, profile: dict, by: str = "human") -> dict:
-		"""Undo of delete_profile: put the stored entry back whole (tools, lease and all), last in the list."""
+		"""Undo of delete_profile: put the stored entry back whole (tools, lease and all), last in the list. `warnings` like
+		set_profile's when its instructions pass INSTRUCTIONS_SOFT (DOCS-33)."""
 		by = str(by or "human").strip()[:40] or "human"
 		if self.profile_of(by):
 			raise TicketError(f"agent profiles are the owner's to change, and {by!r} is a worker: tell the human what to change (ask_human)")
@@ -1093,7 +1113,10 @@ class Store:
 			config_from(raw, where, self.dir)
 			self._save_config(raw, by, f"restore profile {profile['name']}", before=old)
 		self._locked(run)
-		return {"restored": profile["name"], "config": self.config}
+		out = {"restored": profile["name"], "config": self.config}
+		if (long := self.profile_warnings([profile])):
+			out["warnings"] = long
+		return out
 
 	def _save_config(self, raw: dict, by: str, note: str, before: dict | None = None) -> None:
 		"""Write the board's own settings (caller holds the lock; files: unblockd.json re-indented, other keys kept), reload them, log one

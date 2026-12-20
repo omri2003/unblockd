@@ -228,6 +228,86 @@ class KnowledgeTest(unittest.TestCase):
 			with self.assertRaisesRegex(TicketError, msg):
 				Store(self.s.dir).config
 
+	def _preload(self, paths, ticket_docs=None):
+		cfg = json.loads((self.s.dir / "unblockd.json").read_text(encoding="utf-8"))
+		cfg["docs_preloaded"] = paths
+		(self.s.dir / "unblockd.json").write_text(json.dumps(cfg), encoding="utf-8")
+		return Store(self.s.dir)
+
+	def test_preloaded_doc_is_named_without_text_or_budget(self):  # AI-100: the harness already loads it (CLAUDE.md's @AGENTS.md)
+		(self.repo / "AGENTS.md").write_text("# Agents\nStart here.\n## Files\nlist\n## Traps\nmany\n", encoding="utf-8")
+		before = kn.context(self.s, "CMB-1")
+		self.assertEqual(before["docs"][0]["sent"], "full")
+		s = self._preload(["AGENTS.md"])
+		ctx = kn.context(s, "CMB-1")
+		a = ctx["docs"][0]
+		self.assertEqual((a["path"], a["source"], a["trust"], a["sent"]), ("AGENTS.md", "board", "trusted", "preloaded"))
+		self.assertNotIn("content", a)
+		self.assertEqual(a["outline"], ["# Agents", "## Files", "## Traps"])
+		self.assertEqual(len(a["outline_chars"]), 3)
+		self.assertEqual(ctx["inlined_chars"], before["inlined_chars"] - len(before["docs"][0]["content"]))  # 0 budget
+		self.assertIn('"preloaded"', ctx["note"])
+		self.assertNotIn("did not fit", ctx["note"])  # its outline is not a doc that missed the budget
+		self.assertEqual(ctx["docs"][1:], before["docs"][1:])  # every other doc unchanged
+		tight = kn.context(s, "CMB-1", budget=ctx["inlined_chars"])  # what the others need is enough: the preloaded doc costs nothing
+		self.assertEqual({d["sent"] for d in tight["docs"][1:] if "error" not in d and not d.get("image")}, {"full"})
+		self.assertNotIn("sent", kn.context(s, "CMB-1", inline=False)["docs"][0])  # inline=False: no `sent`, as before
+		b = kn.brief(s, kn.context(s, "CMB-1"))  # brief and dedupe leave it alone: it has no text
+		self.assertEqual((b["docs"][0]["sent"], b["inlined_chars"]), ("preloaded", 0))
+		two = kn.dedupe_contexts([kn.context(s, "CMB-1"), kn.context(s, "CMB-1")])
+		self.assertEqual([c["docs"][0]["sent"] for c in two], ["preloaded", "preloaded"])
+		self.assertIsNone(kn.fits_budget(s, "CMB-1", ctx))
+
+	def test_preloaded_one_heading_no_outline_and_sections_too(self):  # AI-100
+		s = self._preload(["./AGENTS.md"])  # ./ is the same path
+		self.assertNotIn("outline", kn.context(s, "CMB-1")["docs"][0])  # 0-1 headings: nothing to pick from
+		(self.repo / "AGENTS.md").write_text("# Agents\nhi\n## Traps\nmany\n", encoding="utf-8")
+		s.update("CMB-1", {"docs": ["AGENTS.md#traps"]})
+		cfg = json.loads((self.s.dir / "unblockd.json").read_text(encoding="utf-8"))
+		cfg["docs"] = []
+		(self.s.dir / "unblockd.json").write_text(json.dumps(cfg), encoding="utf-8")
+		sec = next(d for d in kn.context(Store(self.s.dir), "CMB-1")["docs"] if d["path"] == "AGENTS.md#traps")
+		self.assertEqual((sec["sent"], sec["section"]), ("preloaded", "traps"))  # a section of a preloaded doc is preloaded too
+		self.assertNotIn("content", sec)
+		self.assertIn("outline", sec)
+
+	def test_preloaded_missing_doc_keeps_its_error(self):  # AI-100: the harness could not load it either
+		(self.repo / "AGENTS.md").unlink()
+		a = kn.context(self._preload(["AGENTS.md"]), "CMB-1")["docs"][0]
+		self.assertEqual((a["sent"], a["error"]), ("error", "missing"))
+
+	def test_preloaded_doc_over_max_file_is_preloaded_not_too_big(self):  # AI-100: the harness loads it whatever its size
+		big = "# Agents\n" + "x" * kn.MAX_FILE + "\n## Traps\nmany\n"
+		(self.repo / "AGENTS.md").write_text(big, encoding="utf-8")
+		a = kn.context(self.s, "CMB-1")["docs"][0]
+		self.assertEqual((a["sent"], a["error"][:12]), ("too_big", "too big to i"))  # not preloaded: as before
+		ctx = kn.context(self._preload(["AGENTS.md"]), "CMB-1")
+		a = ctx["docs"][0]
+		self.assertEqual(a["sent"], "preloaded")
+		self.assertNotIn("error", a)
+		self.assertNotIn("content", a)
+		self.assertEqual(a["outline"], ["# Agents", "## Traps"])
+		self.assertNotIn("did not fit", ctx["note"])
+		self.assertTrue(ctx["note"].count('A doc with sent "preloaded"'))
+
+	def test_docs_preloaded_is_checked(self):  # AI-100
+		(self.repo / "docs").mkdir(exist_ok=True)
+		for bad in ("AGENTS.md", ["../x.md"], ["AGENTS.md#traps"], [""], [3], ["x" * 201], ["a.md"] * 31, ["docs/*.md"], ["a?.md"], ["[ab].md"],
+		            ["docs/"], [" AGENTS.md"], ["AGENTS.md "], ["/etc/AGENTS.md"], ["\\\\srv\\a.md"], ["C:/repo/AGENTS.md"], ["c:AGENTS.md"]):
+			with self.assertRaisesRegex(TicketError, r'docs_preloaded is a list of up to 30 repo paths.*e\.g\. \["AGENTS\.md"\]'):
+				self._preload(bad).config
+		cfg = json.loads((self.s.dir / "unblockd.json").read_text(encoding="utf-8"))
+		cfg.pop("docs_preloaded")
+		(self.s.dir / "unblockd.json").write_text(json.dumps(cfg), encoding="utf-8")
+		s = Store(self.s.dir)
+		self.assertEqual(s.config["docs_preloaded"], [])  # default
+		with self.assertRaisesRegex(TicketError, "board settings are the owner's"):
+			s.update_board({"docs_preloaded": ["AGENTS.md"]}, by="backend-1")  # a worker can't widen what it skips
+		with self.assertRaisesRegex(TicketError, r"1 problem, nothing changed: \(1\) docs_preloaded is a list"):
+			s.update_board({"docs_preloaded": ["../x.md"]}, by="omri")
+		self.assertEqual(s.update_board({"docs_preloaded": ["AGENTS.md"]}, by="omri")["settings"]["docs_preloaded"], ["AGENTS.md"])
+		self.assertEqual(kn.context(s, "CMB-1")["docs"][0]["sent"], "preloaded")
+
 	def test_complete_stores_a_result_and_dependents_get_it_as_upstream(self):
 		self.s.create({"title": "riposte", "pillar": "COMBAT", "blocked_by": ["CMB-1"]}, tid="CMB-2")
 		self.s.create({"title": "unrelated", "pillar": "COMBAT", "blocked_by": ["CMB-1"]}, tid="CMB-3")
