@@ -1148,6 +1148,9 @@ try {
 			await page.click('#apanel [data-pfsave]'); await page.waitForSelector('#apanel .pfed', { state: 'detached' });
 			ok(await page.evaluate(() => fetch('/api/meta').then((r) => r.json()).then((m) => m.config.agents.find((a) => a.name === 'researcher')?.instructions === 'Cite sources.')), `[${tag}] profiles: saved to unblockd.json`);
 			ok(/1 ticket matches two profiles|tickets match two profiles/.test(await page.locator('#apanel .tlbox').first().innerText()), `[${tag}] profiles: the list warns on a double match`);
+			await page.click('#apanel [data-pfedit="researcher"]'); await page.fill('#apanel [data-pff="instructions"]', 'Cite sources.'.repeat(25)); // DOCS-33: over 300 chars is saved, with a how-to-fix toast
+			await page.click('#apanel [data-pfsave]'); await page.waitForSelector('#apanel .pfed', { state: 'detached' });
+			await visible('#toasts .toast:has-text("instructions are 325 chars")', 'long instructions warning toast');
 			await page.click('#apanel [data-pfedit="researcher"]'); await page.click('#apanel [data-pfdel]');
 			await page.waitForFunction(() => fetch('/api/meta').then((r) => r.json()).then((m) => !m.config.agents.some((a) => a.name === 'researcher')));
 			await visible('#toasts .toast:has-text("Deleted profile researcher")', 'profile delete toast');

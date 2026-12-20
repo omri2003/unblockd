@@ -2075,19 +2075,20 @@ function profilesHtml(){
     ${ags.length&&(unr||dbl)?`<p class="pfw">${[unr&&`⚠ ${unr} open ticket${unr===1?'':'s'} no profile gets`,dbl&&`⚠ ${dbl} ticket${dbl===1?' matches':'s match'} two profiles (the first listed gets ${dbl===1?'it':'them'})`].filter(Boolean).join(' · ')}</p>`:''}
     ${AP.pf?pfEditHtml():`<div class="tlact"><button type="button" class="btn sm" data-pfnew>New profile</button><span class="hint">or start from</span><span class="tls">${tpl}</span></div>`}</div>`;
 }
+const warnToasts=v=>(v?.warnings||[]).forEach(w=>toast(w)); // DOCS-33: a save's how-to-fix lines (profile instructions over 300 chars, a board's first profile), one toast each, never blocking
 async function pfAfter(v){ if(v&&v.config) applyConfig(v.config); await load(true); loadTools(); } // the routing changed: tickets (t.agent), tools tab (its profile list)
 async function pfSave(){ const f=AP.pf; if(!f) return; const p=pfSend(f.d), old=f.name&&(CFG.agents||[]).find(a=>a.name===f.name);
   try{ const v=await jf(API+'/profiles'+(f.name?'/'+encodeURIComponent(f.name):''),f.name?'PUT':'POST',{profile:p,...by()});
     AP.pf=null; await pfAfter(v); const n=v.gets.count, msg=`${f.name?'Saved':'Created'} ${p.name}: gets ${n} open ticket${n===1?'':'s'}`;
-    toast(msg,{undo:f.name?()=>pfPut(p.name,old):()=>pfDelete(p.name,1)}); (v.warnings||[]).forEach(w=>toast(w));
+    toast(msg,{undo:f.name?()=>pfPut(p.name,old):()=>pfDelete(p.name,1)}); warnToasts(v);
   }catch(er){ f.err=String(er.message||er); renderAgents(); } }
-async function pfPut(name,a){ try{ const v=await jf(API+'/profiles/'+encodeURIComponent(name),'PUT',{profile:pfSend(pfOf(a)),...by()}); await pfAfter(v); toast(`${name} restored`); }catch(er){ toast(er.message,{err:1}); } }
+async function pfPut(name,a){ try{ const v=await jf(API+'/profiles/'+encodeURIComponent(name),'PUT',{profile:pfSend(pfOf(a)),...by()}); await pfAfter(v); toast(`${name} restored`); warnToasts(v); }catch(er){ toast(er.message,{err:1}); } }
 async function pfDelete(name,undoing){ try{ const v=await jf(API+'/profiles/'+encodeURIComponent(name)+(me()?'?by='+encodeURIComponent(me()):''),'DELETE'); if(AP.pf?.name===name) AP.pf=null; await pfAfter(v);
     toast(undoing?`${name} removed again`:`Deleted profile ${name}`,undoing?{}:{undo:async()=>{try{await pfAfter(await jf(API+'/profiles/restore','POST',{profile:v.profile,...by()}));toast(`${name} is back`);}catch(er){toast(er.message,{err:1});}}}); }
   catch(er){ if(AP.pf?.name===name){AP.pf.err=String(er.message||er);renderAgents();} else toast(er.message,{err:1}); } }
 async function pfTemplate(k){ const t=PF_TPL[k], pil=CFG.pillars.filter(p=>t.kw.some(w=>p.key.toLowerCase()===w||String(p.name||'').toLowerCase().split(/\W+/).includes(w))).map(p=>p.key);
   try{ const v=await jf(API+'/profiles','POST',{profile:{name:k,tags:t.tags,pillars:pil,instructions:t.i},...by()}); await pfAfter(v); pfOpen(k); const n=v.gets.count;
-    toast(`Created ${k}: gets ${n} open ticket${n===1?'':'s'}. Edit it below`,{undo:()=>pfDelete(k,1)}); (v.warnings||[]).forEach(w=>toast(w)); }
+    toast(`Created ${k}: gets ${n} open ticket${n===1?'':'s'}. Edit it below`,{undo:()=>pfDelete(k,1)}); warnToasts(v); }
   catch(er){ toast(er.message,{err:1}); } }
 // the drawer's Agent row: who gets this ticket and why, other profiles that match, and a picker that pins one (writes the agent:<name> tag)
 function agentRow(t){
@@ -4114,7 +4115,7 @@ async function switchBoard(v,push=true){
   $('toasts').replaceChildren(); // an old toast's Undo would PATCH the same id on the new board
   $('board').innerHTML=$('nextUp').innerHTML=''; $('nextUp').className='next'; $('dQ').value=$('cin').value=$('q').value=''; $('q').classList.remove('err'); $('q').title=QT0; renderBulk(); scrollTo(0,0); // state0 already cleared the search
   // the page-load sequence (below), minus /api/boards
-  paintBoards(); loadNeeds(); STOR=m.storage||null; sHtml=null; applyConfig(m.config);
+  paintBoards(); loadNeeds(); STOR=m.storage||null; sHtml=null; applyConfig(m.config); warnToasts(m); // DOCS-33: meta's warnings once per board shown, never from a poll
   urlRead(); readColors(); renderBar(); setView(state.view);
   load(true).then(loadDigest);
 }
@@ -4125,7 +4126,7 @@ addEventListener('popstate',()=>{ // Back / Forward between boards switched in t
   switchBoard(v,false);
 });
 loadBoards().then(loadNeeds);
-fetch(API+'/meta',{cache:'no-store'}).then(r=>{if(r.status===404&&BOARD&&!location.search.includes('board=')){try{localStorage.removeItem('unblockd.board')}catch{} location.search='';}return r.json();}).then(m=>{STOR=m.storage||null;applyConfig(m.config);}).catch(()=>applyConfig()).finally(()=>{
+fetch(API+'/meta',{cache:'no-store'}).then(r=>{if(r.status===404&&BOARD&&!location.search.includes('board=')){try{localStorage.removeItem('unblockd.board')}catch{} location.search='';}return r.json();}).then(m=>{STOR=m.storage||null;applyConfig(m.config);warnToasts(m);}).catch(()=>applyConfig()).finally(()=>{
   urlRead(); readColors(); renderBar(); setView(state.view);
   load(true).then(loadDigest).then(()=>{const h=location.hash.slice(1);if(h&&BY.has(h))showTicket(h);});
 });
