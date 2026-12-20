@@ -371,7 +371,12 @@ A context also carries `update`: up to 5 docs the change will probably have to u
 from the project's git history, a tracked `.md` of at least 20,000 bytes that changed in at least 30% (and at least 3) of
 the commits that changed one of the ticket's files (its `touches`, matched against the files git tracks, and its result's
 files; or, without touches, the files its text names). `sections` = up to 3 `path#heading` anchors for `read_doc`: the doc's innermost headings whose words best match the
-ticket's title, body, `done_when` and tags. `trust` is `trusted` (repo file names, git counts and doc headings; ticket text may pick the files, but none of it is copied in). It is a hint, not a rule. Without git history (a database board, a repo with no
+ticket's title, body, `done_when` and tags. `trust` is `trusted` (repo file names, git counts and doc headings; ticket text may pick the files, but none of it is copied in). It is a hint, not a rule.
+An open ticket with no `touches` has no overlap protection (claims are kept apart by touches only), so its context also carries
+`named_files` (up to 3 tracked files its text names; files only, unlike the wider `suggested_touches` of a create or update reply) and `touch_clashes` (`[{path, id, agent}]`: those another live claim
+already touches), and the `note` asks the worker to set the files its plan edits; a board without profiles says this only when the
+text names a file. Setting `touches` on a claimed ticket returns `warnings` (never a refusal) naming each other live claim they
+overlap (on another branch: "expect a merge conflict") and each folder or glob entry. Without git history (a database board, a repo with no
 commits, no `git` binary) `update` is `[]`. The history is read once per commit checked out (HEAD is checked at most every 30 s). The drawer's **Knowledge**
 list shows the same; click a doc to read it and follow its links. Paths can't
 leave the project folder; only text files are read or attached.

@@ -2164,7 +2164,29 @@ class Store:
 			if not (t.get("result") or {}).get("summary"):
 				return {**self.get(t["id"]), "warnings": [_NO_REPORT.format(id=t["id"])]}
 		got = self.get(t["id"])
-		return {**got, "warnings": w} if (w := self.unroutable(got) + self.unmapped(got)) else got
+		w = self.unroutable(got) + self.unmapped(got) + (self._touch_warnings(t) if "touches" in clean else [])
+		return {**got, "warnings": w} if w else got
+
+	def _touch_warnings(self, t: dict) -> list[str]:
+		"""AI-104: touches set on a claimed ticket (the holder adopting files mid-work) are not checked against the claims already
+		live, so say which of them overlap (a warning, not a refusal, and not counted in CORE-91's `overlaps`: nothing was refused),
+		worded by branch (CORE-80: apart = a merge conflict later), and which entries are folders or globs (they hold back every ticket
+		touching a file under them). Reads the claims and the stored tickets only (CORE-85: no board derive under the lock), so a claim
+		on a branch known only from branch evidence (no branch= at claim) reads as same-branch here: the stricter wording."""
+		claims = self._claims()
+		if not (mine := claims.get(t["id"])) or not t.get("touches"):
+			return []
+		out = []
+		for o in self._overlaps(t, {k: c for k, c in claims.items() if k != t["id"]}, self._raw(), mine.get("branch")):
+			files = ", ".join(o["files"])
+			out.append(f"{o['id']} ({o['agent']} on branch {o['branch']}) also touches {files}: expect a merge conflict there" if o["apart"] else
+			           f"{o['id']} (held by {o['agent']}) also touches {files}: add_note to coordinate before you edit it, or narrow your touches")
+		base = self.backend.project_root()
+		for x in t["touches"]:
+			if any(c in x for c in "*?[") or x.endswith("/") or (base is not None and _is_dir(base, x)):
+				out.append(f"{x} is a folder or glob: while {t['id']} is held, claim_next holds back every ticket touching a file under it; "
+				           "name the files your plan edits if you can")
+		return out
 
 	def update_many(self, items: list, agent: str | None = None, by: str | None = None) -> dict:
 		"""Change several tickets in ONE locked, all-or-nothing step (re-prioritise, retag, set milestone / parent / components on a
@@ -4088,6 +4110,14 @@ def _title_words(title: str) -> frozenset:
 			_WORDS.clear()
 		got = _WORDS[title] = frozenset(ws)
 	return got
+
+
+def _is_dir(base, rel: str) -> bool:
+	"""Is a touches entry a folder of the project (one stat)?"""
+	try:
+		return (base / rel.replace("\\", "/").strip("/")).is_dir()
+	except (OSError, ValueError):
+		return False
 
 
 def _overlap(a: str, b: str) -> bool:
