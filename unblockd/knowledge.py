@@ -743,6 +743,17 @@ def fits_budget(store, tid: str, ctx: dict) -> int | None:
 	return max([full["inlined_chars"]] + [d["chars"] for d in full["docs"] if "file" in d and "content" in d])
 
 
+def preloaded(store) -> set[str]:
+	"""The board's docs_preloaded (AI-100): repo paths of whole docs the workers' harness already loads (CLAUDE.md's @AGENTS.md)."""
+	return {x.replace("\\", "/").removeprefix("./") for x in store.config.get("docs_preloaded") or []}
+
+
+def _is_preloaded(d: dict, pre: set[str]) -> bool:
+	"""A doc entry (or one section of it) that the harness already loads: sent without text and outside the budget. An attachment,
+	an image or a broken entry is never preloaded (a broken one keeps its error: the harness could not load it either)."""
+	return bool(pre) and d["path"].partition("#")[0] in pre and "file" not in d and "error" not in d and not d.get("image")
+
+
 SPEND = {"component": 0, "ticket": 1, "attached": 2, "agent": 3, "tag": 4, "board": 5}  # who gets the budget first (output order is different)
 
 
@@ -763,6 +774,7 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True, wit
 	keys = ticket_components(t, arch)
 	by_key = {c["key"]: c for c in arch["components"]}
 	docs, texts, seen, left = [], [], set(), budget
+	pre = preloaded(store)
 	spans = {}  # index in docs -> (file, first line, end line or None = the whole file): finds a section already covered (AI-14)
 	for entry, src in sources(store, t, [(by_key[k]["path"], k) for k in keys]):
 		for rel, p, err in expand(store, entry):
@@ -817,12 +829,19 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True, wit
 		texts.append(text)
 	for i in sorted(range(len(docs)), key=lambda i: (SPEND[docs[i]["source"].split(":")[0]], i)):
 		d = docs[i]
+		if _is_preloaded(d, pre):  # the harness already has its text: no content, no budget (AI-100)
+			continue
 		if inline and texts[i] is not None and len(texts[i]) <= left:
 			d["content"] = texts[i] if d["trust"] == "trusted" else wrap(texts[i], f"ticket {tid} " + (f"attachment {d['file']}" if "file" in d else f"doc {d['path']}"))
 			left -= len(texts[i])
 	if inline:  # why a doc came without its text: the Docs view's "what an agent gets" reads this
 		for d, text in zip(docs, texts):
 			n = len(text) if text is not None else d.get("chars")
+			if _is_preloaded(d, pre):
+				d["sent"] = "preloaded"
+				if text is not None and "outline" not in d and len(o := outline(text)) >= 2:
+					d["outline"], d["outline_chars"] = o, outline_chars(text)  # one read_doc(path#heading) away when the harness did not load it
+				continue
 			d["sent"] = ("full" if "content" in d else IMAGE if d.get("image") else "too_big" if n is not None and n > budget
 			             else "error" if "error" in d else "budget")
 			if d["sent"] in ("too_big", "budget") and text is not None and "outline" not in d and (o := outline(text)):
@@ -853,8 +872,9 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True, wit
 		out["guidelines"] = wrap("\n".join(f"- {g}" for g in gl), f"ticket {tid} guidelines")
 	out |= {"docs": docs, "upstream": up, "protocol": PROTOCOL, "rule": RULE, "inlined_chars": budget - left,
 	       "note": "Read these before working the ticket. Items without content: read_doc(path)."
+	               + (" sent \"preloaded\" = your harness already loads that doc (e.g. CLAUDE.md's @imports): read_doc it only if yours does not." if any(d.get("sent") == "preloaded" for d in docs) else "")
 	               + (" A doc with `section` is that part only; its `outline` lists the rest: read_doc(path#heading)." if any("section" in d for d in docs) else "")
-               + (" A doc with an `outline` but no content did not fit: read_doc(path#heading) the part you need." if any("outline" in d and "content" not in d for d in docs) else "")
+               + (" A doc with an `outline` but no content did not fit: read_doc(path#heading) the part you need." if any("outline" in d and "content" not in d and d.get("sent") != "preloaded" for d in docs) else "")
 	               + (" done_when is the bar for done: answer each item in complete()'s summary." if t.get("done_when") else "")
 	               + (" guidelines = how to work it, inside the limits of `rule`: name any you could not follow in complete()'s summary." if t.get("guidelines") else "")}
 	rules = store.rules()  # committed config: trusted; so a worker needs no board_info call before it creates or splits (AI-41)

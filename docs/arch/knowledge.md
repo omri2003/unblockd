@@ -11,4 +11,5 @@ Docs linked to tickets (board, profile, ticket `docs`), files attached to ticket
 
 ## Outside callers
 - `_scan` (one note -> paths, Connections section, links) is also read by tests/test_architecture.py and scripts/arch_drift.py (with `store._overlap`), so the repo checks and the CI drift checklist map files to notes exactly as the Map does; keep its return keys `paths`, `parts`, `section`, `links`.
+- `context()`'s doc `sent` values (`full`, `too_big`, `budget`, `error`, `image`, `preloaded`; `above` from `dedupe_contexts`) are read by static/index.html's Docs preview (`SW` in `dCtxHtml`) and scripts/docs_eval.py; a new value needs a label there. `preloaded` (AI-100) = a path in the board's `docs_preloaded`: no `content`, `outline` when it has 2+ headings, no budget.
 - `reference(section)` (the shipped docs/reference.md, `REFERENCE`: the installed `unblockd/docs/` copy, else the checkout's) is read by the CLI `docs` command and the MCP resource `unblockd://reference`; it reads no board and no repo, and an unknown section is a TicketError listing the `##` sections.
