@@ -10,22 +10,30 @@ edited (the leaf heading over each diff hunk) or read (line ranges, grep hits). 
 "bash": [...], "grep": [...]} still loads (every need = consult). How the file is made from transcripts is up to the
 caller: transcripts are private and stay out of this repo.
 
-For each claim whose ticket still exists, knowledge.context() is run on the board as it is NOW (the code and config being
-scored; --board-repo: the board as it was at the claim's `ts`, from that board repo's git history) and compared with what
-was opened. A path counts only when git tracks it (scratch files are not docs).
-- full: sent with its text (or a section of it), or preloaded: CLAUDE.md and its @imports (4 hops, as Claude Code loads them)
+--dir is copied to a temp folder outside any git checkout and replayed there (claims expire on read, and a board inside a
+linked git worktree shares the main checkout's runtime folder: a replay in place could write the real board's claims);
+repo docs are still read from this repo. For each claim whose ticket still exists, knowledge.context() is run on the board
+as it is NOW (the code and config being scored; --board-repo: the board as it was at the claim's `ts`, from that board
+repo's git history, rows tagged board: at_claim | now) and compared with what was opened. A path counts only when git
+tracks it (scratch files are not docs; needs_untracked counts the ones dropped).
+- full: sent whole with its text, or a section of it holding a truth section, or preloaded: CLAUDE.md, CLAUDE.local.md,
+  .claude/CLAUDE.md and their @imports (4 hops, outside code, as Claude Code loads them)
+- partial: + a section of it sent with text, not known to hold what was needed (no section truth, or a miss)
 - listed: + named without text (path + outline: one read_doc away), or a file in the folder of a skill the context names
   (descriptors only, UI-77: SKILL.md leads to its own files)
 - indexed: + named by a preloaded file (a path, or a `<name>` template such as docs/arch/<component>.md)
-Each is reported for consult and edit needs, for every claim and without windows that ended at the next claim (an
-orchestrator claiming several tickets: its window holds other tickets' reads).
-- sections: needs with section truth; hit = a path#heading entry whose section holds a truth heading (full = with text,
-  listed = any); random = the same number of headings drawn at random (seeded), the score a blind pick gets.
-- cost: chars = inlined_chars, mean over every claim (zero-need ones included); per_covered_need = all chars / strong needs
-  the context itself added in full (sent, not preloaded); resent = chars of inlined docs that were preloaded anyway (budget spent twice).
+Each is reported for consult and edit needs (strong: read, doc, bash, written) and grep-only ones, for every claim, without
+windows that ended at the next claim (an orchestrator claiming several tickets: its window holds other tickets' reads) and,
+with --board-repo, for the claims replayed on the board as it was; ci95 = ticket-clustered bootstrap (seeded).
+- sections: needs with section truth, in the same classes; hit = a path#heading entry whose section holds a truth heading
+  (full = with text, listed = any); random = as many headings drawn at random (seeded), random_chars = random headings up
+  to the same total chars: the score a blind pick gets.
+- cost: chars = inlined_chars, mean over every claim (zero-need ones included); preloaded_chars = what the harness loads
+  every session (HTML comments stripped, as Claude Code does), so chars_mean_incl_preloaded shows that moving text into a
+  preloaded file is not free; per_covered_need = all chars / strong needs the context itself added in full (not
+  preloaded); resent = chars of inlined docs that were preloaded anyway (budget spent twice).
 Read the numbers as a replay: opened is not needed (a worker opens what it guesses may help, and skips what it already
-knows), so a gain from inlining more is an upper bound. It reads the board and never writes it, but claims expire on
-read: point --dir at a copy."""
+knows), so a gain from inlining more is an upper bound."""
 import argparse
 import contextlib
 import io
@@ -33,6 +41,7 @@ import json
 import posixpath
 import random
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -43,22 +52,31 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 STRONG = ("read", "doc", "bash", "written")
-LEVELS = ("full", "listed", "indexed")
+LEVELS = ("full", "partial", "listed", "indexed")
+CLASSES = {"consult": lambda n: n["how"] in STRONG and n["kind"] == "consult",
+           "edit": lambda n: n["how"] in STRONG and n["kind"] == "edit",
+           "grep_only": lambda n: n["how"] not in STRONG}
 IMPORT = re.compile(r"(?<![\w`])@([\w.~/-]*\w)")
 NAMED = re.compile(r"[\w.<>/-]+\.(?:md|txt)\b")
+FENCE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:^[ ]{0,3}\1[^\n]*$|\Z)", re.M | re.S)
+COMMENT = re.compile(r"^[ \t]*<!--.*?-->[ \t]*(?:\n|\Z)", re.M | re.S)
+HOPS = 4  # "a maximum depth of four hops" (code.claude.com/docs/en/memory, 2026-12)
+BOOT = 1000
 
 
-def preloaded(root: Path, hops: int = 4) -> dict[str, str]:
-	"""{path: text} Claude Code loads into every session: CLAUDE.md and its @path imports, followed up to `hops` deep."""
-	out, todo = {}, [("CLAUDE.md", 0)]
-	while todo:
-		rel, depth = todo.pop()
+def preloaded(root: Path, hops: int = HOPS) -> dict[str, str]:
+	"""{path: text} Claude Code loads into every session: CLAUDE.md, .claude/CLAUDE.md, CLAUDE.local.md and their @path
+	imports (relative to the importing file, not inside code spans or fenced blocks), breadth first up to `hops` deep.
+	Block-level HTML comments are stripped from the text, as Claude Code does before injecting it."""
+	out, todo = {}, [(r, 0) for r in ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")]
+	while todo:  # a FIFO: a file reached at two depths is followed from the shallowest
+		rel, depth = todo.pop(0)
 		f = root / rel
 		if rel in out or not f.is_file():
 			continue
-		out[rel] = f.read_text(encoding="utf-8")
+		out[rel] = COMMENT.sub("", f.read_text(encoding="utf-8"))
 		if depth < hops:
-			for m in IMPORT.finditer(re.sub(r"`[^`\n]*`", "", out[rel])):
+			for m in IMPORT.finditer(re.sub(r"`[^`\n]*`", "", FENCE.sub("", out[rel]))):
 				p = posixpath.normpath(posixpath.join(posixpath.dirname(rel), m.group(1)))
 				if not p.startswith("..") and (root / p).is_file():
 					todo.append((p, depth + 1))
@@ -105,23 +123,33 @@ class Sections:
 		self.root, self.cache = root, {}
 
 	def doc(self, path: str):
-		"""(text, [(first line, end line, slug)] of ## and deeper headings, {slug: first line})."""
+		"""(text, [(first line, end line, slug)] of ## and deeper headings, {slug: [first lines]}, char offset of each line)."""
 		if path not in self.cache:
 			from unblockd import knowledge as kn
 			f = self.root / path
 			text = f.read_text(encoding="utf-8") if f.is_file() else ""
-			hs, n = kn._headings(text), len(text.splitlines())
+			hs, lines = kn._headings(text), text.splitlines(keepends=True)
+			n = len(lines)
 			spans = [(i, next((j for j, l2, _ in hs if j > i and l2 <= lv), n), kn._slug(t)) for i, lv, t in hs if lv >= 2]
 			first = {}
 			for i, _, s in spans:
-				first.setdefault(s, i)
-			self.cache[path] = (text, spans, first)
+				first.setdefault(s, []).append(i)
+			off = [0]
+			for ln in lines:
+				off.append(off[-1] + len(ln))
+			self.cache[path] = (text, spans, first, off)
 		return self.cache[path]
 
 	def lines(self, path: str, slugs) -> set[int]:
-		return {self.doc(path)[2][s] for s in slugs if s in self.doc(path)[2]}
+		"""First lines of the truth headings; a slug two headings share counts at both (the truth can't tell them apart)."""
+		return {i for s in slugs for i in self.doc(path)[2].get(s, [])}
+
+	def chars(self, path: str, ab) -> int:
+		off = self.doc(path)[3]
+		return off[ab[1]] - off[ab[0]]
 
 	def span(self, path: str, anchor: str):
+		"""(first line, end line) of the section context() would cut for path#anchor; None = no such heading now."""
 		from unblockd import knowledge as kn
 		from unblockd.errors import TicketError
 		try:
@@ -132,7 +160,7 @@ class Sections:
 
 
 def score(store, claims: list[dict], root: Path, budget: int | None = None, seed: int = 0, draws: int = 200, store_for=None) -> dict:
-	"""store_for(claim) -> the store to replay that claim on (default: `store`, the board as it is now)."""
+	"""store_for(claim) -> (the store to replay that claim on, its board tag); default (`store`, "now")."""
 	from unblockd import knowledge as kn
 	from unblockd.errors import TicketError
 	known, pre_text = tracked(root), preloaded(root)
@@ -140,48 +168,58 @@ def score(store, claims: list[dict], root: Path, budget: int | None = None, seed
 	idx = indexed(pre_text, known)
 	sec = Sections(root)
 	rnd = random.Random(seed)
-	rows, missing = [], 0
+	rows, missing, untracked = [], 0, {"strong": 0, "grep_only": 0}
 	for c in claims:
+		st, board = store_for(c) if store_for else (store, "now")
 		try:
-			ctx = kn.context(store_for(c) if store_for else store, c["ticket"], budget=budget)
+			ctx = kn.context(st, c["ticket"], budget=budget)
 		except TicketError:
 			missing += 1
 			continue
-		full = {d["path"].partition("#")[0] for d in ctx["docs"] if "content" in d}
-		listed = {d["path"].partition("#")[0] for d in ctx["docs"]} - full
+		whole = {d["path"] for d in ctx["docs"] if "content" in d and "#" not in d["path"]}
+		part = {d["path"].partition("#")[0] for d in ctx["docs"] if "content" in d and "#" in d["path"]}
+		named = {d["path"].partition("#")[0] for d in ctx["docs"]}
 		skills = [Path(k["path"]).parent.as_posix() + "/" for k in ctx.get("capabilities", {}).get("skills", [])]
 		needs = []
 		for n in needs_of(c):
 			p = n["path"]
 			if p not in known:
+				untracked["strong" if n.get("how", "read") in STRONG else "grep_only"] += 1
 				continue
-			got = ("full" if p in full or p in pre else "listed" if p in listed or any(p.startswith(s) for s in skills)
-			       else "indexed" if p in idx else "miss")
-			need = {"path": p, "kind": n.get("kind", "consult"), "how": n.get("how", "read"), "got": got, "added": p in full and p not in pre}
+			need = {"path": p, "kind": n.get("kind", "consult"), "how": n.get("how", "read")}
 			if n.get("sections") and (truth := sec.lines(p, n["sections"])):
 				need["section"] = _section_score(ctx, p, truth, sec, rnd, draws)
+			hit = need.get("section", {}).get("full", False)
+			need["got"] = ("full" if p in pre or p in whole or hit else "partial" if p in part
+			               else "listed" if p in named or any(p.startswith(s) for s in skills) else "indexed" if p in idx else "miss")
+			need["added"] = need["got"] == "full" and p not in pre
 			needs.append(need)
 		resent = sum(len(d["content"]) for d in ctx["docs"] if "content" in d and d["path"].partition("#")[0] in pre)
-		rows.append({"ticket": c["ticket"], "ended_by": c.get("ended_by", ""), "chars": ctx["inlined_chars"], "resent": resent, "needs": needs})
+		rows.append({"ticket": c["ticket"], "ended_by": c.get("ended_by", ""), "board": board, "chars": ctx["inlined_chars"],
+		             "resent": resent, "needs": needs})
 	misses = {}
 	for r in rows:
 		for n in r["needs"]:
 			if n["how"] in STRONG and n["got"] in ("indexed", "miss"):
 				misses.setdefault(n["path"], {"edit": 0, "consult": 0})[n["kind"]] += 1
+	recall = {"all": _recall(rows, seed), "without_next_claim": _recall([r for r in rows if r["ended_by"] != "next claim"], seed)}
+	if store_for:
+		recall["at_claim"] = _recall([r for r in rows if r["board"] == "at_claim"], seed)
 	return {
-		"claims": len(rows), "tickets_gone": missing,
+		"claims": len(rows), "tickets_gone": missing, "needs_untracked": untracked,
 		"windows": {k: sum(r["ended_by"] == k for r in rows) for k in sorted({r["ended_by"] for r in rows})},
 		"preloaded": sorted(pre), "indexed_docs": len(idx),
-		"recall": {"all": _recall(rows), "without_next_claim": _recall([r for r in rows if r["ended_by"] != "next claim"])},
+		"recall": recall,
 		"sections": _sections([n for r in rows for n in r["needs"] if "section" in n], seed, draws),
-		"cost": _cost(rows),
+		"cost": _cost(rows, sum(map(len, pre_text.values()))),
 		"top_misses": dict(sorted(misses.items(), key=lambda kv: -sum(kv[1].values()))[:15]),
 		"rows": rows,
 	}
 
 
 def _section_score(ctx, path, truth: set[int], sec: Sections, rnd: random.Random, draws: int) -> dict:
-	"""How the context's path#heading entries for `path` cover the truth heading lines, and what as many random headings get."""
+	"""How the context's path#heading entries for `path` cover the truth heading lines, and what random headings get: as many
+	headings (random), and headings up to the same total chars (random_chars, at least one)."""
 	inside = lambda ab: ab is not None and any(ab[0] <= t < ab[1] for t in truth)
 	entries = [d for d in ctx["docs"] if d["path"].partition("#")[0] == path and "#" in d["path"]]
 	spans = [(sec.span(path, d["path"].partition("#")[2]), "content" in d) for d in entries]
@@ -196,47 +234,114 @@ def _section_score(ctx, path, truth: set[int], sec: Sections, rnd: random.Random
 	if entries and pool:
 		k = min(len(entries), len(pool))
 		out["random"] = sum(any(inside((a, b)) for a, b, _ in rnd.sample(pool, k)) for _ in range(draws)) / draws
+		target = sum(sec.chars(path, ab) for ab, _ in spans if ab is not None)
+		if target:
+			hits = 0
+			for _ in range(draws):
+				got, total = [], 0
+				for a, b, _ in rnd.sample(pool, len(pool)):
+					size = sec.chars(path, (a, b))
+					if not got or total + size <= target:
+						got.append((a, b))
+						total += size
+				hits += any(inside(ab) for ab in got)
+			out["random_chars"] = hits / draws
 	return out
 
 
-def _recall(rows) -> dict:
-	out = {}
-	for cls, keep in (("consult", lambda n: n["how"] in STRONG and n["kind"] == "consult"),
-	                  ("edit", lambda n: n["how"] in STRONG and n["kind"] == "edit"),
-	                  ("grep_only", lambda n: n["how"] not in STRONG)):
-		ns = [n for r in rows for n in r["needs"] if keep(n)]
-		got = {lv: sum(n["got"] in LEVELS[:i + 1] for n in ns) for i, lv in enumerate(LEVELS)}
-		out[cls] = {"needed": len(ns), **got, "recall": {lv: round(v / len(ns), 3) if ns else None for lv, v in got.items()}}
+def _recall(rows, seed: int = 0, boot: int = BOOT) -> dict:
+	"""Recall per class and level, with a 95% bootstrap interval that resamples tickets (a ticket's claims and needs move
+	together: they are not independent draws)."""
+	out, rnd = {}, random.Random(seed)
+	tickets = sorted({r["ticket"] for r in rows})
+	picks = [[rnd.randrange(len(tickets)) for _ in tickets] for _ in range(boot)] if tickets else []
+	for cls, keep in CLASSES.items():
+		ns = [(r["ticket"], n) for r in rows for n in r["needs"] if keep(n)]
+		got = {lv: sum(n["got"] in LEVELS[:i + 1] for _, n in ns) for i, lv in enumerate(LEVELS)}
+		per = {t: [0] * (len(LEVELS) + 1) for t in tickets}  # per ticket: needed, then hits per level
+		for t, n in ns:
+			per[t][0] += 1
+			for i in range(len(LEVELS)):
+				per[t][i + 1] += n["got"] in LEVELS[:i + 1]
+		ci = {lv: [] for lv in LEVELS}
+		for pick in picks:
+			tot = [sum(per[tickets[j]][i] for j in pick) for i in range(len(LEVELS) + 1)]
+			if tot[0]:
+				for i, lv in enumerate(LEVELS):
+					ci[lv].append(tot[i + 1] / tot[0])
+		ci95 = {lv: [round(_q(sorted(v), 0.025), 3), round(_q(sorted(v), 0.975), 3)] if v else None for lv, v in ci.items()}
+		out[cls] = {"needed": len(ns), "tickets": len({t for t, _ in ns}), **got,
+		            "recall": {lv: round(v / len(ns), 3) if ns else None for lv, v in got.items()}, "ci95": ci95}
 	return out
+
+
+def _q(xs: list[float], q: float) -> float:
+	"""Quantile with linear interpolation (numpy's default)."""
+	k = (len(xs) - 1) * q
+	lo = int(k)
+	return xs[lo] + (xs[min(lo + 1, len(xs) - 1)] - xs[lo]) * (k - lo)
 
 
 def _sections(ns, seed, draws) -> dict:
 	out = {"seed": seed, "draws": draws}
-	for cls in ("consult", "edit"):
-		xs = [n["section"] for n in ns if n["kind"] == cls]
+	for cls, keep in CLASSES.items():
+		xs = [n["section"] for n in ns if keep(n)]
 		picked = [x for x in xs if x["entries"]]
 		out[cls] = {"needs_with_truth": len(xs), "doc_sent_whole": sum(x["whole"] for x in xs),
 		            "outline_holds_it": sum(x.get("outline", False) for x in xs),
 		            "with_section_entries": len(picked), "hit_full": sum(x["full"] for x in picked),
 		            "hit_listed": sum(x["listed"] for x in picked),
-		            "random_hit": round(sum(x.get("random", 0) for x in picked), 2)}
+		            "random_hit": round(sum(x.get("random", 0) for x in picked), 2),
+		            "random_chars_hit": round(sum(x.get("random_chars", 0) for x in picked), 2)}
 	return out
 
 
-def _cost(rows) -> dict:
+def _cost(rows, preloaded_chars: int) -> dict:
 	chars = sum(r["chars"] for r in rows)
 	sent = sum(1 for r in rows for n in r["needs"] if n["how"] in STRONG and n["added"])
-	return {"chars_mean": round(chars / len(rows)) if rows else 0,
+	mean = round(chars / len(rows)) if rows else 0
+	return {"chars_mean": mean, "preloaded_chars": preloaded_chars, "chars_mean_incl_preloaded": mean + preloaded_chars,
 	        "zero_need_claims": sum(not any(n["how"] in STRONG for n in r["needs"]) for r in rows),
 	        "chars_per_covered_need": round(chars / sent) if sent else None,
 	        "resent_mean": round(sum(r["resent"] for r in rows) / len(rows)) if rows else 0}
 
 
-def boards_at(board_repo: Path, current, tmp: Path):
-	"""store_for(claim): the board at the last commit of `board_repo` before the claim's ts (repo docs still as they are now);
-	the current board when the claim has no ts or that board lacks the ticket. Counts in store_for.stats."""
+def open_board(d: Path, root: Path = ROOT):
+	"""A Store on the board folder `d` (a copy: open_copy, or a snapshot), reading repo docs from `root`. Refuses a folder
+	whose runtime state lives elsewhere (inside a linked git worktree it is the main checkout's: a replay there would sweep
+	and write the real board's claims)."""
 	from unblockd import store as store_mod
+	from unblockd.files import FileBackend
 	from unblockd.store import Store
+
+	class Backend(FileBackend):
+		def project_root(self) -> Path:  # the copy's parent is a temp folder: the docs are the repo's
+			return root
+
+	b = Backend(d)
+	if not Path(b.rt).resolve().is_relative_to(Path(d).resolve()):
+		raise SystemExit(f"docs_eval: {d} keeps its runtime state in {b.rt} (a linked git worktree shares the main checkout's): "
+		                 "replay a copy outside any git checkout (open_copy)")
+	check = store_mod._check_caps  # the board's skill paths are checked against the repo, not the temp folder
+	store_mod._check_caps = lambda cfg, _dir: check(cfg, root / "tickets")
+	try:
+		with contextlib.redirect_stderr(io.StringIO()):
+			return Store(backend=b)
+	finally:
+		store_mod._check_caps = check
+
+
+def open_copy(src: Path, tmp: Path, root: Path = ROOT):
+	"""Copy the board folder `src` to <tmp>/tickets (no .git, no runtime state) and open it there: open_board."""
+	d = Path(tmp) / "tickets"
+	shutil.copytree(src, d, ignore=shutil.ignore_patterns(".git", ".unblockd"))
+	return open_board(d, root)
+
+
+def boards_at(board_repo: Path, current, tmp: Path, root: Path = ROOT):
+	"""store_for(claim) -> (store, tag): the board at the last commit of `board_repo` before the claim's ts (repo docs still
+	as they are now), "at_claim"; the current board, "now", when the claim has no ts or that board lacks the ticket. Counts in
+	store_for.stats."""
 	stores, stats = {}, {"at_claim": 0, "fallback_now": 0}
 
 	def store_for(c):
@@ -245,48 +350,38 @@ def boards_at(board_repo: Path, current, tmp: Path):
 		                     text=True, check=True).stdout.strip() if ts else ""
 		if not rev:
 			stats["fallback_now"] += 1
-			return current
+			return current, "now"
 		if rev not in stores:
 			d = tmp / rev / "tickets"
 			d.mkdir(parents=True)
 			tar = subprocess.run(["git", "archive", "--format=tar", rev], cwd=board_repo, capture_output=True, check=True).stdout
 			with tarfile.open(fileobj=io.BytesIO(tar)) as tf:
 				tf.extractall(d, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
-			check = store_mod._check_caps  # the snapshot's skill paths are checked against the repo, not the temp folder
-			store_mod._check_caps = lambda cfg, _dir: check(cfg, ROOT / "tickets")
-			try:
-				with contextlib.redirect_stderr(io.StringIO()):
-					s = Store(d)
-			finally:
-				store_mod._check_caps = check
-			s.backend.project_root = lambda: ROOT  # only the board goes back in time
-			stores[rev] = s
+			stores[rev] = open_board(d, root)
 		s = stores[rev]
 		if not (Path(s.backend.dir) / f"{c['ticket']}.json").is_file():
 			stats["fallback_now"] += 1
-			return current
+			return current, "now"
 		stats["at_claim"] += 1
-		return s
+		return s, "at_claim"
 	store_for.stats = stats
 	return store_for
 
 
 def main(argv=None) -> int:
 	ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-	ap.add_argument("--dir", default="tickets")
+	ap.add_argument("--dir", default="tickets", help="the board folder; replayed on a temp copy, never in place")
 	ap.add_argument("--truth", required=True)
 	ap.add_argument("--budget", type=int)
-	ap.add_argument("--seed", type=int, default=0, help="seed of the random-section control")
+	ap.add_argument("--seed", type=int, default=0, help="seed of the random-section control and the bootstrap")
 	ap.add_argument("--board-repo", help="replay each claim on the board as it was at its ts (this git repo's history)")
 	ap.add_argument("--json", action="store_true", help="print every row too")
 	a = ap.parse_args(argv)
-	from unblockd.store import Store
-	with contextlib.redirect_stderr(io.StringIO()):
-		store = Store(a.dir)
 	truth = json.loads(Path(a.truth).read_text(encoding="utf-8"))
 	claims = truth["claims"]
 	with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-		store_for = boards_at(Path(a.board_repo), store, Path(tmp)) if a.board_repo else None
+		store = open_copy(Path(a.dir), Path(tmp) / "now")
+		store_for = boards_at(Path(a.board_repo), store, Path(tmp) / "at") if a.board_repo else None
 		with contextlib.redirect_stderr(io.StringIO()):
 			out = score(store, claims, ROOT, a.budget, a.seed, store_for=store_for)
 		if store_for:
@@ -295,7 +390,8 @@ def main(argv=None) -> int:
 		out["truth_meta"] = truth["meta"]
 	if not a.json:
 		out.pop("rows")
-	sys.stdout.reconfigure(encoding="utf-8")
+	if hasattr(sys.stdout, "reconfigure"):
+		sys.stdout.reconfigure(encoding="utf-8")
 	print(re.sub(r"[{\[][^{}\[\]]*[}\]]", lambda m: re.sub(r"\s*\n\s*", " ", m.group(0)), json.dumps(out, indent=1, ensure_ascii=False)))
 	return 0
 
