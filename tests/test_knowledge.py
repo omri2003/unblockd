@@ -276,8 +276,24 @@ class KnowledgeTest(unittest.TestCase):
 		a = kn.context(self._preload(["AGENTS.md"]), "CMB-1")["docs"][0]
 		self.assertEqual((a["sent"], a["error"]), ("error", "missing"))
 
+	def test_preloaded_doc_over_max_file_is_preloaded_not_too_big(self):  # AI-100: the harness loads it whatever its size
+		big = "# Agents\n" + "x" * kn.MAX_FILE + "\n## Traps\nmany\n"
+		(self.repo / "AGENTS.md").write_text(big, encoding="utf-8")
+		a = kn.context(self.s, "CMB-1")["docs"][0]
+		self.assertEqual((a["sent"], a["error"][:12]), ("too_big", "too big to i"))  # not preloaded: as before
+		ctx = kn.context(self._preload(["AGENTS.md"]), "CMB-1")
+		a = ctx["docs"][0]
+		self.assertEqual(a["sent"], "preloaded")
+		self.assertNotIn("error", a)
+		self.assertNotIn("content", a)
+		self.assertEqual(a["outline"], ["# Agents", "## Traps"])
+		self.assertNotIn("did not fit", ctx["note"])
+		self.assertTrue(ctx["note"].count('A doc with sent "preloaded"'))
+
 	def test_docs_preloaded_is_checked(self):  # AI-100
-		for bad in ("AGENTS.md", ["../x.md"], ["AGENTS.md#traps"], [""], [3], ["x" * 201], ["a.md"] * 31):
+		(self.repo / "docs").mkdir(exist_ok=True)
+		for bad in ("AGENTS.md", ["../x.md"], ["AGENTS.md#traps"], [""], [3], ["x" * 201], ["a.md"] * 31, ["docs/*.md"], ["a?.md"], ["[ab].md"],
+		            ["docs/"], ["docs"], ["/etc/AGENTS.md"], ["\\\\srv\\a.md"], ["C:/repo/AGENTS.md"], ["c:AGENTS.md"]):
 			with self.assertRaisesRegex(TicketError, r'docs_preloaded is a list of up to 30 repo paths.*e\.g\. \["AGENTS\.md"\]'):
 				self._preload(bad).config
 		cfg = json.loads((self.s.dir / "unblockd.json").read_text(encoding="utf-8"))

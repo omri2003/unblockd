@@ -399,6 +399,20 @@ def load_config(tickets_dir: Path) -> dict:
 	return config_from(*FileBackend(tickets_dir).read_config(), Path(tickets_dir))
 
 
+PRELOADED_MAX = 30  # paths in docs_preloaded (AI-100)
+PRELOADED_PATH_MAX = 200  # characters per docs_preloaded path
+
+
+def _preloaded_path(x: str, tickets_dir: Path | None) -> bool:
+	"""One docs_preloaded entry: a repo-relative path of ONE file, matched exactly by context() (so a glob, a folder or an absolute
+	path would silently match nothing). A folder board checks its repo (the folder holding tickets/) for a folder of that name."""
+	if not (0 < len(x) <= PRELOADED_PATH_MAX) or ".." in x or "#" in x or any(c in x for c in "*?["):
+		return False
+	if x[0] in "/\\" or x[-1] in "/\\" or re.match(r"[A-Za-z]:", x):
+		return False
+	return tickets_dir is None or not (Path(tickets_dir).parent / x).is_dir()
+
+
 def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict:
 	"""DEFAULT_CONFIG overlaid with a board's own settings (`user`, None = none), validated. `where` names them in errors;
 	tickets_dir = a files board's folder (skill / mcp doc paths are checked inside its project), None for other connectors."""
@@ -478,9 +492,10 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 	if not (isinstance(cfg["docs"], list) and all(isinstance(x, str) for x in cfg["docs"])):
 		raise TicketError(f"{CONFIG_FILE}: docs is a list of repo paths")
 	dp = cfg["docs_preloaded"]
-	if not (isinstance(dp, list) and len(dp) <= 30 and all(isinstance(x, str) and 0 < len(x) <= 200 and ".." not in x and "#" not in x for x in dp)):
-		raise TicketError(f"{CONFIG_FILE}: docs_preloaded is a list of up to 30 repo paths of whole docs your workers' harness already loads, "
-		                  "e.g. [\"AGENTS.md\"] when CLAUDE.md says @AGENTS.md (no .., no #section, up to 200 characters each)")
+	if not (isinstance(dp, list) and len(dp) <= PRELOADED_MAX and all(isinstance(x, str) and _preloaded_path(x, tickets_dir) for x in dp)):
+		raise TicketError(f"{CONFIG_FILE}: docs_preloaded is a list of up to {PRELOADED_MAX} repo paths of whole docs your workers' harness already loads, "
+		                  "e.g. [\"AGENTS.md\"] when CLAUDE.md says @AGENTS.md: one file each, relative to the repo (no folder or trailing /, "
+		                  f"no glob * ? [, no leading / or drive letter, no .., no #section, up to {PRELOADED_PATH_MAX} characters each)")
 	dbt = cfg["docs_by_tag"]
 	if not isinstance(dbt, dict):
 		raise TicketError(f"{CONFIG_FILE}: docs_by_tag is an object of tag -> list of repo paths, e.g. {{\"map\": [\"docs/MAP_BRIEF.md\"]}}")

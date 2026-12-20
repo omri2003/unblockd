@@ -790,8 +790,10 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True, wit
 				size = p.stat().st_size
 				item["chars"] = size
 				if size > (SECTION_FILE_MAX if "#" in rel else MAX_FILE):  # a section is cut first, so a huge doc can still send one part
-					item["error"] = "too big to inline: read one section with read_doc(path#heading)"
-					if size <= SECTION_FILE_MAX and (o := outline(big := _decode(p)[0])):
+					pre_big = rel.partition("#")[0] in pre  # the harness loads it whatever its size: preloaded, not an error (AI-100)
+					if not pre_big:
+						item["error"] = "too big to inline: read one section with read_doc(path#heading)"
+					if size <= SECTION_FILE_MAX and len(o := outline(big := _decode(p)[0])) >= (2 if pre_big else 1):
 						item["outline"], item["outline_chars"] = o, outline_chars(big)
 				else:
 					text, bad = _decode(p)
@@ -872,7 +874,7 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True, wit
 		out["guidelines"] = wrap("\n".join(f"- {g}" for g in gl), f"ticket {tid} guidelines")
 	out |= {"docs": docs, "upstream": up, "protocol": PROTOCOL, "rule": RULE, "inlined_chars": budget - left,
 	       "note": "Read these before working the ticket. Items without content: read_doc(path)."
-	               + (" sent \"preloaded\" = your harness already loads that doc (e.g. CLAUDE.md's @imports): read_doc it only if yours does not." if any(d.get("sent") == "preloaded" for d in docs) else "")
+	               + (" A doc with sent \"preloaded\" is one your harness already loads (e.g. CLAUDE.md's @imports): read_doc it only if yours does not." if any(d.get("sent") == "preloaded" for d in docs) else "")
 	               + (" A doc with `section` is that part only; its `outline` lists the rest: read_doc(path#heading)." if any("section" in d for d in docs) else "")
                + (" A doc with an `outline` but no content did not fit: read_doc(path#heading) the part you need." if any("outline" in d and "content" not in d and d.get("sent") != "preloaded" for d in docs) else "")
 	               + (" done_when is the bar for done: answer each item in complete()'s summary." if t.get("done_when") else "")
