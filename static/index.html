@@ -2078,7 +2078,7 @@ function profilesHtml(){
 const warnToasts=v=>{ // DOCS-33: a reply's how-to-fix lines (profile instructions over 300 chars, a board's first profile), 8 s each, never blocking;
   const ws=v?.warnings||[], lng=ws.map(w=>/^profile (.+?): instructions are \d+ chars/.exec(w)?.[1]).filter(Boolean); // 2+ long profiles = ONE toast (the box keeps 3)
   ws.filter(w=>lng.length<2||!/^profile .+?: instructions are \d+ chars/.test(w)).forEach(w=>toast(w,{long:1}));
-  if(lng.length>1)toast(`${lng.length} profiles have long instructions: ${lng.join(', ')} — keep one or two lines; put the rest in a doc under the profile's Docs`,{long:1});};
+  if(lng.length>1)toast(`${lng.length} profiles have long instructions: ${lng.join(', ')} — keep one or two lines here; put the rest in a Markdown doc in each profile's Docs`,{long:1});};
 async function pfAfter(v){ if(v&&v.config) applyConfig(v.config); await load(true); loadTools(); } // the routing changed: tickets (t.agent), tools tab (its profile list)
 async function pfSave(){ const f=AP.pf; if(!f) return; const p=pfSend(f.d), old=f.name&&(CFG.agents||[]).find(a=>a.name===f.name);
   try{ const v=await jf(API+'/profiles'+(f.name?'/'+encodeURIComponent(f.name):''),f.name?'PUT':'POST',{profile:p,...by()});

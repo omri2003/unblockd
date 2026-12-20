@@ -243,7 +243,7 @@ def board_info(board: str | None = None) -> dict:
 	`components` [{key, title}] when it has an architecture (the keys `components` on tickets take), the `skills` / `mcp` registries (names `skills` / `mcp` on tickets take),
 	`limits`: per field {items, chars} plus the note / question / summary / handoff caps, so you can check before writing, `version` (unblockd's)
 	and `settings_sha` (pass it to update_board(expected=) so a change made since is never overwritten). `warnings` only when a profile's
-	instructions pass 300 characters (move the rest to a doc in agents[].docs)."""
+	instructions pass 300 characters (move the rest to a Markdown doc in that profile's docs)."""
 	store = BOARDS.get(board)
 	info = {**store.config, "limits": store.rules()["limits"], "version": __version__, "settings_sha": store.settings_sha(store.backend.read_config()[0])}
 	comps = kn.components(store)["components"]

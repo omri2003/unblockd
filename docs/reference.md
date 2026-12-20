@@ -83,7 +83,11 @@ match, and its picker pins one (writes the `agent:<name>` tag) or goes back to
 the rules. REST: `GET profiles`, `POST profiles/preview`, `POST profiles`,
 `PUT profiles/<name>`, `DELETE profiles/<name>`, `POST profiles/restore`
 (remote CLI: `Remote.profile_preview / set_profile / delete_profile /
-restore_profile`). A worker's name is refused for all of them.
+restore_profile`). A worker's name is refused for all of them. Instructions over 300
+characters are saved with a warning (a toast; `warnings` in the reply, `board_info`
+and `GET meta`): `profile backend: instructions are 407 chars; keep one or two lines
+here and put the rest in a Markdown doc in this profile's Docs (sent to that
+profile's workers)`.
 
 ```json
 "agents": [

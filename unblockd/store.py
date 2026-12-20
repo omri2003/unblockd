@@ -386,7 +386,7 @@ NEEDS_NOTES = 10  # Store.needs: the newest notes sent per item (the panel shows
 SKILL_KEYS, MCP_KEYS = {"path", "description"}, {"hint", "doc", "required"}
 PROFILE_KEYS = {"name", "pillars", "tags", "components", "model", "instructions", "docs", "skills", "mcp"}  # what the Agents panel edits (AI-51)
 PROFILE_TEXT_MAX = 4000  # a profile's instructions, chars (refused above)
-INSTRUCTIONS_SOFT = 300  # DOCS-33: above this a profile's instructions get a warning (never a refusal) pointing at agents[].docs
+INSTRUCTIONS_SOFT = 300  # DOCS-33: above this a profile's instructions get a warning (never a refusal) pointing at the profile's Docs (agents[].docs)
 PREVIEW_MAX = 50  # tickets listed per group by profile_preview
 STEP_KEEP = 30  # AI-62: durations kept per step label (newest), in the runtime doc `steps`
 STEP_MIN_RUNS = 3  # runs of a label before the board suggests an until for it
@@ -1013,7 +1013,7 @@ class Store:
 		"""DOCS-33: one how-to-fix line per profile whose instructions pass INSTRUCTIONS_SOFT characters (a long instruction is one
 		JSON line, hard to read in a PR; agents[].docs already sends Markdown to that profile's workers). Pure: reads only `agents`."""
 		return [f"profile {a.get('name')}: instructions are {len(a['instructions'])} chars; keep one or two lines here and put the rest "
-		        "in a Markdown doc listed in agents[].docs (sent to that profile's workers)"
+		        "in a Markdown doc in this profile's Docs (sent to that profile's workers)"
 		        for a in (agents if isinstance(agents, list) else []) if isinstance(a, dict)
 		        and isinstance(a.get("instructions"), str) and len(a["instructions"]) > INSTRUCTIONS_SOFT]
 
