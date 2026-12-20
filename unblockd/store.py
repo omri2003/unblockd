@@ -1095,7 +1095,8 @@ class Store:
 		return {"deleted": name, "profile": gone, "config": self.config}
 
 	def restore_profile(self, profile: dict, by: str = "human") -> dict:
-		"""Undo of delete_profile: put the stored entry back whole (tools, lease and all), last in the list."""
+		"""Undo of delete_profile: put the stored entry back whole (tools, lease and all), last in the list. `warnings` like
+		set_profile's when its instructions pass INSTRUCTIONS_SOFT (DOCS-33)."""
 		by = str(by or "human").strip()[:40] or "human"
 		if self.profile_of(by):
 			raise TicketError(f"agent profiles are the owner's to change, and {by!r} is a worker: tell the human what to change (ask_human)")
@@ -1113,7 +1114,10 @@ class Store:
 			config_from(raw, where, self.dir)
 			self._save_config(raw, by, f"restore profile {profile['name']}", before=old)
 		self._locked(run)
-		return {"restored": profile["name"], "config": self.config}
+		out = {"restored": profile["name"], "config": self.config}
+		if (long := self.profile_warnings([profile])):
+			out["warnings"] = long
+		return out
 
 	def _save_config(self, raw: dict, by: str, note: str, before: dict | None = None) -> None:
 		"""Write the board's own settings (caller holds the lock; files: unblockd.json re-indented, other keys kept), reload them, log one

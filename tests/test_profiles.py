@@ -133,6 +133,11 @@ class ProfilesTest(unittest.TestCase):
 		self.assertEqual(len(first), 1)
 		self.assertIn("profile a: instructions are 400 chars", first[0])
 		self.assertEqual(Store.profile_warnings(None), [])
+		gone = self.s.delete_profile("backend")  # Undo of a delete warns like a save (DOCS-33)
+		back = self.s.restore_profile(gone["profile"])
+		self.assertEqual((back["restored"], back["warnings"]), ("backend", got["warnings"]))
+		self.s.set_profile({"name": "backend", "instructions": "short"}, "backend")
+		self.assertNotIn("warnings", self.s.restore_profile(self.s.delete_profile("backend")["profile"]))  # none: no key
 
 	def test_first_board_profile_and_long_instructions_both_warn(self):
 		(self.d / "unblockd.json").write_text(json.dumps({"title": "T"}), encoding="utf-8")

@@ -1201,11 +1201,11 @@ let TAB=(()=>{try{return sessionStorage.getItem('unblockd.tab')}catch{}})();if(!
 const setTab=k=>{TAB=k;try{sessionStorage.setItem('unblockd.tab',k)}catch{}renderBoard();tickAges();};
 let DAYS=7, DONE_CAP=20; // DAYS = config done_window_days: the Done column shows only tickets done this recently
 let WIP=null; // from the config's wip_limit: more than this many in progress = warning on the column
-function toast(msg,{err,undo}={}){ // one aria-live region (#toasts); ~4s, errors a little longer
+function toast(msg,{err,undo,long}={}){ // one aria-live region (#toasts); ~4s, errors a little longer, long (a how-to-fix warning to read) 8s
   const el=document.createElement('div');el.className='toast'+(err?' err':'');el.append(msg);
   if(undo){const b=document.createElement('button');b.type='button';b.textContent='Undo';b.onclick=()=>{el.remove();undo();};el.append(b);}
   const box=$('toasts');box.append(el);while(box.children.length>3)box.firstChild.remove();
-  setTimeout(()=>el.remove(),err||msg.nodeType?6000:4000);
+  setTimeout(()=>el.remove(),long?8000:err||msg.nodeType?6000:4000);
 }
 const flash=new Map(); // ticket id -> when it became ready, for the board's one-time highlight
 const justDone=new Map(); // UI-121: ticket id -> when a poll brought it to done (at most 3 per poll), for its Done card's tick
@@ -2075,7 +2075,10 @@ function profilesHtml(){
     ${ags.length&&(unr||dbl)?`<p class="pfw">${[unr&&`⚠ ${unr} open ticket${unr===1?'':'s'} no profile gets`,dbl&&`⚠ ${dbl} ticket${dbl===1?' matches':'s match'} two profiles (the first listed gets ${dbl===1?'it':'them'})`].filter(Boolean).join(' · ')}</p>`:''}
     ${AP.pf?pfEditHtml():`<div class="tlact"><button type="button" class="btn sm" data-pfnew>New profile</button><span class="hint">or start from</span><span class="tls">${tpl}</span></div>`}</div>`;
 }
-const warnToasts=v=>(v?.warnings||[]).forEach(w=>toast(w)); // DOCS-33: a save's how-to-fix lines (profile instructions over 300 chars, a board's first profile), one toast each, never blocking
+const warnToasts=v=>{ // DOCS-33: a reply's how-to-fix lines (profile instructions over 300 chars, a board's first profile), 8 s each, never blocking;
+  const ws=v?.warnings||[], lng=ws.map(w=>/^profile (.+?): instructions are \d+ chars/.exec(w)?.[1]).filter(Boolean); // 2+ long profiles = ONE toast (the box keeps 3)
+  ws.filter(w=>lng.length<2||!/^profile .+?: instructions are \d+ chars/.test(w)).forEach(w=>toast(w,{long:1}));
+  if(lng.length>1)toast(`${lng.length} profiles have long instructions: ${lng.join(', ')} — keep one or two lines; put the rest in a doc under the profile's Docs`,{long:1});};
 async function pfAfter(v){ if(v&&v.config) applyConfig(v.config); await load(true); loadTools(); } // the routing changed: tickets (t.agent), tools tab (its profile list)
 async function pfSave(){ const f=AP.pf; if(!f) return; const p=pfSend(f.d), old=f.name&&(CFG.agents||[]).find(a=>a.name===f.name);
   try{ const v=await jf(API+'/profiles'+(f.name?'/'+encodeURIComponent(f.name):''),f.name?'PUT':'POST',{profile:p,...by()});
@@ -2084,7 +2087,7 @@ async function pfSave(){ const f=AP.pf; if(!f) return; const p=pfSend(f.d), old=
   }catch(er){ f.err=String(er.message||er); renderAgents(); } }
 async function pfPut(name,a){ try{ const v=await jf(API+'/profiles/'+encodeURIComponent(name),'PUT',{profile:pfSend(pfOf(a)),...by()}); await pfAfter(v); toast(`${name} restored`); warnToasts(v); }catch(er){ toast(er.message,{err:1}); } }
 async function pfDelete(name,undoing){ try{ const v=await jf(API+'/profiles/'+encodeURIComponent(name)+(me()?'?by='+encodeURIComponent(me()):''),'DELETE'); if(AP.pf?.name===name) AP.pf=null; await pfAfter(v);
-    toast(undoing?`${name} removed again`:`Deleted profile ${name}`,undoing?{}:{undo:async()=>{try{await pfAfter(await jf(API+'/profiles/restore','POST',{profile:v.profile,...by()}));toast(`${name} is back`);}catch(er){toast(er.message,{err:1});}}}); }
+    toast(undoing?`${name} removed again`:`Deleted profile ${name}`,undoing?{}:{undo:async()=>{try{const r=await jf(API+'/profiles/restore','POST',{profile:v.profile,...by()});await pfAfter(r);toast(`${name} is back`);warnToasts(r);}catch(er){toast(er.message,{err:1});}}}); }
   catch(er){ if(AP.pf?.name===name){AP.pf.err=String(er.message||er);renderAgents();} else toast(er.message,{err:1}); } }
 async function pfTemplate(k){ const t=PF_TPL[k], pil=CFG.pillars.filter(p=>t.kw.some(w=>p.key.toLowerCase()===w||String(p.name||'').toLowerCase().split(/\W+/).includes(w))).map(p=>p.key);
   try{ const v=await jf(API+'/profiles','POST',{profile:{name:k,tags:t.tags,pillars:pil,instructions:t.i},...by()}); await pfAfter(v); pfOpen(k); const n=v.gets.count;
