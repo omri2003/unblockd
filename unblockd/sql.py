@@ -488,6 +488,10 @@ class SqlBackend:
 		row = self.c.q("SELECT doc FROM ub_docs WHERE board = ? AND name = ?", (self.board, name))
 		return json.loads(row[0][0]) if row else {}
 
+	def doc_names(self) -> list[str]:
+		"""Every runtime document's name (the purge of a deleted board exports them all)."""
+		return sorted(n for (n,) in self.c.q("SELECT name FROM ub_docs WHERE board = ?", (self.board,)))
+
 	def put_doc(self, name: str, doc: dict) -> None:
 		with self._tx() as c:
 			c.q("INSERT INTO ub_docs (board, name, doc) VALUES (?, ?, ?) ON CONFLICT (board, name) DO UPDATE SET doc = excluded.doc",

@@ -625,6 +625,7 @@ class Store:
 		self.legacy_files = [Path(p) for p in (legacy_files or []) if p] + ([self.dir / p for p in self.config["legacy_files"]] if files else [])
 		self._key = self.backend.key
 		self._cfg_sig = json.dumps(self.config, sort_keys=True)
+		self.archived: str | None = None  # an archived board (boards.Boards.open sets the message): read-only, see writable()
 
 	# ---------- storage (always through the connector) ----------
 	@staticmethod
@@ -2402,9 +2403,17 @@ class Store:
 	def _rt(self) -> Path:  # files boards: the runtime folder, created on first use
 		return self.backend.runtime()
 
+	def writable(self) -> None:
+		"""Refuse every write to an archived board (CORE-170). The choke point is _locked, which every write takes; the few writes
+		that don't (knowledge.attach / detach) call this first. Reads never take the lock except to expire claims, which an
+		archived board skips (_live_claims)."""
+		if self.archived:
+			raise TicketError(self.archived)
+
 	def _locked(self, fn):
 		"""Run fn under the board lock so two agents can't claim the same ticket. Re-entrant: claim()
 		holds it while next_ready() may expire stale claims, which needs it too."""
+		self.writable()
 		if getattr(self, "_held", False):
 			return fn()
 		q = _QUEUE.setdefault(self._key, threading.RLock())
@@ -2471,7 +2480,9 @@ class Store:
 			return {}
 		now = time.time()
 		dead = [tid for tid, c in claims.items() if now > self._expires(c)]
-		if dead:
+		if dead and self.archived:  # read-only: an expired claim is not listed, and nothing is written
+			claims = {tid: c for tid, c in claims.items() if tid not in dead}
+		elif dead:
 			def sweep():
 				cur = self._claims()
 				for tid in dead:

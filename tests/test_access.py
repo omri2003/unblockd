@@ -105,7 +105,7 @@ class RouteTableTest(unittest.TestCase):
 		known = {("GET", "/api/boards"), ("POST", "/api/boards"), ("GET", "/api/needs"), ("GET", "/api/chat"), ("POST", "/api/chat"),
 		         ("GET", "/healthz"), ("POST", "/api/session"), ("DELETE", "/api/session"), ("GET", "/api/me"), ("PUT", "/api/me/password"),
 		         ("GET", "/api/me/keys"), ("POST", "/api/me/keys"), ("DELETE", "/api/me/keys/<id>"), ("GET", "/api/users"),
-		         ("POST", "/api/users"), ("PATCH", "/api/users/<name>")}
+		         ("POST", "/api/users"), ("PATCH", "/api/users/<name>"), ("PATCH", "/api/boards/<id>")}
 		self.assertEqual(glob, known, "a new global route needs its own check in web.Handler._dispatch and a line here")
 
 	def test_route_of(self):
@@ -393,7 +393,7 @@ class SignInOffTest(unittest.TestCase):
 		self.assertEqual(note["by"], "human")  # as before: no person behind it
 		self.assertNotIn("principal", e.alpha.activity("A-1", 5)[0])
 		row = e.req("GET", "/api/boards")[1][0]
-		self.assertEqual(set(row) - {"registered"}, {"id", "title", "path", "tickets", "open", "ready", "needs"})
+		self.assertEqual(set(row) - {"registered"}, {"id", "title", "path", "tickets", "open", "ready", "needs", "state"})
 
 
 if __name__ == "__main__":

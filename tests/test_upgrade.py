@@ -215,6 +215,26 @@ class SystemUpgradeTest(unittest.TestCase):
 			s.close()
 
 
+class BoardStateTokenTest(unittest.TestCase):
+	def test_schema_3_without_token_upgrades_to_4_and_purges(self):
+		"""A system database that applied step 3 (us_board_state without `token`) gets it from step 4; claims then work."""
+		with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+			f = Path(d) / "s.db"
+			with mock.patch.object(sy, "STEPS", sy.STEPS[:3]):
+				s = sy.System(str(f))
+				self.assertEqual(s.info()["schema"], 3)
+				s.set_board_state("/x/tickets", "x", "deleting", "2026-12-01T12:00:00Z", "", "2026-12-01T12:00:00Z")
+				s.close()
+			s = sy.System(str(f))
+			try:
+				self.assertEqual(s.info()["schema"], 4)
+				self.assertTrue(s.claim_purge("/x/tickets", "2026-12-02T00:00:00Z", "2026-12-02T00:00:00Z", "2026-12-01T00:00:00Z", "t1"))
+				self.assertTrue(s.purge_done("/x/tickets", "x", "2026-12-02T00:00:00Z", "t1"))
+				self.assertEqual(s.board_states(), {})
+			finally:
+				s.close()
+
+
 class _Coll:
 	def __init__(self):
 		self.docs = {}
