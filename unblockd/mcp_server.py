@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import functools
 import hmac
 import json
@@ -146,6 +147,7 @@ def _ack(t: dict) -> dict:
 
 SENT: dict[tuple, dict] = {}  # (board, worker) -> {doc path: (content hash, claim number, time sent)}
 CLAIMS: dict[tuple, int] = {}  # (board, worker) -> claims taken in this session
+CHAINED: dict[tuple, tuple] = {}  # --http: (board, worker) -> (claims since its last plain claim, time of the last one)
 DEDUPE = False  # on for stdio, where one server process = one agent session; the shared --http server can't tell sessions apart
 SESSION: str | None = None  # stdio: a uuid at server start, sent with claim / heartbeat / complete / release (CORE-88: two chats under one name are noticed)
 WAIT_MAX = st.WAIT_MAX  # claim_next(wait_s=) cap; the shared --http server lowers it (MCP_WAIT_MAX, default 30): every waiting call holds a worker thread
@@ -161,26 +163,47 @@ def _session_done(board: str | None, agent: str) -> dict | None:
 	return None
 
 
+SHARED = ("board", "agent", "tag", "component")  # doc sources a worker meets again on its next claim; a ticket's own docs and attachments are always sent
+BLOCKS = ("rules", "architecture")  # fixed context blocks, the same from claim to claim; `rule` and `protocol` are always sent (trust and how to work)
+UNCHANGED = "sent on a recent claim in this session, unchanged: read_doc(path) if you no longer have it (or claim with fresh=true after your context was compacted)"
+CHAIN = contextvars.ContextVar("chain", default=False)  # set by _then: a next=true reply goes to the worker that just held the claim, on any transport
+
+
 def _dedupe(board: str | None, agent: str, res: dict | None, fresh: bool = False) -> dict | None:
-	"""Count the claim; inline board and profile docs already sent to this worker in this session only when they changed or the board's
-	docs_resend window (claims AND minutes since they were sent) has passed, so a doc lost to compaction comes back. fresh = send
-	everything again. The ticket's own docs, component notes and attachments are always sent."""
-	if not (DEDUPE and res and "id" in res):
+	"""Count the claim; inline shared docs (board, profile, tag, component notes) and the rules / architecture blocks already sent to this
+	worker in this session only when they changed or the board's docs_resend window (claims AND minutes since they were sent) has passed,
+	so what compaction lost comes back. fresh = send everything again. Stdio: one process = one session. --http: a plain claim always sends
+	everything (a fresh worker may reuse a name on a shared connection) and starts the record; only a complete / release / ask_human with
+	next=true leaves out what that worker's last claims already got."""
+	if not (res and "id" in res):
 		return res
-	key = (board or "", agent)
-	CLAIMS[key] = n = CLAIMS.get(key, 0) + 1
-	if fresh:
+	key, now = (board or "", agent), time.time()
+	strip = DEDUPE or CHAIN.get()
+	if fresh or not strip:
 		SENT.pop(key, None)
+	if DEDUPE:
+		CLAIMS[key] = n = CLAIMS.get(key, 0) + 1  # the session cap counts these (stdio only)
+	else:  # the shared server: claims since this worker's last plain claim, and no record kept past an hour (the window is 30 minutes by default)
+		for k in [k for k, (_, at) in CHAINED.items() if now - at > 3600]:
+			CHAINED.pop(k, None)
+			SENT.pop(k, None)
+		n = (CHAINED.get(key, (0, 0))[0] + 1) if strip else 1
+		CHAINED[key] = (n, now)
+	seen, ctx = SENT.setdefault(key, {}), res.get("context") or {}
 	win = BOARDS.get(board).config.get("docs_resend") or {}
-	seen, now = SENT.setdefault(key, {}), time.time()
-	for d in (res.get("context") or {}).get("docs", []):
-		if d.get("source") in ("board", "agent") and d.get("content") is not None:
-			h, prev = hash(d["content"]), seen.get(d["path"])
-			if prev and prev[0] == h and n - prev[1] < win.get("claims", 3) and now - prev[2] < 60 * win.get("minutes", 30):
-				d["content"] = None
-				d["unchanged"] = "sent on a recent claim in this session, unchanged: read_doc(path) if you no longer have it (or claim with fresh=true after your context was compacted)"
-			else:
-				seen[d["path"]] = (h, n, now)
+
+	def fresh_enough(path, h):
+		prev = seen.get(path)
+		if strip and prev and prev[0] == h and n - prev[1] < win.get("claims", 3) and now - prev[2] < 60 * win.get("minutes", 30):
+			return True
+		seen[path] = (h, n, now)
+		return False
+	for d in ctx.get("docs", []):
+		if d.get("source", "").split(":")[0] in SHARED and d.get("content") is not None and fresh_enough(d["path"], hash(d["content"])):
+			d["content"], d["unchanged"] = None, UNCHANGED
+	for b in BLOCKS:
+		if b in ctx and fresh_enough("#" + b, hash(json.dumps(ctx[b], sort_keys=True))):
+			ctx[b] = {"unchanged": f"the same {b} as a recent claim in this session (claim with fresh=true if you no longer have it)"}
 	return res
 
 
@@ -190,10 +213,13 @@ def _then(done: dict, board: str | None, agent: str, nxt: bool, principal: str |
 	next = {ticket: null, error}: the write before it already landed."""
 	if not nxt:
 		return done
+	tok = CHAIN.set(True)
 	try:
 		n = claim_next(agent, principal=principal, branch=branch, board=board)
 	except ToolError as e:
 		n = {"ticket": None, "error": str(e)}
+	finally:
+		CHAIN.reset(tok)
 	return {"done": done, "next": n}
 
 

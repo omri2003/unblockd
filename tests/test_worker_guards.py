@@ -102,5 +102,66 @@ class SessionTest(unittest.TestCase):
 		self.assertEqual(pol(m.claim_next("w", fresh=True))["content"], "how we work")  # fresh: sent again
 
 
+class LeanClaimTest(unittest.TestCase):
+	"""Lean claim replies: tag docs and the rules block deduped too, rule / protocol always sent, done_when once, limits as a pointer;
+	the --http server dedupes only inside a next=true chain (a plain claim may be a fresh worker reusing a name)."""
+
+	def setUp(self):
+		self.tmp = tempfile.TemporaryDirectory()
+		d = Path(self.tmp.name)
+		(d / "POLICY.md").write_text("how we work", encoding="utf-8")
+		(d / "STYLE.md").write_text("write short", encoding="utf-8")
+		t = d / "tickets"
+		t.mkdir()
+		(t / "unblockd.json").write_text(json.dumps({"docs": ["POLICY.md"], "docs_by_tag": {"ui": ["STYLE.md"]}, "session_tickets": 9}), encoding="utf-8")
+		import os
+		self.env = mock.patch.dict(os.environ, {"TICKETS_DIR": str(t)})
+		self.env.start()
+		from unblockd import mcp_server as m
+		self.m = m
+		self.addCleanup(setattr, m, "BOARDS", m.BOARDS)
+		self.addCleanup(setattr, m, "DEDUPE", False)
+		m.BOARDS = m.bd.from_env()
+		for i in range(1, 6):
+			m.BOARDS.get(None).create({"title": str(i), "tags": ["ui"], "done_when": ["it works"]}, tid=f"A-{i}")
+		m.SENT.clear()
+		m.CLAIMS.clear()
+
+	def tearDown(self):
+		self.env.stop()
+		self.tmp.cleanup()
+
+	def sent(self, r):
+		c = r["context"]
+		return {d["path"]: d.get("content") is not None for d in c["docs"]} | {b: "unchanged" not in c.get(b, {}) for b in ("rules",)}
+
+	def test_stdio_dedupes_shared_docs_and_blocks_but_never_rule_or_protocol(self):
+		m = self.m
+		m.DEDUPE = True
+		r1 = m.claim_next("w")
+		self.assertEqual(self.sent(r1), {"POLICY.md": True, "STYLE.md": True, "rules": True})
+		self.assertNotIn("done_when", r1["context"])  # top level only: it was sent twice
+		self.assertEqual(r1["done_when"], ["it works"])
+		self.assertIn("board_info", r1["context"]["rules"]["limits"])
+		m.complete(r1["id"], "w", "done")
+		r2 = m.claim_next("w")
+		self.assertEqual(self.sent(r2), {"POLICY.md": False, "STYLE.md": False, "rules": False})  # the tag doc and rules too, now
+		self.assertTrue(r2["context"]["rule"] and r2["context"]["protocol"])  # trust and protocol: every claim
+		self.assertIn("fresh=true", r2["context"]["rules"]["unchanged"])
+		m.complete(r2["id"], "w", "done")
+		self.assertEqual(self.sent(m.claim_next("w", fresh=True)), {"POLICY.md": True, "STYLE.md": True, "rules": True})
+
+	def test_http_dedupes_only_inside_a_next_chain(self):
+		m = self.m  # DEDUPE False = the shared --http server
+		r1 = m.claim_next("w")
+		m.complete(r1["id"], "w", "done")
+		r2 = m.claim_next("w")  # a plain claim: maybe a fresh worker reusing the name on a shared connection
+		self.assertEqual(self.sent(r2), {"POLICY.md": True, "STYLE.md": True, "rules": True})
+		r3 = m.complete(r2["id"], "w", "done", next=True)["next"]  # same worker for sure: what it just got is left out
+		self.assertEqual(self.sent(r3), {"POLICY.md": False, "STYLE.md": False, "rules": False})
+		m.complete(r3["id"], "w", "done")
+		self.assertEqual(self.sent(m.claim_next("w")), {"POLICY.md": True, "STYLE.md": True, "rules": True})  # plain again: everything
+
+
 if __name__ == "__main__":
 	unittest.main()

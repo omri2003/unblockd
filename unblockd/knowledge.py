@@ -22,12 +22,14 @@ import string
 import time
 from pathlib import Path
 
+from . import media
 from .store import Conflict, TicketError, _overlap
 
 TEXT_EXT = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".csv", ".py", ".gd",
             ".js", ".ts", ".html", ".css", ".sh", ".ps1", ".xml", ".tscn", ".tres", ".gdshader", ""}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp"}  # sent as a path (agents open them with their own tools), never inlined
 IMAGE = "image"  # expand()'s marker for an image entry: not an error, not text
+BINARY = "binary"  # an attached file that is not text (NUL bytes): sent as a path, never inlined
 MAX_FILE = 300_000      # bytes: bigger repo files are listed, never inlined (attachments: board setting attachment_max_mb, CORE-35)
 MAX_FOLDER = 40         # files taken from one folder/glob entry
 BUDGET = 60_000         # characters inlined per context bundle; the rest is listed for read_doc
@@ -727,7 +729,13 @@ def capabilities(store, t: dict) -> dict:
 def with_context(store, t: dict | None) -> dict | None:
 	"""A freshly claimed ticket plus its context bundle: what a worker reads first. Anything without an id
 	(None, or claim_next's "nothing, and why" answer) passes through."""
-	return {**t, "context": context(store, t["id"])} if t and "id" in t else t
+	if not (t and "id" in t):
+		return t
+	ctx = context(store, t["id"])
+	ctx.pop("done_when", None)  # the claim reply has it at top level: twice was ~300 chars a claim (guidelines stay: that copy is the fenced one)
+	if isinstance(ctx.get("rules", {}).get("limits"), dict):  # the same 1.4k on every claim; a refused write names the cap it broke (API-14)
+		ctx["rules"]["limits"] = "field caps: board_info().limits (a refused write names each cap it broke)"
+	return {**t, "context": ctx}
 
 
 def fits_budget(store, tid: str, ctx: dict) -> int | None:
@@ -848,10 +856,16 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True, wit
 	for f in list_files(store, tid):
 		item = {"path": f"tickets/files/{tid}/{f['name']}", "file": f["name"], "source": "attached", "trust": "untrusted", "chars": f["bytes"]}
 		text = None
-		if inline and f["bytes"] <= budget:
-			text, bad = _decode(store.backend.get_attachment(tid, f["name"]) or b"")  # any connector, not only a folder
-			if bad:
-				item["warning"] = bad
+		if Path(f["name"]).suffix.lower() in IMAGE_EXT:
+			item["image"] = True  # sent as a path, like an image doc: its bytes as text were 79k chars of noise (UI-80's PNG)
+		elif inline and f["bytes"] <= budget:
+			raw = store.backend.get_attachment(tid, f["name"]) or b""  # any connector, not only a folder
+			if media.sniff(raw) or b"\0" in raw[:8192]:
+				item["image" if media.sniff(raw) else "binary"] = True  # an image without its extension, or any other binary file: path only
+			else:
+				text, bad = _decode(raw)
+				if bad:
+					item["warning"] = bad
 		docs.append(item)
 		texts.append(text)
 	for i in sorted(range(len(docs)), key=lambda i: (SPEND[docs[i]["source"].split(":")[0]], i)):
@@ -869,7 +883,7 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True, wit
 				if text is not None and "outline" not in d and len(o := outline(text)) >= 2:
 					d["outline"], d["outline_chars"] = o, outline_chars(text)  # one read_doc(path#heading) away when the harness did not load it
 				continue
-			d["sent"] = ("full" if "content" in d else IMAGE if d.get("image") else "too_big" if n is not None and n > budget
+			d["sent"] = ("full" if "content" in d else IMAGE if d.get("image") else BINARY if d.get("binary") else "too_big" if n is not None and n > budget
 			             else "error" if "error" in d else "budget")
 			if d["sent"] in ("too_big", "budget") and text is not None and "outline" not in d and (o := outline(text)):
 				d["outline"], d["outline_chars"] = o, outline_chars(text)  # a bare path gets skipped; its headings let the agent read_doc(path#heading) the part it needs
