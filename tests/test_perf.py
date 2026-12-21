@@ -318,5 +318,79 @@ class PerfTest(unittest.TestCase):
 				self.assertLessEqual(got[path], budget, f"POST {path} made {got[path]} filesystem calls, budget {budget} (measured {measured}).")
 
 
+# Sign-in on (users.py): what a signed-in person's polls cost. The users, roles and keys come from memory (users.py caches), so
+# these are the board reads of the same routes; /api/me adds one board scan to list the person's boards. A member of "big" only:
+# /api/boards and /api/needs list it alone ("other" filtered out). Numbers: Windows py3.13.0 / Linux not measured yet.
+USERS_BUDGETS = {
+	"/api/me": (24, "16 / -"),
+	"/api/boards": (822, "548 / -"),  # with each board's needs count (the overview), cached like /api/needs
+	"/api/needs": (822, "548 / -"),
+	"/api/b/big/tickets": (819, "546 / -"),
+}
+
+
+class UsersPerfTest(unittest.TestCase):
+	@classmethod
+	def setUpClass(cls):
+		from unblockd import system as sy
+		from unblockd import users as us
+		from unblockd import web
+		cls.tmp = tempfile.mkdtemp()
+		root = Path(cls.tmp)
+		make_project(root)
+		other = root / "other" / "tickets"
+		write(other / "unblockd.json", json.dumps({"id": "other", "title": "Other"}))
+		cls.sys = sy.System(str(root / "sys.db"))
+		u = us.Users(cls.sys)
+		u.add("ann")
+		cls.sys.c.q("UPDATE us_users SET must_change = 0 WHERE name = 'ann'")
+		u.set_member("big", "ann", "member")
+		cls.key = u.add_key("ann")["secret"]
+		cls.web, cls.old = web, (web.BOARDS, web.USERS)
+		web.BOARDS, web.USERS = Boards([str(root)]), u
+		cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
+		threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+	@classmethod
+	def tearDownClass(cls):
+		cls.srv.shutdown()
+		cls.srv.server_close()
+		cls.web.BOARDS, cls.web.USERS = cls.old
+		cls.sys.close()
+		shutil.rmtree(cls.tmp, ignore_errors=True)
+
+	def get(self, path):
+		c = http.client.HTTPConnection("127.0.0.1", self.srv.server_port)
+		try:
+			c.request("GET", path, headers={"Authorization": f"Bearer {self.key}"})
+			r = c.getresponse()
+			body = r.read()
+		finally:
+			c.close()
+		self.assertEqual(r.status, 200, f"{path}: {body[:300]!r}")
+		return body
+
+	def test_filesystem_calls_per_route_signed_in(self):
+		for path in USERS_BUDGETS:
+			self.get(path)
+			self.get(path)
+		self.assertEqual([b["id"] for b in json.loads(self.get("/api/boards"))], ["big"])
+		counter, got = Counter(), {}
+		with ExitStack() as stack:
+			for p in counter.patches():
+				stack.enter_context(p)
+			for path in USERS_BUDGETS:
+				counter.n = 0
+				self.get(path)
+				got[path] = counter.n
+		if os.environ.get("UNBLOCKD_PERF_PRINT"):
+			print(f"\nfilesystem calls per warm GET, signed in ({sys.platform}, Python {sys.version.split()[0]}):", file=sys.stderr)
+			for path, n in got.items():
+				print(f"  {n:6}  {path}", file=sys.stderr)
+		for path, (budget, measured) in USERS_BUDGETS.items():
+			with self.subTest(route=path):
+				self.assertLessEqual(got[path], budget, f"GET {path} (signed in) made {got[path]} filesystem calls, budget {budget} (measured {measured}).")
+
+
 if __name__ == "__main__":
 	unittest.main()

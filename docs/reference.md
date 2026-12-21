@@ -19,7 +19,10 @@ default; the board you last opened is remembered.
 | `UNBLOCKD_ROOT` | Folder(s) of projects to scan (`:`-separated, `;` on Windows). Needed to create boards. |
 | `TICKETS_DIR`, `UNBLOCKD_BOARDS` | Explicit tickets folders, config optional, or database boards (`sqlite:///x.db#payments`, see Storage connectors). |
 | `UNBLOCKD_SYSTEM_DB` (or `UNBLOCKD_SYSTEM_DB_FILE`) | Where unblockd keeps its own data (registered boards, connectors; see The system database): a SQLite file path, `sqlite:///path.db` or `postgres://user:pass@host/db`. Default `~/.unblockd/system.db` (Docker image: `/data/system.db`), created on first start. `_FILE` = a file holding the value (Docker / Kubernetes secrets); setting both is refused. |
-| `UNBLOCKD_TOKEN` | Optional shared token. Set: `/api/*` needs `Authorization: Bearer <token>` or the cookie that opening `/?token=<token>` once sets. Unset: no auth, so keep it on localhost. |
+| `UNBLOCKD_TOKEN` | Optional shared token. Set: `/api/*` needs `Authorization: Bearer <token>` or the cookie that opening `/?token=<token>` once sets. Unset: no auth, so keep it on localhost. Refused once sign-in is on (see Users and roles). |
+| `UNBLOCKD_USERS` | Sign-in with users and per-board roles (see Users and roles). `1` = on, `0` = off. Unset = on when the system database has a user or sign-in was on before. Set `1` on any server several people use. Either way the start is refused when the users can't be read (tried for about 10 s), except with it unset and no system database file yet. |
+| `UNBLOCKD_SECURE_COOKIE` | `1` = the session cookie is always `Secure` (behind a TLS proxy that does not send `X-Forwarded-Proto`). Default: `Secure` when the request came over https. |
+| `UNBLOCKD_BOARD_CREATORS` | `everyone` = any signed-in person may create a board (and becomes its admin). Default: server admins only. |
 | `UNBLOCKD_WEBHOOK` | Optional webhook URL: pushes finished / stuck / "board ran dry" messages (see Notifications). Unset: off. |
 | `UNBLOCKD_WEBHOOK_FORMAT`, `UNBLOCKD_PUBLIC_URL` | `json` (default, Slack + Discord) or `text` (ntfy); base URL of this server, appended to messages as a board link. |
 | `UNBLOCKD_GIT` | `0` turns branch evidence off (see Branch evidence). On by default when `git` is installed and the project is a git repository. |
@@ -715,7 +718,7 @@ claude mcp add --transport http --scope user unblockd http://localhost:8788/mcp 
 |---|---|
 | `MCP_PORT` | Port of `--http` (default `8788`). |
 | `HOST` | Bind address (default `127.0.0.1`; compose sets `0.0.0.0` inside the container and publishes `127.0.0.1:8788` only). |
-| `UNBLOCKD_TOKEN` | Set: every request needs `Authorization: Bearer <token>` (constant-time compare, else 401 JSON saying how to fix it). Unset: open; beyond loopback it refuses to start unless `UNBLOCKD_ALLOW_OPEN=1`. Same token as the web API. |
+| `UNBLOCKD_TOKEN` | Set: every request needs `Authorization: Bearer <token>` (constant-time compare, else 401 JSON saying how to fix it). Unset: open; beyond loopback it refuses to start unless `UNBLOCKD_ALLOW_OPEN=1`. Same token as the web API. With sign-in on (`UNBLOCKD_USERS`), every request needs a personal key instead (`Authorization: Bearer ubk_...`) and each tool is checked against the person's role on its board, the same table as the web API. |
 | `MCP_WAIT_MAX` | Longest `claim_next(wait_s=)` wait on the shared `--http` server, in seconds (default 30, at most 120): each waiting call holds one of the server's threads. |
 | `MCP_ALLOWED_HOSTS` | Extra `Host` values, comma list (`mypc:*`, `name:8788`). DNS-rebinding protection stays on: only `localhost`, `127.0.0.1` and `[::1]` (any port, so a remapped compose port works) are accepted otherwise (421). Needed when you reach the server by another name, e.g. from WSL or another machine. |
 
@@ -811,6 +814,11 @@ python -m unblockd.cli --dir <repo>/tickets migrate-milestones REL-1=v0.1 REL-2=
 python -m unblockd.cli health                                               # remote: GET /healthz; local: the folder; exit 1 when down
 python -m unblockd.cli --version                                            # unblockd 0.2.0 (also: unblockd --version once installed)
 python -m unblockd.cli --dir <repo>/tickets update BUG-10 --rev 3 --json '{"title":"..."}'   # refused (conflict) if written since rev 3
+python -m unblockd.cli users add ann [--display "Ann"] [--admin]          # prints a one-time password; ann changes it at first sign-in
+python -m unblockd.cli users list|status|audit [--limit N]
+python -m unblockd.cli users reset ann | disable ann | enable ann | admin ann --on|--off | remove ann [--all] | unlock ann   # unlock: forget failed sign-ins (running servers too)
+python -m unblockd.cli members list alpha | add alpha ann member | remove alpha ann   # roles: viewer, member, admin
+python -m unblockd.cli keys add ann [--label laptop] | list [ann] | revoke <id>         # a personal key, shown once
 ```
 
 **Errors a program can parse.** Every reply is JSON. Errors too, whenever stdout is not a terminal (an agent or a
@@ -881,7 +889,63 @@ PATCH  tickets/<id>                   {"status": "done"}   (If-Match: <rev> opti
 DELETE tickets/<id>                   ?agent=, ?reason= (rejecting a proposal; logged)
 ```
 
+**Sign-in routes** (only with sign-in on; see Users and roles; off, they are 404 and `GET /api/me` is `{"users_on": false}`):
+
+```
+POST   /api/session                   {"name", "password"} -> {user, must_change} + the session cookie; 401 {error, code: "signin"}; 429 {error, retry_after_s}
+DELETE /api/session                   sign out
+GET    /api/me                        {users_on, user, display, server_admin, must_change, boards: {id: {role, can: [action]}}, can_create_boards}
+PUT    /api/me/password               {"old", "new"}: at least 10 characters; ends your other sessions
+GET    /api/me/keys                   your personal keys (never the secret);  POST {"label"} -> 201 {id, secret} (shown once);  DELETE /api/me/keys/<id>
+GET    /api/users                     (server admin) everyone, with their boards;  POST {"name", "display"?, "server_admin"?} -> 201 + a one-time password
+PATCH  /api/users/<name>              (server admin) {"display"?, "disabled"?, "server_admin"?, "reset_password"?: true}
+GET    /api/b/<board>/members         (board admin) [{user, display, role}];  PUT members/<user> {"role"};  DELETE members/<user>
+```
+
 **Auth**: none unless `UNBLOCKD_TOKEN` is set (then `Authorization: Bearer <token>` or the cookie from opening `/?token=<token>`). It listens on 127.0.0.1 by default (`HOST`, `PORT`); don't expose it wider without a token (a non-loopback `HOST` without one refuses to start unless `UNBLOCKD_ALLOW_OPEN=1`). Against cross-site requests (a web page POSTing to localhost): writes (POST/PATCH/PUT) must send `Content-Type: application/json` (else 415), an `Origin` header must match the request's `Host` and scheme (else 403; none = curl/CLI, allowed), DELETE needs no body. Responses carry `X-Content-Type-Options: nosniff` and `Content-Security-Policy: frame-ancestors 'none'`; the token cookie is `Secure` when `X-Forwarded-Proto: https`; a bad `Content-Length` is a 400.
+
+## Users and roles
+
+Off by default: a solo install behaves exactly as without it. Turn it on with `UNBLOCKD_USERS=1`, or by adding the first user
+(`python -m unblockd.cli users add ann --admin`) and restarting the server.
+
+- **First admin**: when sign-in is on and the system database has no user, the server creates `admin` with a random password,
+  prints it once in its log and, with a SQLite system database, writes it to `initial-admin-password` next to that database
+  (readable only by the server's user). It must be changed at first sign-in and expires after 24 hours (then:
+  `python -m unblockd.cli users reset admin` on the server). Only one of several servers sharing a database creates it.
+  Every one-time password (a new user's, a reset) works the same way: changed at the first sign-in, expired after 24 hours.
+- **Roles per board**: `viewer` reads (and may preview a ticket's hints); `member` works tickets (create, edit, notes, files,
+  claim, ask, answer, accept a proposal, approve or reject a result, reject a proposal), writes docs and architecture notes,
+  and uses chat; `admin` also changes board settings, profiles and tools, deletes tickets, deletes architecture components,
+  resets overlaps, releases someone else's claim, moves a ticket out of review other than by approve / reject, writes the
+  docs agents follow (the board's and its profiles' docs and `docs_by_tag`, folders and globs included, skills, AGENTS.md /
+  CLAUDE.md, anything under a `.claude` folder; checked on the real file path, for every board on the same project) and
+  manages the board's members. A member deletes only a proposal, with a reason (REST `DELETE tickets/<id>?reason=`, MCP
+  `delete_ticket(reason=)`). A **server admin** is admin on every board and manages
+  users. Not a member of a board = `404 no such board`, the same answer as a board that does not exist; lists that span boards
+  (`/api/boards`, Needs you, chat) show only your boards.
+- **Agents act as the person whose key they use.** Make a personal key (`keys add`, or `POST /api/me/keys`) and give it to
+  your agent as `UNBLOCKD_TOKEN` (CLI against `UNBLOCKD_URL`) or the MCP `Authorization` header. Claims, notes and results
+  record that person as `principal`; a claim can be acted on only by its person or a board admin. A worker-shaped agent name
+  (a profile name like `backend-1`) keeps the worker limits whoever's key it uses.
+- **Nobody approves their own work**, compared by person: you can't approve, reject or set done a result that you or your
+  agent produced (from any status: moving it to done is an approval while nobody approved it, and `complete(closes=)` can't
+  close it), answer a question your agent asked, or accept your agent's proposal. An agent profile can't be named like a
+  user (that person's actions would count as a worker's).
+- **Sign-in**: password in the browser (scrypt; at least 10 characters); a session cookie (`HttpOnly`, `SameSite=Strict`,
+  14 days); 5 wrong passwords for one name or address slow further tries (up to 5 minutes; `users unlock NAME` clears it),
+  and so do wrong current passwords on a password change. Signing out ends the session on every server at once. Forgotten password: a server admin
+  resets it (`users reset`, or the users API); there is no e-mail reset. A write made with the session cookie must come from
+  this server's page (`Origin` or `Sec-Fetch-Site: same-origin`); a request with a key needs neither.
+- **Off with sign-in on**: `UNBLOCKD_TOKEN` and `?token=` links are refused (use a personal key). A non-loopback `HOST` with
+  sign-in on starts without a token.
+- **What roles do not cover**: the local CLI (`--dir`), the MCP server over stdio and editing ticket files directly use the
+  board without signing in, so they are trusted as whoever runs them. Roles apply to the web server, the HTTP MCP server and
+  the CLI against `UNBLOCKD_URL`.
+- Every users, keys and members change is kept in an audit list (`users audit`). Unregistering a board
+  (`system remove-board`) drops its members. Replies carry `Cache-Control: private, no-cache` and `Vary: Cookie, Authorization`.
+- The HTTP MCP server reads the key of every call again (a revoked key stops within seconds) and keeps each session with
+  the key that opened it (another key on that session = 403).
 
 ## Storage connectors
 

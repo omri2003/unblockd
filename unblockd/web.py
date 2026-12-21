@@ -1,7 +1,8 @@
 """Board UI + REST API. Stdlib only: `python -m unblockd.web`.
 
-GET    /api/boards                       every board: id, title, ticket counts
-POST   /api/boards                       {"id": "my-game", "title": "My game", "root"?}  (needs UNBLOCKD_ROOT)
+GET    /api/boards                       every board (with sign-in on: yours): id, title, ticket counts, needs (items waiting on a person), role (sign-in on)
+POST   /api/boards                       {"id": "my-game", "title": "My game", "root"?}  (needs UNBLOCKD_ROOT; sign-in on: a server admin, or anyone with
+                                         UNBLOCKD_BOARD_CREATORS=everyone; the creator becomes the board's admin)
 GET    /api/needs                        every board's tickets that wait on a person (read-only, for the UI's Needs you panel):
                                          [{"id", "title", "items": [{"id", "kind": question|review|proposal|stuck|late_note, "title", "priority", "score", "unblocks",
                                          "since", "waiting_on", "missing_blockers", "stale_days" (only when stale), "done_when", "guidelines", "result", "body" (last 6000 chars), "notes" (newest 10),
@@ -22,6 +23,7 @@ POST   tickets/batch                     {"tickets": [{prefix|id, ...fields}, ..
 POST   tickets/<id>/accept               {"by"?}  accept an agent's proposal (400 unless proposed_by is set)
 POST   tickets/<id>/approve              {"by"?}  review -> done, recording result.approved_by / approved_at (400 unless status is review; not the completer, not a worker)
 PATCH  tickets/<id>                      {...fields to change, "by"?}; If-Match: <rev> (optional) = 409 if the ticket was written since you read it; to done with no result = `warnings` (finish with complete)
+PATCH  tickets                           {"tickets": [{"id", "changes", "expected_rev"?}], "agent"?, "by"?}  several tickets, all or nothing (update_many)
 POST   tickets/<id>/report               {"by"?, "summary", "files"?, "refs"?}  a person adds the summary a done ticket was closed without (400 unless done with no summary)
 DELETE tickets/<id>                      ?agent= (holder rule), ?reason= (a human rejecting a proposal; logged)
 GET    meta                              statuses, priorities, fields, config (unblockd.json), version
@@ -57,6 +59,7 @@ DELETE profiles/<name>?by=               400 while an open ticket pins it (agent
 POST   profiles/restore                  {"profile": <the deleted entry>, "by"?}  Undo of a delete -> {restored, config}
 PATCH  config                            {"changes": {key: value | null}, "by"?, "expected"?}  change the board's settings (update_board): each key replaced whole, null = back to the default;
                                          every problem in one 400, nothing written; 400 for a worker -> {changed, settings, warnings?}
+GET    git                               how the board's checkout compares with origin {source, remote, base, checkout, error, since} (branch evidence)
 GET    roadmap                           the milestones in order with progress counts, the next one, and the unscheduled counts
 GET    overlaps[?limit=]                 claims refused for overlapping touches: {pairs: [{ticket, holder, agent, files, count, first, last}], pairs_total, refusals, since}
 DELETE overlaps                          the same, then empties the counts
@@ -80,11 +83,31 @@ POST   tickets/<id>/media                an image: JSON {"data": base64, "name"?
                                          (SVG refused), caps image_max_mb / ticket_media_mb -> 201 {name, label, type, bytes, path, sha256, uploaded, converted, deduped?, warnings?}
 GET    tickets/<id>/media/<name>         the image bytes (name or its label; its own type, nosniff, CSP sandbox, inline; ETag = the hashed name)
 DELETE tickets/<id>/media/<name>?by=
+GET    members                           (sign-in on, board admin) the board's people [{user, display, role}]
+PUT    members/<user>                    {"role": viewer|member|admin}  add a person or change their role -> {board, user, role}
+DELETE members/<user>                    take them off the board
+
+Sign-in (users.py, access.py; off unless UNBLOCKD_USERS=1 or a user exists when the server starts; off, these routes are 404 except GET /api/me):
+POST   /api/session                      {"name", "password"} -> {user, must_change} + the session cookie; 401 {error, code: signin}; 429 {error, retry_after_s}
+DELETE /api/session                      sign out (the cookie expires)
+GET    /api/me                           off: {users_on: false}; on: {users_on, user, display, server_admin, must_change, boards: {id: {role, can: [action]}}, can_create_boards}
+PUT    /api/me/password                  {"old", "new"} (at least 10 characters): clears must_change, ends your other sessions
+GET    /api/me/keys                      your personal keys [{id, label, kind, created, last_used}]
+POST   /api/me/keys                      {"label"} -> 201 {id, label, kind, created, secret} (the secret is shown once)
+DELETE /api/me/keys/<id>                 revoke it
+GET    /api/users                        (server admin) [{name, display, server_admin, disabled, must_change, created, boards: {id: role}}]
+POST   /api/users                        (server admin) {"name", "display"?, "server_admin"?} -> 201 {name, password (one-time), ...}
+PATCH  /api/users/<name>                 (server admin) {"display"?, "disabled"?, "server_admin"?, "reset_password"?: true} -> the user (+ password)
+With sign-in on, every other /api/* route needs the session cookie or `Authorization: Bearer ubk_...` (a personal key) and the role
+access.ACTIONS names for it (ROUTES below): not a member = 404 "no such board", a role too low = 403, no one signed in = 401 {code: signin},
+must_change = 403 {code: must_change} (only GET /api/me, PUT /api/me/password, DELETE /api/session work), the system database
+unreadable = 503 {code: users_unavailable}. A write with the session cookie needs Origin = this server or Sec-Fetch-Site: same-origin.
 
 Writes (POST/PATCH/PUT) must send Content-Type: application/json (else 415); an Origin header, when present, must be this server (else 403).
 GET    /healthz                          (no /api, never needs auth) {"status": "ok", "version"}: container health / k8s probes
-Auth: none by default (binds to 127.0.0.1; a non-loopback HOST without a token refuses to start unless UNBLOCKD_ALLOW_OPEN=1). With UNBLOCKD_TOKEN set, /api/* needs `Authorization: Bearer <token>`
-or the `unblockd_token` cookie, which any page visited with `?token=<token>` sets. A shared secret, not per-user identity.
+Auth: none by default (binds to 127.0.0.1; a non-loopback HOST without a token or sign-in refuses to start unless UNBLOCKD_ALLOW_OPEN=1). With UNBLOCKD_TOKEN set
+and sign-in off, /api/* needs `Authorization: Bearer <token>` or the `unblockd_token` cookie, which any page visited with `?token=<token>` sets.
+A shared secret, not per-user identity: with sign-in on, UNBLOCKD_TOKEN and ?token= are refused.
 """
 from __future__ import annotations
 
@@ -98,6 +121,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlencode, urlparse
 
 from . import __version__
+from . import access
 from . import boards as bd
 from . import chat
 from . import branches
@@ -109,6 +133,7 @@ from . import media
 from . import notify
 from . import store as st
 from . import system as sy
+from . import users as us
 
 STATIC = Path(__file__).resolve().parent / "static"  # an installed package (pyproject.toml) carries the UI here
 if not (STATIC / "index.html").is_file():
@@ -130,8 +155,65 @@ def _num(q: dict, key: str, default: int) -> int:
 # The body and its ETag are kept per board, keyed by Store.board_sig() (what _board() caches under, so a database board works
 # too); what an idle poll still costs is the board read (files: the stat pass; databases: the version query).
 _BODY: dict[str, tuple] = {}  # board key -> (board signature, body bytes, ETag)
-_NEEDS: dict = {}  # requested board (None = every board) -> (key, body, ETag) of the last /api/needs for it; entries replaced whole
+_NEEDS: dict = {}  # (requested board (None = every board), boards the person may see (None = all)) -> (key, body, ETag); entries replaced whole
+_BOARDS: dict = {}  # (the person's {board: role} as a tuple (None = sign-in off), plain) -> (key, body, ETag) of GET /api/boards
+CACHE_MAX = 256
 TICKET_FILTERS = ("status", "pillar", "owner", "priority", "q", "tag", "agent", "parent", "milestone", "ids")  # ids=A-1,B-2 (API-23)
+USERS = None  # users.Users when sign-in is on (decided once, in main()); None = off: nothing about users is read on a request
+
+# Every per-board route (the docstring's list, method + path with <placeholders>) -> the access.ACTIONS entry it needs with sign-in
+# on. tests/test_access.py fails when a documented route is missing here; a 2xx answered without a check is a 500 (Handler._send).
+ROUTES = {
+	("GET", "tickets"): "read", ("GET", "tickets/<id>"): "read", ("GET", "next"): "read", ("GET", "plan"): "read",
+	("GET", "meta"): "read", ("GET", "agents"): "read", ("GET", "activity"): "read", ("GET", "digest"): "read",
+	("GET", "tickets/<id>/context"): "read", ("GET", "knowledge"): "read", ("GET", "files"): "read", ("GET", "tools"): "read",
+	("GET", "profiles"): "read", ("GET", "roadmap"): "read", ("GET", "overlaps"): "read", ("GET", "architecture"): "read",
+	("GET", "docs"): "read", ("GET", "docs/<path>"): "read", ("GET", "doc"): "read", ("GET", "tickets/<id>/files/<name>"): "read",
+	("GET", "tickets/<id>/media"): "read", ("GET", "tickets/<id>/media/<name>"): "read", ("GET", "git"): "read",
+	("POST", "tickets/hints"): "preview", ("POST", "profiles/preview"): "preview",
+	("POST", "tickets"): "ticket.create", ("POST", "tickets/batch"): "ticket.create",
+	("PATCH", "tickets/<id>"): "ticket.edit", ("PATCH", "tickets"): "ticket.edit", ("POST", "tickets/<id>/split"): "ticket.edit",
+	("POST", "tickets/<id>/dismiss"): "ticket.edit", ("POST", "tickets/<id>/notes"): "ticket.note",
+	("POST", "tickets/<id>/files"): "ticket.files", ("DELETE", "tickets/<id>/files/<name>"): "ticket.files",
+	("POST", "tickets/<id>/media"): "ticket.files", ("DELETE", "tickets/<id>/media/<name>"): "ticket.files",
+	("POST", "claim"): "ticket.claim", ("POST", "tickets/<id>/claim"): "ticket.claim", ("POST", "tickets/<id>/heartbeat"): "ticket.claim",
+	("POST", "tickets/<id>/release"): "ticket.claim", ("POST", "tickets/<id>/complete"): "ticket.claim", ("POST", "tickets/<id>/ask"): "ticket.claim",
+	("POST", "tickets/<id>/report"): "ticket.report", ("POST", "tickets/<id>/answer"): "ticket.answer",
+	("POST", "tickets/<id>/accept"): "ticket.accept", ("POST", "tickets/<id>/approve"): "ticket.review", ("POST", "tickets/<id>/reject"): "ticket.review",
+	("DELETE", "tickets/<id>"): "ticket.delete",  # a proposal with ?reason=: ticket.reject_proposal (Handler._refine)
+	("PUT", "docs/<path>"): "doc.write",  # a trusted doc: doc.write_trusted (Handler._refine)
+	("POST", "architecture/components"): "arch.write", ("PATCH", "architecture/components/<key>"): "arch.write",
+	("PUT", "architecture/edges"): "arch.write", ("DELETE", "architecture/edges"): "arch.write",
+	("DELETE", "architecture/components/<key>"): "arch.delete",
+	("PATCH", "config"): "board.config", ("PUT", "tools"): "tools.write", ("DELETE", "overlaps"): "overlaps.reset",
+	("POST", "profiles"): "profiles.write", ("PUT", "profiles/<name>"): "profiles.write", ("DELETE", "profiles/<name>"): "profiles.write",
+	("POST", "profiles/restore"): "profiles.write",
+	("GET", "members"): "members", ("PUT", "members/<user>"): "members", ("DELETE", "members/<user>"): "members",
+}
+OPEN_ROUTES = ("session", "me", "users")  # /api/<these>: no board, their own checks (the 2xx guard skips them)
+
+
+def _creators_everyone() -> bool:
+	"""UNBLOCKD_BOARD_CREATORS=everyone: every signed-in person may create boards (default: server admins only)."""
+	return (os.environ.get("UNBLOCKD_BOARD_CREATORS") or "").strip().lower() == "everyone"
+
+
+def route_of(rest: list[str]) -> str:
+	"""A per-board path as the ROUTES key spells it: tickets/BUG-1/files/a.txt -> tickets/<id>/files/<name>."""
+	r = list(rest)
+	if r[:1] == ["tickets"] and len(r) >= 2 and r[1] not in ("hints", "batch"):
+		r[1] = "<id>"
+		if len(r) == 4 and r[2] in ("files", "media"):
+			r[3] = "<name>"
+	elif r[:1] == ["profiles"] and len(r) == 2 and r[1] not in ("preview", "restore"):
+		r[1] = "<name>"
+	elif r[:2] == ["architecture", "components"] and len(r) == 3:
+		r[2] = "<key>"
+	elif r[:1] == ["docs"] and len(r) > 1:
+		r = ["docs", "<path>"]
+	elif r[:1] == ["members"] and len(r) == 2:
+		r[1] = "<user>"
+	return "/".join(r)
 
 
 def _etag(data: bytes) -> str:
@@ -151,33 +233,102 @@ def _tickets_body(store) -> tuple[bytes, str]:
 	return data, etag
 
 
-def _needs_body(board: str | None = None) -> tuple[bytes, str]:
+def _keep(cache: dict, k, v) -> None:
+	"""cache[k] = v, at most CACHE_MAX entries (one per board asked x set of boards a person may see): the oldest goes first."""
+	cache.pop(k, None)
+	cache[k] = v
+	while len(cache) > CACHE_MAX:
+		cache.pop(next(iter(cache)))
+
+
+def _inputs(bid: str, s) -> tuple:
+	"""What a board's Needs-you items are made from: (key part, PR cache). Key part None = unreadable now (no reuse)."""
+	sig, _ = s.board_sig()
+	prs = s.backend.get_doc("prs")
+	return (None if sig is None else (bid, sig, s.backend.events_after(None)[1], prs)), prs
+
+
+def _needs_body(board: str | None = None, allowed: frozenset | None = None) -> tuple[bytes, str]:
 	"""/api/needs, serialized again only when its inputs changed: per board the board signature, the activity log's cursor
 	(failing(); files: activity.jsonl's size, databases: the event counter) and the PR cache (github). Any connector. A board
 	whose signature can't be read (a racing writer) means no reuse. `board` = that board only (API-18; unknown = NotFound),
-	None = every board; each request kind has its own entry, so one board's body never answers another's request."""
+	None = every board; each request kind has its own entry, so one board's body never answers another's request.
+	allowed = the boards the signed-in person may see (None = every board: sign-in off, or a server admin): part of the cache
+	key, so one person's body never answers another's."""
 	boards, key, every = [], [], BOARDS.all()
+	if allowed is not None:
+		every = {k: v for k, v in every.items() if k in allowed}
 	if board is not None:
 		if board not in every:
-			raise st.NotFound(f"no board {board!r}. Boards: {', '.join(every)}")
+			raise st.NotFound(access.NO_BOARD if allowed is not None else f"no board {board!r}. Boards: {', '.join(every)}")
 		every = {board: every[board]}
 	for bid, path in every.items():
 		try:
 			s = BOARDS.open(path)
-			sig, _ = s.board_sig()
-			prs = s.backend.get_doc("prs")
-			key.append(None if sig is None else (bid, sig, s.backend.events_after(None)[1], prs))
+			part, prs = _inputs(bid, s)
+			key.append(part)
 		except st.TicketError:
 			key.append((bid, "broken"))
 			continue
 		boards.append((bid, s, prs))
 	key = None if None in key else tuple(key)
-	hit = _NEEDS.get(board)
+	hit = _NEEDS.get((board, allowed))
 	if key is not None and hit and hit[0] == key:
 		return hit[1], hit[2]
 	data = json.dumps(_needs(boards), ensure_ascii=False).encode()
 	etag = _etag(data)
-	_NEEDS[board] = (key, data, etag)  # key None = never matches; the ETag stored WITH its data
+	_keep(_NEEDS, (board, allowed), (key, data, etag))  # key None = never matches; the ETag stored WITH its data
+	return data, etag
+
+
+def _boards_body(actor: access.Actor | None = None) -> tuple[bytes, str]:
+	"""GET /api/boards: Boards.summary's rows plus `needs` (how many items wait on a person, as /api/needs lists them) and, with
+	sign-in on, `role`; only the boards the person may see. Reused while every listed board's Needs-you inputs are unchanged
+	(the overview polls it). Someone who is not a server admin gets no folder paths and a generic error for a broken board."""
+	every = BOARDS.all()
+	reg = set(BOARDS._from_system)
+	plain = actor is not None and not actor.server_admin  # no paths, no error text
+	roles = {b: actor.role_on(b) for b in every if actor.role_on(b)} if actor is not None else None
+	ids = [b for b in every if roles is None or b in roles]
+	rows_in, key = [], []
+	for bid in ids:
+		p = every[bid]
+		try:
+			s = BOARDS._open(bid, p)
+			part, prs = _inputs(bid, s)
+			key.append(part)
+			rows_in.append((bid, p, s, prs))
+		except st.TicketError as e:
+			key.append((bid, "broken", str(e)))
+			rows_in.append((bid, p, e, None))
+	ck = (tuple(sorted(roles.items())) if roles is not None else None, plain)
+	key = None if None in key else tuple(key)
+	hit = _BOARDS.get(ck)
+	if key is not None and hit and hit[0] == key:
+		return hit[1], hit[2]
+	rows = []
+	for bid, p, s, prs in rows_in:
+		extra = {"registered": True} if bid in reg else {}
+		if roles is not None:
+			extra["role"] = roles[bid]
+		if isinstance(s, st.TicketError):
+			row = {"id": bid, "title": bid, "path": "" if isinstance(p, sy.Broken) else connectors.describe(str(p)), "error": str(s), **extra}
+		else:
+			try:
+				ts = s.list()
+				row = {"id": bid, "title": s.config["title"], "path": connectors.describe(str(p)), "tickets": len(ts),
+				       "open": sum(t["status"] != "done" for t in ts), "ready": sum(t["effective_status"] == "todo" for t in ts),
+				       **extra, "needs": len(s.needs(prs))}
+			except st.TicketError as e:
+				row = {"id": bid, "title": bid, "path": connectors.describe(str(p)), "error": str(e), **extra}
+		if plain:
+			row.pop("path", None)
+			if "error" in row:
+				row["error"] = "can't open this board; ask an admin"
+		rows.append(row)
+	data = json.dumps(rows, ensure_ascii=False).encode()
+	etag = _etag(data)
+	_keep(_BOARDS, ck, (key, data, etag))
 	return data, etag
 
 
@@ -200,8 +351,18 @@ def _needs(boards: list | None = None) -> list[dict]:
 class Handler(BaseHTTPRequestHandler):
 	server_version = "unblockd"
 
+	def _unchecked(self, code: int) -> bool:
+		"""Sign-in on, a 2xx on /api/* (other than session / me / users) and no role check ran: a route that forgot its check
+		(fail closed, the caller gets a 500, never the data)."""
+		if USERS is None or not 200 <= code < 300 or getattr(self, "_checked", False):
+			return False
+		parts = [p for p in urlparse(self.path).path.split("/") if p]
+		return parts[:1] == ["api"] and parts[1:2] != [] and parts[1] not in OPEN_ROUTES
+
 	def _send(self, code: int, payload, ctype="application/json; charset=utf-8", etag: str | None = None):
 		"""etag = already computed with the body (a cached one, see _tickets_body); else md5 of the body for a 200 GET."""
+		if self._unchecked(code):
+			code, payload, ctype, etag = 500, {"error": "internal error: this route answered without a role check (refused)"}, "application/json; charset=utf-8", None
 		data = payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode()
 		if etag is None and code == 200 and self.command == "GET":
 			etag = _etag(data)
@@ -212,12 +373,18 @@ class Handler(BaseHTTPRequestHandler):
 		if etag:
 			self.send_header("ETag", etag)
 		self.send_header("Content-Length", str(len(data)))
-		self.send_header("Cache-Control", "no-store")
+		if USERS is not None:  # replies differ per person: never from a shared cache, never one person's for another
+			self.send_header("Cache-Control", "private, no-cache")
+			self.send_header("Vary", "Cookie, Authorization")
+		else:
+			self.send_header("Cache-Control", "no-store")
 		self.send_header("X-Content-Type-Options", "nosniff")
 		self.send_header("Content-Security-Policy", "frame-ancestors 'none'")  # no clickjacking; nothing else restricted (the UI is inline)
 		if getattr(self, "_close", False):  # a refused body (CORE-116): this connection ends after the reply
 			self.send_header("Connection", "close")
 			self.close_connection = True
+		for v in getattr(self, "_cookies", ()):
+			self.send_header("Set-Cookie", v)
 		self.end_headers()
 		self.wfile.write(data)
 
@@ -259,19 +426,19 @@ class Handler(BaseHTTPRequestHandler):
 
 	def _arch(self, store, method: str, rest: list[str], q: dict):
 		"""The architecture writes (docs/reference.md): (status, payload). The store's TicketError becomes a 400 in _route."""
-		by = q.get("by") or "human"
+		by = self._who(store, q.get("by"))
 		if rest[1] == "edges":
 			if method == "PUT":
 				b = self._body()
-				return 200, kn.set_edge(store, b.get("from"), b.get("to"), b.get("text") or "", by=b.get("by") or "human")
+				return 200, kn.set_edge(store, b.get("from"), b.get("to"), b.get("text") or "", by=self._who(store, b.get("by")))
 			if method == "DELETE":
 				return 200, kn.remove_edge(store, q.get("from"), q.get("to"), by=by)
 		elif len(rest) == 2 and method == "POST":
 			b = self._body()
-			return 201, kn.add_component(store, b.get("key"), b.get("title"), b.get("summary") or "", b.get("paths") or (), by=b.get("by") or "human")
+			return 201, kn.add_component(store, b.get("key"), b.get("title"), b.get("summary") or "", b.get("paths") or (), by=self._who(store, b.get("by")))
 		elif len(rest) == 3 and method == "PATCH":
 			b = self._body()
-			return 200, kn.update_component(store, rest[2], by=b.get("by") or "human", title=b.get("title"), summary=b.get("summary"), paths=b.get("paths"))
+			return 200, kn.update_component(store, rest[2], by=self._who(store, b.get("by")), title=b.get("title"), summary=b.get("summary"), paths=b.get("paths"))
 		elif len(rest) == 3 and method == "DELETE":
 			return 200, kn.delete_component(store, rest[2], by=by)
 		return 405, {"error": "method not allowed"}
@@ -285,13 +452,13 @@ class Handler(BaseHTTPRequestHandler):
 			data, ctype = media.read(store, tid, name)
 			return self._image(data, ctype, name, fixed=ref == name)
 		if method == "DELETE" and name is not None:
-			return self._send(200, media.remove(store, tid, unquote(name), by=q.get("by") or None))
+			return self._send(200, media.remove(store, tid, unquote(name), by=self._who(store, q.get("by"), None)))
 		if method == "POST" and name is None:
 			one = media.limits(store)[0]
 			if (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
 				b = self._body(max(MAX_BODY, one * 4 // 3 + 65536))  # base64 is 4/3 of the bytes; media.add checks the real size
-				return self._send(201, media.add(store, tid, media.decode(b.get("data")), by=b.get("by") or None, filename=b.get("name") or None))
-			return self._send(201, media.add(store, tid, self._raw(one), by=q.get("by") or None, filename=q.get("name") or None))
+				return self._send(201, media.add(store, tid, media.decode(b.get("data")), by=self._who(store, b.get("by"), None), filename=b.get("name") or None))
+			return self._send(201, media.add(store, tid, self._raw(one), by=self._who(store, q.get("by"), None), filename=q.get("name") or None))
 		return self._send(405, {"error": "method not allowed"})
 
 	def _raw(self, limit: int) -> bytes:
@@ -309,6 +476,8 @@ class Handler(BaseHTTPRequestHandler):
 		"""An image as itself, never as a page: its own type (from its bytes), nosniff, a CSP that runs nothing and sandboxes it if
 		opened directly, inline with its name. fixed = asked by its full (hashed) name, which never means other bytes: cached by the
 		browser for a day (private); asked by label (which a new upload may take over): revalidated every time."""
+		if self._unchecked(200):
+			return self._send(500, {"error": "internal error: this route answered without a role check (refused)"})
 		etag = f'"{name}"'
 		if etag in [x.strip() for x in (self.headers.get("If-None-Match") or "").split(",")]:
 			self.send_response(304)
@@ -347,13 +516,215 @@ class Handler(BaseHTTPRequestHandler):
 			return 415, "writes must send Content-Type: application/json" + (" (or the image's own type: image/png, image/jpeg, image/webp, image/gif)" if raw_ok else "")
 		return None
 
+	# ---------- sign-in (users.py; only with USERS set) ----------
+	def _who(self, store, given, default: str | None = "human"):
+		"""Who a human-side write is by. Sign-in off: what the caller said (as before). On: the signed-in person, except that a
+		worker-shaped name (an agent profile's, backend-1) is kept so the worker limits still apply: `by` only narrows."""
+		if self.actor is None:
+			return str(given) if given else default
+		g = str(given or "").strip()
+		return g if g and store.profile_of(g) else self.actor.name
+
+	def _check(self, board: str, action: str) -> str:
+		"""The role check. The request then runs as a copy of the person bound to `board` (access.bind): never a shared object."""
+		role = access.check(self.actor, board, action)
+		self.actor = access.bind(self.actor, board, role)
+		access.ACTOR.set(self.actor)  # _route resets ACTOR to what it was before the request
+		self._checked = True
+		return role
+
+	def _same_origin(self) -> bool:
+		origin = self.headers.get("Origin")
+		if origin:
+			return origin == f"{self._scheme()}://{self.headers.get('Host')}"
+		return (self.headers.get("Sec-Fetch-Site") or "").strip().lower() == "same-origin"
+
+	def _cookie(self, name: str, value: str, max_age: int) -> str:
+		secure = self._scheme() == "https" or os.environ.get("UNBLOCKD_SECURE_COOKIE") == "1"
+		return f"{name}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}" + ("; Secure" if secure else "")
+
+	def _session_cookie(self) -> str | None:
+		"""The session cookie's value, read by hand: SimpleCookie drops EVERY cookie of a header that holds one it can't parse
+		(another app on localhost may set such a cookie), which would sign the person out."""
+		for part in (self.headers.get("Cookie") or "").split(";"):
+			k, eq, v = part.strip().partition("=")
+			if eq and k.strip() == us.COOKIE:
+				return v.strip().strip('"') or None
+		return None
+
+	def _identify(self, q: dict) -> access.Actor | None:
+		"""The person of this request (sign-in on): a personal key (Authorization: Bearer ubk_...), else the session cookie.
+		The shared UNBLOCKD_TOKEN and ?token= are refused (SignIn), never taken as anyone."""
+		auth = (self.headers.get("Authorization") or "").strip()
+		if auth:
+			key = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else ""
+			if not key.startswith("ubk_"):
+				raise access.SignIn("sign in, or use a personal key (unblockd keys add)")
+			a = USERS.key_actor(key)
+			if a is None:
+				raise access.SignIn("that personal key is not valid (revoked, or its user is disabled): make a new one (unblockd keys add)")
+			return a
+		if "token" in q:
+			raise access.SignIn("sign in, or use a personal key (unblockd keys add)")
+		return USERS.session_actor(self._session_cookie())
+
+	def _first_board(self) -> str:
+		"""The default board for a path without /b/<board>: the first board this person may see."""
+		for bid in BOARDS.all():
+			if self.actor.role_on(bid):
+				return bid
+		raise st.NotFound(access.NO_BOARD)
+
+	def _me(self) -> dict:
+		a = self.actor
+		every = BOARDS.all()
+		boards = {b: {"role": r, "can": access.can(r)} for b in every if (r := a.role_on(b))}
+		return {"users_on": True, "user": a.name, "display": a.display, "server_admin": a.server_admin, "must_change": a.must_change,
+		        "boards": boards, "can_create_boards": a.server_admin or _creators_everyone()}
+
+	def _users_api(self, method: str, parts: list[str]):
+		"""/api/session, /api/me..., /api/users... with sign-in on (the actor is set, except for POST /api/session)."""
+		a = self.actor
+		if parts[1] == "me":
+			if parts == ["api", "me"] and method == "GET":
+				return self._send(200, self._me())
+			if parts == ["api", "me", "password"] and method == "PUT":
+				b = self._body()
+				USERS.change_password(a.name, b.get("old"), b.get("new"), keep=a.session)
+				return self._send(200, {})
+			if parts == ["api", "me", "keys"] and method == "GET":
+				return self._send(200, USERS.keys(a.name))
+			if parts == ["api", "me", "keys"] and method == "POST":
+				b = self._body()
+				return self._send(201, USERS.add_key(a.name, str(b.get("label") or ""), by=a.name))
+			if len(parts) == 4 and parts[2] == "keys" and method == "DELETE":
+				return self._send(200, USERS.revoke_key(unquote(parts[3]), owner=a.name, by=a.name))
+			return self._send(404, {"error": "not found"})
+		# /api/users: server admins only
+		if not a.server_admin:
+			raise access.Denied("managing users needs a server admin; ask one")
+		if parts == ["api", "users"] and method == "GET":
+			return self._send(200, USERS.list())
+		if parts == ["api", "users"] and method == "POST":
+			b = self._body()
+			return self._send(201, USERS.add(str(b.get("name") or ""), str(b.get("display") or ""), bool(b.get("server_admin")), by=a.name))
+		if len(parts) == 3 and method == "PATCH":
+			b = self._body()
+			bad = set(b) - {"display", "disabled", "server_admin", "reset_password"}
+			if bad:
+				raise st.TicketError(f"unknown key(s) {', '.join(sorted(bad))}: send display, disabled, server_admin or reset_password")
+			return self._send(200, USERS.update(unquote(parts[2]), display=b.get("display"), disabled=None if b.get("disabled") is None else bool(b["disabled"]),
+			                                    server_admin=None if b.get("server_admin") is None else bool(b["server_admin"]),
+			                                    reset_password=bool(b.get("reset_password")), by=a.name))
+		return self._send(404, {"error": "not found"})
+
+	def _session_api(self, method: str):
+		if method == "POST":
+			if not self._same_origin():
+				return self._send(403, {"error": "sign in from the board's own page (Origin or Sec-Fetch-Site must be this server)"})
+			b = self._body()
+			try:
+				u = USERS.verify(b.get("name"), b.get("password"), self.client_address[0] if self.client_address else "")
+			except us.Throttled as e:
+				return self._send(429, {"error": str(e), "retry_after_s": e.retry_after_s})
+			except us.Unavailable:
+				raise
+			except st.TicketError as e:
+				return self._send(401, {"error": str(e), "code": "signin"})
+			token = USERS.new_session(u["name"])
+			self._cookies = [self._cookie(us.COOKIE, token, us.SESSION_S), self._cookie("unblockd_token", "", 0)]
+			return self._send(200, {"user": u["name"], "must_change": u["must_change"]})
+		if method == "DELETE":
+			USERS.drop_session(self._session_cookie())
+			self._cookies = [self._cookie(us.COOKIE, "", 0)]
+			return self._send(200, {})
+		return self._send(405, {"error": "method not allowed"})
+
+	@staticmethod
+	def _floor(method: str, key: str, q: dict) -> str:
+		"""The action checked before the board is opened: ROUTES', or for DELETE tickets/<id>?reason= the lowest it may turn out to
+		be (rejecting a proposal); _exact raises it once the ticket is read. Unknown routes: read for GET, admin otherwise."""
+		if (method, key) == ("DELETE", "tickets/<id>") and (q.get("reason") or "").strip():
+			return "ticket.reject_proposal"
+		return ROUTES.get((method, key), "read" if method == "GET" else "board.config")
+
+	@staticmethod
+	def _exact(store, board: str, method: str, key: str, rest: list[str], floor: str) -> str:
+		"""The action made exact where the path decides: a doc agents follow (access.trusted_doc, on this board or any board on
+		the same project folder) is an admin's to write. (Rejecting a proposal vs deleting a ticket is decided under the board lock:
+		Store.delete(proposal_only=).)"""
+		if (method, key) == ("PUT", "docs/<path>"):
+			others = []
+			try:
+				here = kn.root(store)
+				for bid in BOARDS.all():
+					if bid != board and here is not None and kn.root(o := BOARDS.get(bid)) == here:
+						others.append(o)
+			except st.TicketError:
+				pass
+			if access.trusted_doc(store, "/".join(unquote(x) for x in rest[1:]), others):
+				return "doc.write_trusted"
+		return floor
+
+	def _members(self, board: str, method: str, rest: list[str]):
+		a = self.actor
+		if method == "GET" and len(rest) == 1:
+			return self._send(200, USERS.members(board))
+		if len(rest) == 2 and method == "PUT":
+			b = self._body()
+			return self._send(200, USERS.set_member(board, unquote(rest[1]), str(b.get("role") or ""), by=a.name))
+		if len(rest) == 2 and method == "DELETE":
+			return self._send(200, USERS.remove_member(board, unquote(rest[1]), by=a.name))
+		return self._send(405, {"error": "method not allowed"})
+
+	def _create_board(self, b: dict):
+		"""POST /api/boards. Sign-in on: a server admin (or anyone, UNBLOCKD_BOARD_CREATORS=everyone); the creator is the new
+		board's admin: the membership row first, the folder second, the row taken back if the folder fails. Someone who is not a
+		server admin never sees paths or other boards in an error."""
+		bid, title = str(b.get("id", "")), str(b.get("title", ""))
+		a = self.actor
+		if a is None:
+			return self._send(201, BOARDS.create(bid, title, b.get("root") or None))
+		if not (a.server_admin or _creators_everyone()):
+			raise access.Denied("creating boards needs a server admin; ask one")
+		self._checked = True
+		plain = not a.server_admin
+		# someone who is not a server admin gets ONE reply for a bad id, an id taken (by a board they may not see) and a failed create
+		nope = f"can't create board {bid[:60]}: pick another id (lowercase a-z, 0-9, - _, max 40)"
+		if not st.NAME_RE.match(bid):
+			raise st.TicketError(nope if plain else f"bad board id {bid[:60]!r}: lowercase a-z, 0-9, - _ (max 40)")
+		if bid in BOARDS.all():
+			raise st.TicketError(nope if plain else f"board {bid} already exists")
+		USERS.set_member(bid, a.name, "admin", by=a.name, new=True)  # new: rows left by an earlier board of that id go first
+		try:
+			out = BOARDS.create(bid, title, None if plain else (b.get("root") or None))
+		except st.TicketError as e:
+			try:
+				USERS.remove_member(bid, a.name, by=a.name)
+			except st.TicketError:
+				pass
+			if plain:
+				raise st.TicketError(nope) from None
+			raise e
+		return self._send(201, {**out, "role": "admin"})
+
 	def _route(self, method: str):
+		"""One request: _dispatch, with the signed-in person (sign-in on) as access.ACTOR while it runs (the Store reads it)."""
+		self._checked, self.actor, self._cookies, self._ctx = False, None, [], None
+		try:
+			return self._dispatch(method)
+		finally:
+			if self._ctx is not None:
+				access.ACTOR.reset(self._ctx)
+				self._ctx = None
+
+	def _dispatch(self, method: str):
 		url = urlparse(self.path)
 		parts = [p for p in url.path.split("/") if p]
 		q = {k: v[0] for k, v in parse_qs(url.query).items()}
 		token = sy.env("UNBLOCKD_TOKEN")
 		try:
-			if token and hmac.compare_digest(q.get("token", "").encode(), token.encode()):
+			if USERS is None and token and hmac.compare_digest(q.get("token", "").encode(), token.encode()):
 				rest_q = urlencode({k: v for k, v in q.items() if k != "token"})
 				self.send_response(302)
 				self.send_header("Set-Cookie", f"unblockd_token={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000" + ("; Secure" if self._scheme() == "https" else ""))
@@ -368,32 +739,72 @@ class Handler(BaseHTTPRequestHandler):
 				return self._send(404, {"error": "not found"})
 			if bad := self._write_refused(method, raw_ok=len(parts) >= 4 and parts[-1] == "media" and parts[-3] == "tickets"):
 				return self._send(bad[0], {"error": bad[1]})
-			if token and not self._authed(token):
-				return self._send(401, {"error": "unauthorized: open the board once with ?token=<UNBLOCKD_TOKEN> or send Authorization: Bearer <token>"})
+			if parts[1:2] in (["boards"], ["needs"], ["chat"]) and len(parts) > 2:  # /api/needs/x: no such route (never a board route)
+				return self._send(404, {"error": "not found"})
+			board, rest = (parts[2], parts[3:]) if parts[1:2] == ["b"] and len(parts) > 2 else (None, parts[1:])
+			if USERS is None:  # sign-in off: as before; the sign-in routes do not exist
+				if parts == ["api", "me"] and method == "GET":
+					return self._send(200, {"users_on": False})
+				if parts[1:2] in (["session"], ["me"], ["users"]) or rest[:1] == ["members"]:
+					return self._send(404, {"error": "not found"})
+				if token and not self._authed(token):
+					return self._send(401, {"error": "unauthorized: open the board once with ?token=<UNBLOCKD_TOKEN> or send Authorization: Bearer <token>"})
+			else:
+				if parts[1:2] == ["session"] and len(parts) == 2:
+					return self._session_api(method)
+				self.actor = self._identify(q)
+				if self.actor is None:
+					return self._send(401, {"error": "sign in", "code": "signin"})
+				if self.actor.must_change and not (parts == ["api", "me"] and method == "GET" or parts == ["api", "me", "password"] and method == "PUT"):
+					return self._send(403, {"error": "choose a new password first (PUT /api/me/password)", "code": "must_change"})
+				if self.actor.via == "session" and method != "GET" and not self._same_origin():
+					return self._send(403, {"error": "a write with the session cookie must come from the board's own page (Origin or Sec-Fetch-Site)"})
+				self._ctx = access.ACTOR.set(self.actor)
+				if parts[1] in ("me", "users"):
+					return self._users_api(method, parts)
+				if parts[1] not in ("boards", "needs", "chat"):
+					board = board or self._first_board()
+					self._check(board, self._floor(method, route_of(rest), q))
+					if rest[:1] == ["members"]:
+						return self._members(board, method, rest)
 			if parts == ["api", "boards"]:
 				if method == "GET":
-					return self._send(200, BOARDS.summary())
+					self._checked = True  # only the person's boards
+					data, etag = _boards_body(self.actor)
+					return self._send(200, data, etag=etag)
 				if method == "POST":
-					b = self._body()
-					return self._send(201, BOARDS.create(str(b.get("id", "")), str(b.get("title", "")), b.get("root") or None))
+					return self._create_board(self._body())
 				return self._send(405, {"error": "method not allowed"})
 			if parts == ["api", "needs"]:
 				if method != "GET":
 					return self._send(405, {"error": "method not allowed"})
-				data, etag = _needs_body(q.get("board") or None)  # API-18: ?board= = that board; reused while no board, activity log or PR cache changed (CORE-65)
+				self._checked = True  # only the person's boards
+				allowed = None if self.actor is None or self.actor.server_admin else frozenset(self.actor.roles)
+				data, etag = _needs_body(q.get("board") or None, allowed)  # API-18: ?board= = that board; reused while no board, activity log or PR cache changed (CORE-65)
 				return self._send(200, data, etag=etag)
 			if parts == ["api", "chat"]:
 				if method == "GET":
+					self._checked = True
 					return self._send(200, chat.enabled())
 				if method == "POST":
 					b = self._body()
+					boards, cb = BOARDS, b.get("board") or None
+					if self.actor is not None:  # chat: a member of the board asked about; it reads only the person's boards
+						cb = cb if isinstance(cb, str) else None
+						cb = cb or self._first_board()
+						self._check(cb, "chat")
+						boards = access.Scoped(BOARDS, [x for x in BOARDS.all() if self.actor.role_on(x)])
 					try:
-						return self._send(200, chat.ask(BOARDS, b.get("board") or None, b.get("messages") or []))
+						return self._send(200, chat.ask(boards, cb, b.get("messages") or []))
 					except chat.ChatError as e:
 						return self._send(503, {"error": str(e)})
 				return self._send(405, {"error": "method not allowed"})
-			board, rest = (parts[2], parts[3:]) if parts[1:2] == ["b"] and len(parts) > 2 else (None, parts[1:])
 			store = BOARDS.get(board)
+			if self.actor is not None:
+				key = route_of(rest)
+				floor = self._floor(method, key, q)
+				if (exact := self._exact(store, board, method, key, rest, floor)) != floor:
+					self._check(board, exact)
 			if method == "GET" and rest == ["meta"]:
 				return self._send(200, {"statuses": st.STATUSES, "priorities": st.PRIORITIES, "fields": list(st.FIELDS),
 				                        "config": store.config, "board": board or next(iter(BOARDS.all())), "version": __version__,
@@ -426,25 +837,25 @@ class Handler(BaseHTTPRequestHandler):
 				return self._send(200, store.tools_view())
 			if method == "PUT" and rest == ["tools"]:
 				b = self._body()
-				return self._send(200, store.set_tools(b.get("base"), b.get("profiles") or {}, str(b.get("by") or "human")))
+				return self._send(200, store.set_tools(b.get("base"), b.get("profiles") or {}, self._who(store, b.get("by"))))
 			if rest[:1] == ["profiles"] and len(rest) <= 2:  # AI-51: agent profiles from the Agents panel
 				name = unquote(rest[1]) if len(rest) == 2 else None
 				if method == "GET" and not name:
 					return self._send(200, store.profile_preview())
 				if method == "DELETE" and name:
-					return self._send(200, store.delete_profile(name, str(q.get("by") or "human")))
+					return self._send(200, store.delete_profile(name, self._who(store, q.get("by"))))
 				b = self._body() if method in ("POST", "PUT") else {}
 				if method == "POST" and name == "preview":
 					return self._send(200, store.profile_preview(b.get("profile"), b.get("name") or None))
 				if method == "POST" and name == "restore":
-					return self._send(200, store.restore_profile(b.get("profile"), str(b.get("by") or "human")))
+					return self._send(200, store.restore_profile(b.get("profile"), self._who(store, b.get("by"))))
 				if method == "POST" and not name:
-					return self._send(201, store.set_profile(b.get("profile"), None, str(b.get("by") or "human")))
+					return self._send(201, store.set_profile(b.get("profile"), None, self._who(store, b.get("by"))))
 				if method == "PUT" and name:
-					return self._send(200, store.set_profile(b.get("profile"), name, str(b.get("by") or "human")))
+					return self._send(200, store.set_profile(b.get("profile"), name, self._who(store, b.get("by"))))
 			if method == "PATCH" and rest == ["config"]:  # update_board (API-16)
 				b = self._body()
-				return self._send(200, store.update_board(b.get("changes"), str(b.get("by") or "human"),  # expected: body key or If-Match
+				return self._send(200, store.update_board(b.get("changes"), self._who(store, b.get("by")),  # expected: body key or If-Match
 				                                          expected=b.get("expected") or (self.headers.get("If-Match") or "").strip().strip('"') or None))
 			if method == "GET" and rest == ["roadmap"]:
 				return self._send(200, store.roadmap())
@@ -462,7 +873,7 @@ class Handler(BaseHTTPRequestHandler):
 					return self._send(200, kn.get_doc(store, path))
 				if method == "PUT":
 					b = self._body()
-					out = kn.write_doc(store, path, b.get("text"), expected=self.headers.get("If-Match"), by=str(b.get("by") or "human"))
+					out = kn.write_doc(store, path, b.get("text"), expected=self.headers.get("If-Match"), by=self._who(store, b.get("by")))
 					return self._send(201 if out["created"] else 200, out)
 				return self._send(405, {"error": "method not allowed"})
 			if method == "GET" and rest == ["doc"]:
@@ -506,11 +917,11 @@ class Handler(BaseHTTPRequestHandler):
 				return self._send(200, store.complete(tid, agent, str(b.get("summary", "")), files=b.get("files"), refs=b.get("refs"), handoff=b.get("handoff"), principal=b.get("principal"), request_id=b.get("request_id"), followup=b.get("followup"), session=self._session(b), closes=b.get("closes"), touched=b.get("touched"), usage=b.get("usage"), tests=b.get("tests"), images=b.get("images"), not_verified=b.get("not_verified"), worked_minutes=b.get("worked_minutes"), evidence=b.get("evidence")))
 			if method == "POST" and len(rest) == 3 and rest[0] == "tickets" and rest[2] == "notes":
 				b = self._body()
-				return self._send(200, store.add_note(rest[1], str(b.get("by") or "human"), b.get("text"), kind=b.get("kind") or "note", pin=bool(b.get("pin")),
+				return self._send(200, store.add_note(rest[1], self._who(store, b.get("by")), b.get("text"), kind=b.get("kind") or "note", pin=bool(b.get("pin")),
 				                                        reply_to=b.get("reply_to"), supersedes=b.get("supersedes"), request_id=b.get("request_id")))
 			if method == "POST" and len(rest) == 3 and rest[0] == "tickets" and rest[2] in ("answer", "reject", "accept", "approve"):
 				b = self._body()
-				by = str(b.get("by") or "human")
+				by = self._who(store, b.get("by"))
 				if rest[2] == "accept":
 					return self._send(200, store.accept(rest[1], by))
 				if rest[2] == "approve":
@@ -518,10 +929,10 @@ class Handler(BaseHTTPRequestHandler):
 				return self._send(200, store.answer(rest[1], by, b.get("text")) if rest[2] == "answer" else store.reject(rest[1], by, b.get("reason")))
 			if method == "POST" and len(rest) == 3 and rest[0] == "tickets" and rest[2] == "dismiss":
 				b = self._body()
-				return self._send(200, store.dismiss_notes(rest[1], str(b.get("by") or "human"), b.get("notes"), undo=bool(b.get("undo"))))
+				return self._send(200, store.dismiss_notes(rest[1], self._who(store, b.get("by")), b.get("notes"), undo=bool(b.get("undo"))))
 			if method == "POST" and len(rest) == 3 and rest[0] == "tickets" and rest[2] == "report":
 				b = self._body()
-				return self._send(200, store.report(rest[1], str(b.get("by") or "human"), b.get("summary"), files=b.get("files"), refs=b.get("refs")))
+				return self._send(200, store.report(rest[1], self._who(store, b.get("by")), b.get("summary"), files=b.get("files"), refs=b.get("refs")))
 			if method == "POST" and len(rest) == 3 and rest[0] == "tickets" and rest[2] == "split":
 				b = self._body()
 				return self._send(200, store.split(rest[1], b.get("titles") or [], sequential=bool(b.get("sequential")), by=b.get("by") or b.get("agent"),
@@ -551,16 +962,26 @@ class Handler(BaseHTTPRequestHandler):
 				return self._send(201, store.create(b, tid=b.pop("id", None), prefix=b.pop("prefix", None), agent=b.pop("agent", None), request_id=b.pop("request_id", None)))  # agent: the creating worker (cli.Remote); none = a human
 			if method == "PATCH" and tid is None:  # update_many: {"tickets": [{id, changes, expected_rev?}], "agent"?}, all or nothing
 				b = self._body()
-				return self._send(200, store.update_many(b.get("tickets"), agent=b.get("agent"), by=b.get("by")))
+				return self._send(200, store.update_many(b.get("tickets"), agent=b.get("agent"), by=self._who(store, b.get("by"), None)))
 			if method == "PATCH" and tid:
 				b = self._body()
 				m = (self.headers.get("If-Match") or "").strip().strip('"')  # the rev the client last saw; none = last write wins, as before
 				if m and not m.isdigit():
 					raise st.TicketError("If-Match must be the ticket's rev (a number)")
-				return self._send(200, store.update(tid, b, agent=b.pop("agent", None), expected_rev=int(m) if m else None, by=b.pop("by", None)))  # agent: a remote worker's name (cli.Remote); by: who (logged on done)
+				return self._send(200, store.update(tid, b, agent=b.pop("agent", None), expected_rev=int(m) if m else None, by=self._who(store, b.pop("by", None), None)))  # agent: a remote worker's name (cli.Remote); by: who (logged on done)
 			if method == "DELETE" and tid:
-				return self._send(200, store.delete(tid, agent=q.get("agent"), reason=q.get("reason", "")))
+				# signed in below admin: only a proposal, decided under the board lock (a member rejects proposals; deleting is an admin's)
+				only = self.actor is not None and not self.actor.is_admin
+				return self._send(200, store.delete(tid, agent=q.get("agent"), reason=q.get("reason", ""), proposal_only=only))
 			return self._send(405, {"error": "method not allowed"})
+		except access.SignIn as e:
+			return self._send(401, {"error": str(e), "code": "signin"})
+		except access.Denied as e:
+			return self._send(403, {"error": str(e)})
+		except us.Unavailable as e:
+			return self._send(503, {"error": str(e), "code": "users_unavailable"})
+		except us.Throttled as e:  # a password change guessing the current one, or every password slot busy
+			return self._send(429, {"error": str(e), "retry_after_s": e.retry_after_s})
 		except st.NotFound as e:
 			return self._send(404, {"error": str(e)})
 		except st.Conflict as e:
@@ -580,8 +1001,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+	global USERS
 	host, port = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", "8787"))
-	st.refuse_open_bind(host, sy.env("UNBLOCKD_TOKEN"))
+	USERS = us.start(BOARDS)  # sign-in on or off, once for this process (fail closed: UNBLOCKD_USERS=1 and no system database = no start)
+	st.refuse_open_bind(host, sy.env("UNBLOCKD_TOKEN") if USERS is None else "sign-in")
 	files.SCAN_REUSE_S = 1.0  # one page load reads a files board ~4 times: share one stat pass (CORE-60); a write by this server drops it at once
 	if BOARDS.system is not None:  # created on first start (CORE-34): a fresh install needs no setup
 		try:

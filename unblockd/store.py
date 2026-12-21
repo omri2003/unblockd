@@ -19,6 +19,7 @@ import time
 from datetime import date, datetime, timezone
 from pathlib import Path
 
+from . import access
 from . import connectors
 from .errors import Conflict, NotFound, TicketError
 from .files import (CONFIG_FILE, ID_RE, _LOG, _RAW, FileBackend, _jline, _stamp,  # noqa: F401 (re-exported)
@@ -358,7 +359,7 @@ def refuse_open_bind(host: str, token: str | None) -> None:
 	that reaches the port could edit tickets. UNBLOCKD_ALLOW_OPEN=1 opts out (the compose file does: it publishes loopback only)."""
 	if token or host in ("127.0.0.1", "localhost", "::1") or os.environ.get("UNBLOCKD_ALLOW_OPEN") == "1":
 		return
-	raise SystemExit(f"refusing to start: bound to {host} with no auth. Set UNBLOCKD_TOKEN, or bind HOST=127.0.0.1, "
+	raise SystemExit(f"refusing to start: bound to {host} with no auth. Turn sign-in on (UNBLOCKD_USERS=1), set UNBLOCKD_TOKEN, or bind HOST=127.0.0.1, "
 	                 "or set UNBLOCKD_ALLOW_OPEN=1 if the port is only reachable by you (e.g. published on 127.0.0.1 by Docker).")
 
 
@@ -1087,6 +1088,14 @@ class Store:
 		`config` event carrying `changes` = {key: {before, after}} for every top-level key that differs from `before` (each side as JSON
 		text, cut at CONFIG_DIFF_MAX; a key that was absent / dropped = null), so a database board, with no git history, still shows what
 		changed and who did it."""
+		if USER_NAMES is not None:  # sign-in on: a new profile must not make a person's own name worker-shaped
+			had = {a["name"] for a in self.config["agents"]}
+			users = USER_NAMES()
+			for a in raw.get("agents") or []:
+				p = a.get("name") if isinstance(a, dict) else None
+				if p and p not in had and (u := next((x for x in sorted(users) if x == p or x.startswith(p + "-")), None)):
+					raise TicketError(f"profile name {p} would make user {u}'s own actions count as a worker's ({p}-1 ...): "
+					                  "pick another profile name")
 		self.backend.write_config(raw)
 		self.config = config_from(*self.backend.read_config(), self.dir)
 		self._cfg_sig = json.dumps(self.config, sort_keys=True)
@@ -2055,11 +2064,11 @@ class Store:
 		return self._with_help(got, changed=set(changes) if isinstance(changes, dict) else set())
 
 	def _update(self, tid: str, changes: dict, agent: str | None = None, expected_rev: int | None = None, by: str | None = None) -> dict:
-		t, was, clean = self._prepare_update(tid, changes, agent, expected_rev, keepalive=True)
+		t, was, clean = self._prepare_update(tid, changes, agent, expected_rev, keepalive=True, by=by)
 		return self._commit_update(t, was, clean, agent, by)
 
 	def _prepare_update(self, tid: str, changes: dict, agent: str | None = None, expected_rev: int | None = None,
-	                    batch: dict | None = None, keepalive: bool = False) -> tuple[dict, str, dict]:
+	                    batch: dict | None = None, keepalive: bool = False, by: str | None = None) -> tuple[dict, str, dict]:
 		"""Every check update() makes, nothing written: (the changed ticket, its old status, the clean changes). batch = the other
 		items of an update_many {"blocked_by": {id: ids}, "parent": {id: parent}, "status": {id: status}}: their new values count
 		for the loop, parent and open-blocker checks (CORE-51). keepalive = renew the holder's lease (update(); a batch renews after writing)."""
@@ -2082,6 +2091,16 @@ class Store:
 			self._check_milestone(clean["milestone"], t.get("milestone"))
 		if agent and self.profile_of(agent) and clean.get("status") in ("doing", "done", "review") and clean["status"] != t.get("status"):
 			raise TicketError(f"a worker can't set status {clean['status']}: use claim_ticket / complete / ask_human")
+		who = access.current()
+		if who is not None and clean.get("status") and clean["status"] != t.get("status"):  # signed in: review is a person's decision
+			res = t.get("result") or {}
+			if t.get("status") == "review" and clean["status"] != "done" and not who.is_admin:
+				raise access.Denied(f"{tid} waits for review: approve or reject it (moving it out of review another way needs an admin of this board)")
+			if clean["status"] == "done" and (t.get("status") == "review" or (res.get("summary") and not res.get("approved_by"))):
+				# done with work nobody approved yet = an approval, whatever the status was (review -> todo -> done included)
+				if by and self.profile_of(str(by).strip()):
+					raise TicketError(f"moving {tid} to done approves its result, a human action, and {str(by).strip()!r} is a worker: tell the human (ask_human) or add_note")
+				_not_own(tid, res, "approve")
 		self._check_caps(clean, t)
 		if clean.get("status") == "review" and t.get("status") != "review" and not (t.get("result") or {}).get("summary"):
 			raise TicketError(_REVIEW_NEEDS_RESULT.format(id=tid))  # CORE-19: about the data, not the caller (Undo of Approve keeps its result)
@@ -2163,7 +2182,7 @@ class Store:
 					rev = it.get("expected_rev")
 					if rev is not None and (isinstance(rev, bool) or not isinstance(rev, int)):
 						raise TicketError("expected_rev must be the ticket's rev (a number)")
-					planned.append(self._prepare_update(tid, it.get("changes"), agent, rev, batch))
+					planned.append(self._prepare_update(tid, it.get("changes"), agent, rev, batch, by=by))
 				except TicketError as e:
 					conflict |= isinstance(e, Conflict)
 					errs.append(f"#{i}{' ' + tid if isinstance(tid, str) else ''}: {e}")
@@ -2195,6 +2214,9 @@ class Store:
 		if held and held["agent"] != agent:
 			raise TicketError(f"{tid} is claimed by {held['agent']}; only the holder can change it "
 			                  "(use add_note to leave a note / ask the holder / wait for the lease to expire)")
+		who = access.current()
+		if held and who is not None and held.get("principal") != who.name and not who.is_admin:  # the holder's name, another person
+			raise TicketError(f"{tid} is claimed by {agent} for {held.get('principal') or 'someone else'}; only they or an admin of this board can act on that claim")
 
 	def _human_only(self, action: str, by: str) -> None:
 		"""Worker guardrail (accident prevention, not security): a name that resolves to a configured profile (backend-1) may not
@@ -2222,7 +2244,7 @@ class Store:
 				raise TicketError(f"claim must be a part number (1-based), not {claim!r}")
 			self.worker_profile(by)  # a name matching no profile is refused before anything is written, as claim() would
 			humans = [o["name"] for o in self.config["owners"] if o.get("kind") == "human"]
-			if principal and principal not in humans:
+			if principal and principal not in humans and access.current() is None:  # signed in: the person is the principal
 				raise TicketError(f"principal {principal!r} is not a human owner on this board: {', '.join(humans) or 'no human owners configured'}")
 
 		def run():
@@ -2332,10 +2354,11 @@ class Store:
 			return out
 		return self._locked(run)
 
-	def delete(self, tid: str, agent: str | None = None, reason: str = "") -> dict:
+	def delete(self, tid: str, agent: str | None = None, reason: str = "", proposal_only: bool = False) -> dict:
 		"""Remove a ticket, its claim and attachments. Returns it plus `referenced_by`: tickets still pointing at it. `reason` (a
-		human rejecting a proposal) goes into the log. Rejecting a proposal is deleting it."""
-		return self._locked(lambda: self._delete(tid, agent, reason))
+		human rejecting a proposal) goes into the log. Rejecting a proposal is deleting it. proposal_only = refuse unless the ticket
+		is a proposal, read under the lock (a board member rejecting one, with sign-in on; deleting any other ticket is an admin's)."""
+		return self._locked(lambda: self._delete(tid, agent, reason, proposal_only))
 
 	def accept(self, tid: str, by: str) -> dict:
 		"""A human accepts an agent's proposal: proposed_by is cleared (the ticket is ready as usual), note "Accepted by X", logs `accepted`."""
@@ -2348,6 +2371,10 @@ class Store:
 				raise TicketError(f"{tid} isn't a proposal (nothing to accept)")
 			if raw["proposed_by"] == by.strip():
 				raise TicketError(f"{by.strip()} proposed {tid} and can't accept it: someone else decides")
+			if (who := access.current()) is not None:
+				ev = next((e for e in self.activity(tid, 2000) if e.get("event") == "proposed"), {})
+				if ev.get("principal") == who.name:
+					raise TicketError(f"your agent proposed {tid} ({raw['proposed_by']}), so you can't accept it: someone else decides")
 			who, raw["proposed_by"], raw["updated"] = raw["proposed_by"], "", date.today().isoformat()
 			_append_note(raw, by.strip(), f"Accepted by {by.strip()}", kind="accepted", pinned=True)
 			self._write(raw)
@@ -2355,8 +2382,11 @@ class Store:
 		self._locked(run)
 		return self.get(tid)
 
-	def _delete(self, tid: str, agent: str | None = None, reason: str = "") -> dict:
+	def _delete(self, tid: str, agent: str | None = None, reason: str = "", proposal_only: bool = False) -> dict:
 		t = self._fresh(tid)
+		if proposal_only and not (t.get("proposed_by") and reason.strip()):
+			raise access.Denied(f"{tid} is not a proposal (or no reason was given): deleting a ticket needs an admin of this board; "
+			                    "to drop a proposal, send the reason you reject it")
 		self._holder_only(tid, agent)
 		humans = {o["name"] for o in self.config["owners"] if o.get("kind") == "human"}
 		if agent and self.profile_of(agent) and t.get("owner") in humans:
@@ -2402,6 +2432,8 @@ class Store:
 
 	def _log(self, event: str, tid: str | None, agent: str | None, note: str = "", principal: str | None = None, **extra) -> None:
 		line = {"ts": _now(), "event": event, "ticket": tid, "agent": agent, "note": note[:500]}
+		if not principal and (who := access.current()) is not None:
+			principal = who.name  # signed in: every event says which person it came from
 		if principal:
 			line["principal"] = principal
 		line.update({k: v for k, v in extra.items() if v is not None})  # release outcome, complete worked_minutes (AI-40); config changes {key: {before, after}}
@@ -2657,7 +2689,9 @@ class Store:
 			raise TicketError(f"bad agent name {agent!r}: lowercase a-z, 0-9, - _ (e.g. backend-1)")
 		humans = [o["name"] for o in self.config["owners"] if o.get("kind") == "human"]
 		principal = (principal or "").strip() or None
-		if principal and principal not in humans:
+		if (who := access.current()) is not None:  # signed in (users.py): the claim is the person's, whatever the body says
+			principal = who.name
+		elif principal and principal not in humans:
 			raise TicketError(f"principal {principal!r} is not a human owner on this board: {', '.join(humans) or 'no human owners configured'}")
 		profiles = [a["name"] for a in self.config["agents"]]
 		if profile is None:
@@ -2749,7 +2783,7 @@ class Store:
 		if ungated and ungated[-1]:
 			warn.append(f"{got} is not marked go (this board's claim_gate is {self.config['claim_gate']}): you took it by id, so claim_next "
 			            "would not have handed it out")
-		if not principal and len(humans) > 1:
+		if not principal and len(humans) > 1 and access.current() is None:
 			warn.append("no principal: this board has several human owners; pass principal=<the human you work for> so the result says who answers for it")
 		near = self._doing_overlaps(t, board)
 		steps = self.step_times()  # AI-62: how long this board's usual steps take, for heartbeat(until=)
@@ -3103,6 +3137,9 @@ class Store:
 		ev = self._lapsed(tid, agent)
 		if not ev:
 			return None
+		who = access.current()
+		if who is not None and ev.get("principal") != who.name and not who.is_admin:
+			return None  # another person's lapsed claim is not taken back under your name
 		live = self._live_claims()
 		profile = self.profile_of(agent)
 		t = self.get(tid)
@@ -3123,6 +3160,9 @@ class Store:
 		"""The live claim on tid when `agent` (for `principal`) holds it, else a TicketError saying why. Caller holds the lock.
 		A claim made by another session of the same name (CORE-88) comes back with `clash` = the warning (or, strict_sessions, is refused)."""
 		session = _session(session)
+		who = access.current()
+		if who is not None:
+			principal = who.name
 		c = self._live_claims().get(tid)
 		if not c and retake:
 			c = self._retake(tid, agent, principal, session)
@@ -3135,7 +3175,10 @@ class Store:
 			raise TicketError(f"{tid} isn't claimed (or the claim expired): claim it again")
 		if c["agent"] != agent:
 			raise TicketError(self._lost_to(tid, agent, c) or f"{tid} is claimed by {c['agent']}, not {agent}")
-		if principal and c.get("principal") and c["principal"] != principal:  # same worker name, another human's worker
+		if who is not None:  # signed in: only the person the claim was made for, or an admin of this board, acts on it
+			if c.get("principal") != who.name and not who.is_admin:
+				raise TicketError(f"{tid} is claimed by {agent} for {c.get('principal') or 'someone else'}; only they or an admin of this board can act on that claim")
+		elif principal and c.get("principal") and c["principal"] != principal:  # same worker name, another human's worker
 			raise TicketError(f"{tid} is claimed by {agent} for {c['principal']}, not for {principal}")
 		if session and c.get("session") and c["session"] != session:  # both sides named one, and they differ: two live workers, one name
 			c = {**c, "clash": self._clash(tid, agent, c, session)}
@@ -3351,7 +3394,8 @@ class Store:
 				c = {}
 			late[:] = self._unseen(tid, raw.get("notes", []), c, agent) if c else []
 			raw.update(status="todo", waiting_on=q, asked_at=_now(), asked_by=agent, updated=date.today().isoformat())
-			_append_note(raw, agent, q, kind="question")  # refuses before the claim is touched
+			who = access.current()
+			_append_note(raw, agent, q, kind="question", **({"principal": who.name} if who else {}))  # refuses before the claim is touched
 			claims = self._claims()
 			claims.pop(tid, None)
 			self._save_claims(claims)
@@ -3415,6 +3459,10 @@ class Store:
 				raise TicketError(f"{tid} isn't waiting on anyone (no question to answer): use add_note to comment")
 			if raw.get("asked_by") == by.strip():
 				raise TicketError(f"{by.strip()} asked this question and can't answer it: someone else decides")
+			if (who := access.current()) is not None:
+				asked = next((n for n in reversed(raw.get("notes", [])) if n.get("kind") == "question"), {})
+				if asked.get("principal") == who.name:
+					raise TicketError(f"your agent asked this question ({raw.get('asked_by')}), so you can't answer it: someone else decides")
 			_append_note(raw, by.strip(), text.strip(), kind="answer", q=raw["waiting_on"], pinned=True)
 			raw["waiting_on"], raw["asked_at"], raw["asked_by"], raw["updated"] = "", "", "", date.today().isoformat()
 			self._write(raw)
@@ -3436,6 +3484,7 @@ class Store:
 			res = raw.get("result")  # none = moved to review by hand: the note and the log record the approver, no result is invented
 			if res and res.get("by") == by:
 				raise TicketError(f"{by} completed {tid} and can't approve it: someone else decides")
+			_not_own(tid, res, "approve")
 			_append_note(raw, by, f"Approved by {by}", kind="approved", pinned=True)
 			if res:
 				raw["result"] = {**res, "approved_by": by, "approved_at": _now()}
@@ -3492,6 +3541,7 @@ class Store:
 				raise TicketError(f"{tid} is {raw.get('status')}, not review: only a ticket waiting for review can be rejected")
 			if (raw.get("result") or {}).get("by") == by.strip():
 				raise TicketError(f"{by.strip()} completed {tid} and can't reject it: someone else decides")
+			_not_own(tid, raw.get("result"), "reject")
 			_append_note(raw, by.strip(), reason.strip(), kind="rejected", pinned=True)
 			raw["status"], raw["updated"] = "todo", date.today().isoformat()
 			raw.pop("result", None)  # rejected work must not show as upstream
@@ -3638,6 +3688,8 @@ class Store:
 				bad.append(f"{x} waits on a human ({raw['waiting_on'][:80]!r}): the answer comes first")
 			elif raw.get("proposed_by"):
 				bad.append(f"{x} is a proposal nobody accepted yet: a human accepts or deletes it")
+			elif access.current() is not None and (raw.get("result") or {}).get("summary") and not raw["result"].get("approved_by"):
+				bad.append(f"{x} has a result nobody approved yet: a person approves it (approve_ticket)")
 			elif raw.get("owner") in humans and self.profile_of(agent):
 				bad.append(f"{x} is owned by {raw['owner']}: tell them it looks done (add_note), they close it")
 			elif (ob := (board.get(x) or {}).get("open_blockers")):
@@ -3814,6 +3866,17 @@ _NO_REPORT = ("finish with complete(): {id} is done with no summary of what chan
 
 _REVIEW_NEEDS_RESULT = ("{id} has no result, so a reviewer has nothing to check: finish it with complete() (it records the summary, files "
                         "and PR link, and lands in review on a review board), or move it to todo / done")
+
+
+USER_NAMES = None  # sign-in on (users.py): a function returning every user name, set by the server at start; None = off
+
+
+def _not_own(tid: str, result: dict | None, verb: str) -> None:
+	"""Signed in (users.py): nobody approves or rejects their own work, or their own agents' (result.by / result.principal)."""
+	who = access.current()
+	res = result or {}
+	if who is not None and who.name in (res.get("by"), res.get("principal")):
+		raise TicketError(f"{tid} is your work (or your agent's): you can't {verb} it; someone else decides")
 
 
 def _unreported(t: dict) -> bool:
