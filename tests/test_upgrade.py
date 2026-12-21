@@ -205,10 +205,10 @@ class SystemUpgradeTest(unittest.TestCase):
 			s = sy.System(str(Path(d) / "s.db"))
 			s.info()
 			s.close()
-			step = "CREATE TABLE us_users (org TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (org, id))"  # how CORE-69 adds users
+			step = "CREATE TABLE us_example (org TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (org, id))"  # how a later step adds a table
 			with mock.patch.object(sy, "STEPS", sy.STEPS + [step]), contextlib.redirect_stderr(io.StringIO()):
 				self.assertEqual(s.info()["boards"], 0)
-				s.c.q("SELECT org, id FROM us_users")
+				s.c.q("SELECT org, id FROM us_example")
 				s.close()
 			with self.assertRaisesRegex(TicketError, "the system database .* newer unblockd"):
 				s.info()

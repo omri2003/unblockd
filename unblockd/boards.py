@@ -237,7 +237,8 @@ class Boards:
 		volume is refused: the board would live in the container's own filesystem and vanish when it is recreated. The reply adds
 		`path` and, in a container, `host_path` (the folder on the mounted source, best effort)."""
 		if not self.roots:
-			raise st.TicketError("creating boards needs UNBLOCKD_ROOT (a folder the new board goes into)")
+			raise st.TicketError("this server has no folder for new boards: restart it with UNBLOCKD_ROOT=<a folder> "
+			                     "(each new board goes in <folder>/<id>/tickets)")
 		if not st.NAME_RE.match(board_id or ""):
 			raise st.TicketError(f"bad board id {board_id!r}: lowercase a-z, 0-9, - _ (max 40)")
 		if root:

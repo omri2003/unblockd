@@ -28,6 +28,8 @@ unblockd/mirror.py      A database board's docs + architecture notes (CORE-94): 
 unblockd/connectors.py  Board LOCATION (folder, or database URL + `#board`), `open_backend`, `describe()` (password hidden: use it in every message), `migrate` (CORE-32).
 unblockd/system.py      System database (CORE-34): unblockd's own data (orgs, connectors, registered boards), NOT any board's.
 unblockd/secret.py      Secret key + encrypted connector passwords (CORE-41); every secret env var goes through `system.env`.
+unblockd/users.py       Local users (CORE-70): scrypt passwords, sessions, personal keys, members, first admin, audit, in the system database; off unless UNBLOCKD_USERS=1 or a user exists at start.
+unblockd/access.py      Roles: `ACTIONS` (viewer/member/admin), `check` (non-member = 404 "no such board"), the request's actor (`ACTOR` ContextVar) Store reads.
 unblockd/upgrade.py     Built-in schema upgrades (CORE-38): numbered `STEPS`; NEVER edit a released step, add one.
 unblockd/errors.py      TicketError / NotFound / Conflict, shared by rules and every connector.
 requirements-db.txt     Optional database drivers (psycopg, pymongo); core stays stdlib only.
@@ -81,6 +83,7 @@ Owner decisions: do not re-argue them. Date, ticket, decision, one-line reason; 
 - CORE-38: no migration library, no hand-run scripts: built-in numbered upgrade steps (upgrade.py).
 - CORE-41: Fernet from optional `cryptography`; never hand-roll a cipher (secret.py).
 - CORE-88: session clashes warn first; `strict_sessions` refuses only when a board opts in ("Session").
+- 2026-12-21 (CORE-70): local users first, roles viewer/member/admin + server admin, first admin Jenkins-style (random password in the log, changed at first sign-in). Why: no directory service needed to start; roles checked through one table (docs/internals.md "Users and roles").
 - CORE-90: `claim_gate` = one tag, off by default. Why: the owner wanted agents to start only what he knows about ("Claim gate").
 
 ## Conventions
