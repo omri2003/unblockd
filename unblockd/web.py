@@ -90,7 +90,8 @@ DELETE members/<user>                    take them off the board
 Sign-in (users.py, access.py; off unless UNBLOCKD_USERS=1 or a user exists when the server starts; off, these routes are 404 except GET /api/me):
 POST   /api/session                      {"name", "password"} -> {user, must_change} + the session cookie; 401 {error, code: signin}; 429 {error, retry_after_s}
 DELETE /api/session                      sign out (the cookie expires)
-GET    /api/me                           off: {users_on: false}; on: {users_on, user, display, server_admin, must_change, boards: {id: {role, can: [action]}}, can_create_boards}
+GET    /api/me                           off: {users_on: false, can_create_boards}; on: {users_on, user, display, server_admin, must_change, boards: {id: {role, can: [action]}}, can_create_boards};
+                                         create_boards_off: "no_folder" = allowed, but the server has no UNBLOCKD_ROOT for new boards
 PUT    /api/me/password                  {"old", "new"} (at least 10 characters): clears must_change, ends your other sessions
 GET    /api/me/keys                      your personal keys [{id, label, kind, created, last_used}]
 POST   /api/me/keys                      {"label"} -> 201 {id, label, kind, created, secret} (the secret is shown once)
@@ -196,6 +197,16 @@ OPEN_ROUTES = ("session", "me", "users")  # /api/<these>: no board, their own ch
 def _creators_everyone() -> bool:
 	"""UNBLOCKD_BOARD_CREATORS=everyone: every signed-in person may create boards (default: server admins only)."""
 	return (os.environ.get("UNBLOCKD_BOARD_CREATORS") or "").strip().lower() == "everyone"
+
+
+def _create_state(allowed: bool) -> dict:
+	"""What GET /api/me says about New board: can_create_boards, and create_boards_off = "no_folder" when this person could create
+	boards but the server has no UNBLOCKD_ROOT to put them in (the UI then shows how to turn it on, not a form that can only fail)."""
+	if not allowed:
+		return {"can_create_boards": False}
+	if not BOARDS.roots:
+		return {"can_create_boards": False, "create_boards_off": "no_folder"}
+	return {"can_create_boards": True}
 
 
 def route_of(rest: list[str]) -> str:
@@ -580,7 +591,7 @@ class Handler(BaseHTTPRequestHandler):
 		every = BOARDS.all()
 		boards = {b: {"role": r, "can": access.can(r)} for b in every if (r := a.role_on(b))}
 		return {"users_on": True, "user": a.name, "display": a.display, "server_admin": a.server_admin, "must_change": a.must_change,
-		        "boards": boards, "can_create_boards": a.server_admin or _creators_everyone()}
+		        "boards": boards, **_create_state(a.server_admin or _creators_everyone())}
 
 	def _users_api(self, method: str, parts: list[str]):
 		"""/api/session, /api/me..., /api/users... with sign-in on (the actor is set, except for POST /api/session)."""
@@ -744,7 +755,7 @@ class Handler(BaseHTTPRequestHandler):
 			board, rest = (parts[2], parts[3:]) if parts[1:2] == ["b"] and len(parts) > 2 else (None, parts[1:])
 			if USERS is None:  # sign-in off: as before; the sign-in routes do not exist
 				if parts == ["api", "me"] and method == "GET":
-					return self._send(200, {"users_on": False})
+					return self._send(200, {"users_on": False, **_create_state(True)})
 				if parts[1:2] in (["session"], ["me"], ["users"]) or rest[:1] == ["members"]:
 					return self._send(404, {"error": "not found"})
 				if token and not self._authed(token):

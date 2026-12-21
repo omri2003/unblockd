@@ -895,6 +895,7 @@ DELETE tickets/<id>                   ?agent=, ?reason= (rejecting a proposal; l
 POST   /api/session                   {"name", "password"} -> {user, must_change} + the session cookie; 401 {error, code: "signin"}; 429 {error, retry_after_s}
 DELETE /api/session                   sign out
 GET    /api/me                        {users_on, user, display, server_admin, must_change, boards: {id: {role, can: [action]}}, can_create_boards}
+                                      sign-in off: {users_on: false, can_create_boards}; create_boards_off: "no_folder" = allowed, but the server has no UNBLOCKD_ROOT for new boards
 PUT    /api/me/password               {"old", "new"}: at least 10 characters; ends your other sessions
 GET    /api/me/keys                   your personal keys (never the secret);  POST {"label"} -> 201 {id, secret} (shown once);  DELETE /api/me/keys/<id>
 GET    /api/users                     (server admin) everyone, with their boards;  POST {"name", "display"?, "server_admin"?} -> 201 + a one-time password

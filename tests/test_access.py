@@ -383,7 +383,7 @@ class SignInOffTest(unittest.TestCase):
 			                ("POST", "/api/b/alpha/tickets/A-1/notes", {"text": "hi"}), ("PATCH", "/api/b/alpha/tickets/A-1", {"priority": "P1"}),
 			                ("GET", "/api/b/alpha/meta", None)):
 				self.assertIn(e.req(m, p, b)[0], (200, 201), p)
-			self.assertEqual(e.req("GET", "/api/me")[1:2], ({"users_on": False},))
+			self.assertEqual(e.req("GET", "/api/me")[1]["users_on"], False)  # plus can_create_boards (no folder = create_boards_off)
 			for m, p in (("POST", "/api/session"), ("DELETE", "/api/session"), ("GET", "/api/me/keys"), ("GET", "/api/users"),
 			             ("PUT", "/api/me/password"), ("GET", "/api/b/alpha/members"), ("PUT", "/api/b/alpha/members/x")):
 				self.assertEqual(e.req(m, p, {} if m in ("POST", "PUT") else None)[:2], (404, {"error": "not found"}), p)

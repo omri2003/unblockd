@@ -573,3 +573,20 @@ class ReviewFixesUsersTest(unittest.TestCase):
 
 if __name__ == "__main__":
 	unittest.main()
+
+
+class CreateBoardsStateTest(unittest.TestCase):
+	"""GET /api/me says whether New board can work: allowed but no UNBLOCKD_ROOT = create_boards_off no_folder (the UI shows how to
+	turn it on, not a form that can only fail with 'needs UNBLOCKD_ROOT')."""
+
+	def test_no_folder_is_said_and_never_offered(self):
+		from unblockd import web
+		was = web.BOARDS.roots
+		try:
+			web.BOARDS.roots = []
+			self.assertEqual(web._create_state(True), {"can_create_boards": False, "create_boards_off": "no_folder"})
+			self.assertEqual(web._create_state(False), {"can_create_boards": False})  # not allowed: no hint about the server
+			web.BOARDS.roots = [Path(tempfile.gettempdir())]
+			self.assertEqual(web._create_state(True), {"can_create_boards": True})
+		finally:
+			web.BOARDS.roots = was

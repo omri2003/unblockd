@@ -983,7 +983,7 @@ body.ov :is(#viewSeg,#needsBadge,#chatBtn,#newBtn,#apanel),body.ov #mbody :is([d
 .ovc.bad{background:transparent;box-shadow:none;gap:8px} .ovc.bad p{margin:0;font-size:.85rem} .ovc.bad .bmsg{color:var(--muted);overflow-wrap:anywhere;max-height:8em;overflow:auto}
 .ovc .bx{font-size:.72rem;font-weight:700;color:var(--cinnabar);border:1px solid currentColor;border-radius:99px;padding:0 6px;white-space:nowrap}
 .ovc.add{place-content:center;justify-items:center;gap:4px;border:1.5px dashed var(--line);background:transparent;box-shadow:none;font:inherit;font-weight:650;color:var(--jade);cursor:pointer;text-align:center}
-.ovc.add:hover,.ovc.add:focus-visible{background:var(--surface);border-color:var(--jade);box-shadow:var(--sh1)} .ovc.add .plus{font-size:1.6rem;line-height:1} .ovc.add .hint{font-weight:400}
+.ovc.add:hover,.ovc.add:focus-visible{background:var(--surface);border-color:var(--jade);box-shadow:var(--sh1)} .ovc.add.off{cursor:default;color:var(--muted)} .ovc.add.off:hover{background:transparent;border-color:var(--line);box-shadow:none} .ovc.add .plus{font-size:1.6rem;line-height:1} .ovc.add .hint{font-weight:400}
 .ovmsg,.ovfirst{grid-column:1/-1;max-width:560px;display:grid;gap:10px} .ovmsg p,.ovfirst p{margin:0;color:var(--muted)} .ovmsg h2,.ovfirst h2{font-size:1.2rem}
 .ovfirst{background:var(--surface);border:1px solid var(--line);border-radius:var(--rc);box-shadow:var(--sh1);padding:20px 22px}
 #bbody .bsep,#ubody .bsep{height:1px;background:var(--line);margin:4px 6px}
@@ -4217,7 +4217,9 @@ addEventListener('popstate',()=>{ // Back / Forward between boards switched in t
 // GET /api/me decides: sign-in off (or an older server: 404) = the app as before, plus the overview and the always-open board menu.
 // Sign-in on: no session = the sign-in screen; must_change = choose a password first; then the overview (or the ?board= the link named).
 const ROLES=['viewer','member','admin'], UACT={'ticket.edit':'member',chat:'member','board.config':'admin','ticket.delete':'admin',members:'admin'}; // the actions the UI hides controls for, with the lowest role that may
-const canCreate=()=>!ME.users_on||!!ME.can_create_boards;
+const canCreate=()=>ME.can_create_boards??!ME.users_on; // an older server sends no can_create_boards: sign-in off = it may
+const noFolder=()=>ME.create_boards_off==='no_folder'; // allowed, but the server has no UNBLOCKD_ROOT: say how to turn New board on
+const NOFOLDER='This server has no folder for new boards. Restart it with <code>UNBLOCKD_ROOT</code> set to a folder: each new board goes in <code>&lt;folder&gt;/&lt;id&gt;/tickets</code>.';
 const myRole=b=>!ME.users_on?'':ME.boards?.[b]?.role||(ME.server_admin?'admin':'');
 function can(a,b=curBoard()){ // the actor's `can` list for that board (GET /api/me); a list naming none of UACT = read the role instead
   if(!ME.users_on||ME.server_admin) return true;
@@ -4230,7 +4232,7 @@ async function loadMe(){
   let r,j; try{ r=await fetch('/api/me',{cache:'no-store'}); j=await r.json().catch(()=>({})); }catch{ return {users_on:false}; }
   if(r.status===401&&j.code==='signin') return {users_on:true,user:null};
   if(r.status===503&&j.code==='users_unavailable') return {users_on:true,down:j.error||'The server cannot read its users right now.'};
-  return r.ok&&j.users_on?j:{users_on:false}; // 404 = a server without sign-in; a 401 without code = the shared token (the board says how)
+  return r.ok&&j.users_on!=null?j:{users_on:false}; // sign-in off still says can_create_boards; 404 = a server without sign-in; a 401 without code = the shared token (the board says how)
 }
 async function startApp(after){ // after: straight from the sign-in or new-password screen (the overview, unless the link named a board)
   ME=await loadMe();
@@ -4290,8 +4292,9 @@ function renderOverview(){
   if(!BLOADED) h=ldHtml('Loading boards',3);
   else if(BERR&&!n) h=`<div class="ovmsg" role="alert"><h2>Can’t list the boards</h2><p>${esc(BERR)}</p><p>It tries again every 15 seconds.</p><div><button type="button" class="btn" data-ovretry>Try again</button></div></div>`;
   else if(!n) h=canCreate()?`<div class="ovfirst"><h2>Create your first board</h2><p>A board is a folder of tickets: one JSON file per ticket, next to the code it describes. ${BFNOTE}</p>${boardFormHtml()}</div>`
+    :noFolder()?`<div class="ovmsg"><h2>No boards yet</h2><p>${NOFOLDER}</p></div>`
     :`<div class="ovmsg"><h2>No boards for you yet</h2><p>${ME.users_on?'You are not a member of any board. Ask a board’s admin to add you, or a server admin to create a board.':'This server has no boards. Set UNBLOCKD_ROOT to a folder of projects and restart it.'}</p></div>`;
-  else h=BOARDS.map(card).join('')+(canCreate()?`<button type="button" class="ovc add" data-bd="__new"><span class="plus" aria-hidden="true">+</span>New board<span class="hint">a folder of tickets on this server</span></button>`:'');
+  else h=BOARDS.map(card).join('')+(canCreate()?`<button type="button" class="ovc add" data-bd="__new"><span class="plus" aria-hidden="true">+</span>New board<span class="hint">a folder of tickets on this server</span></button>`:noFolder()?`<div class="ovc add off" role="note">New board<span class="hint">${NOFOLDER}</span></div>`:'');
   if(h===OVSIG) return; OVSIG=h;
   const el=$('ovGrid'), f=document.activeElement, fk=el.contains(f)?(f.dataset.bd||f.dataset.bretry||f.id):null;
   el.innerHTML=h;
