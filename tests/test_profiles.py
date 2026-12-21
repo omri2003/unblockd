@@ -118,14 +118,14 @@ class ProfilesTest(unittest.TestCase):
 		self.assertNotIn("warnings", s.set_profile({"name": "frontend"}))
 
 	def test_long_instructions_warn_never_refuse(self):
-		"""DOCS-33: over INSTRUCTIONS_SOFT (300 chars) the profile is saved and the reply says how to fix it (agents[].docs)."""
+		"""DOCS-33: over INSTRUCTIONS_SOFT (300 chars) the profile is saved and the reply says how to fix it (the profile's Docs)."""
 		from unblockd.store import INSTRUCTIONS_SOFT, PROFILE_TEXT_MAX
 		self.assertEqual(INSTRUCTIONS_SOFT, 300)
 		ok = self.s.set_profile({"name": "backend", "pillars": ["AI"], "instructions": "x" * 300}, "backend")
 		self.assertNotIn("warnings", ok)
 		got = self.s.set_profile({"name": "backend", "pillars": ["AI"], "instructions": "x" * 301}, "backend")
 		self.assertEqual(got["warnings"], ["profile backend: instructions are 301 chars; keep one or two lines here and put the rest "
-		                                   "in a Markdown doc listed in agents[].docs (sent to that profile's workers)"])
+		                                   "in a Markdown doc in this profile's Docs (sent to that profile's workers)"])
 		self.assertEqual(len(self.raw()["agents"][0]["instructions"]), 301)  # saved anyway
 		with self.assertRaisesRegex(TicketError, "instructions: up to 4000"):  # the hard cap is unchanged
 			self.s.set_profile({"name": "backend", "instructions": "x" * (PROFILE_TEXT_MAX + 1)}, "backend")
@@ -133,13 +133,18 @@ class ProfilesTest(unittest.TestCase):
 		self.assertEqual(len(first), 1)
 		self.assertIn("profile a: instructions are 400 chars", first[0])
 		self.assertEqual(Store.profile_warnings(None), [])
+		gone = self.s.delete_profile("backend")  # Undo of a delete warns like a save (DOCS-33)
+		back = self.s.restore_profile(gone["profile"])
+		self.assertEqual((back["restored"], back["warnings"]), ("backend", got["warnings"]))
+		self.s.set_profile({"name": "backend", "instructions": "short"}, "backend")
+		self.assertNotIn("warnings", self.s.restore_profile(self.s.delete_profile("backend")["profile"]))  # none: no key
 
 	def test_first_board_profile_and_long_instructions_both_warn(self):
 		(self.d / "unblockd.json").write_text(json.dumps({"title": "T"}), encoding="utf-8")
 		v = Store(self.d).set_profile({"name": "researcher", "instructions": "r" * 350})
 		self.assertEqual(len(v["warnings"]), 2)
 		self.assertIn("researcher-1", v["warnings"][0])
-		self.assertIn("agents[].docs", v["warnings"][1])
+		self.assertIn("this profile's Docs", v["warnings"][1])
 
 	def test_example_board_has_no_long_instructions(self):
 		"""DOCS-33: the demo board follows the rule (one or two lines per profile; the rest in agents[].docs)."""
@@ -160,7 +165,7 @@ class ProfilesTest(unittest.TestCase):
 		try:
 			self.assertNotIn("warnings", meta())
 			self.s.set_profile({"name": "backend", "pillars": ["AI"], "instructions": "x" * 301}, "backend")
-			self.assertIn("agents[].docs", meta()["warnings"][0])
+			self.assertIn("this profile's Docs", meta()["warnings"][0])
 		finally:
 			srv.shutdown()
 			srv.server_close()

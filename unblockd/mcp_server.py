@@ -243,7 +243,7 @@ def board_info(board: str | None = None) -> dict:
 	`components` [{key, title}] when it has an architecture (the keys `components` on tickets take), the `skills` / `mcp` registries (names `skills` / `mcp` on tickets take),
 	`limits`: per field {items, chars} plus the note / question / summary / handoff caps, so you can check before writing, `version` (unblockd's)
 	and `settings_sha` (pass it to update_board(expected=) so a change made since is never overwritten). `warnings` only when a profile's
-	instructions pass 300 characters (move the rest to a doc in agents[].docs)."""
+	instructions pass 300 characters (move the rest to a Markdown doc in that profile's docs)."""
 	store = BOARDS.get(board)
 	info = {**store.config, "limits": store.rules()["limits"], "version": __version__, "settings_sha": store.settings_sha(store.backend.read_config()[0])}
 	comps = kn.components(store)["components"]
@@ -596,7 +596,7 @@ def complete(id: str, agent: str | None = None, summary: str = "", files: list[s
 	touched = the paths you really edited: ones outside the ticket's touches, or in another doing ticket's touches, come back as warnings.
 	next=true = also claim your next ticket in the same call (branch: see claim_next): the reply is {done: <this reply>, next: <what
 	claim_next answers: a ticket with its context, or {ticket: null, reason} incl. session_done>}.
-	usage = {input, output, cache_read, cache_write, model, source, from, to}: token counters a hook, orchestrator or person MEASURED.
+	usage = {input, output, cache_read, cache_write, model, source, from, to, opened?, opened_bash?}: token counters (and docs read) a hook, orchestrator or person MEASURED.
 	Never fill it yourself: you cannot see your own token use, so leave it out (a Claude Code hook may add it to this call)."""
 	agent = _who(agent, by)
 	evidence = _inline_evidence(BOARDS.get(board), id, agent, evidence) if evidence else evidence

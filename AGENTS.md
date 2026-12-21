@@ -48,6 +48,7 @@ unblockd/hooks/usage.py Optional Claude Code PreToolUse hook: token usage for co
 unblockd/chat.py        Messages API over urllib, read-only tool loop, #ID / @board resolution.
 unblockd/media.py       Images on tickets (CORE-101): review evidence, not attachments; type by magic bytes, caps, WebP with Pillow, served with nosniff + sandbox CSP.
 unblockd/knowledge.py   Docs linked to tickets, attachments, `context()` (bundle a worker reads), knowledge graph, architecture notes + their writes.
+unblockd/cochange.py    context()'s `update` (AI-101): big docs a change often updates, from git co-change, + top section anchors; cached per HEAD.
 .claude/skills/unblockd-compress/  Skill: shorter agent docs; check.py refuses a rewrite that lost a fact.
 docs/arch/              This repo's own architecture notes, one per component; keep their Connections lines true. A new unblockd/**/*.py (except `__init__.py`) needs a note whose `paths` names it, linked by an edge (DOCS-30, tests/test_architecture.py `RepoArchTest`).
 static/index.html       The whole UI, one file, vanilla JS. Before designing or reviewing a change to it, load `.claude/skills/unblockd-design/SKILL.md` + `UI-REFERENCE.md`; keep both true when the UI changes.
@@ -110,6 +111,7 @@ Owner decisions: do not re-argue them. Date, ticket, decision, one-line reason; 
    light, dark and 390 px wide; check zero page errors and `scrollWidth === 390` on mobile.
 4. Chat without key: point `ANTHROPIC_BASE_URL` at tiny fake server (pattern in tests/test_chat.py) and set `ANTHROPIC_API_KEY=x`.
 5. Say what you did NOT verify (real Docker, real API key, real MCP client, touch devices).
+6. A measured gain (hints, ranking, eval) needs a dumb control beside it, e.g. "always the most common answer": AI-101's co-change hints tied "always the 2 most-changed docs" (AI-106).
 
 ## Traps that already bit
 

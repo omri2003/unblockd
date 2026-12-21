@@ -322,5 +322,92 @@ class PerfTest(unittest.TestCase):
 				self.assertLessEqual(got[path], budget, f"POST {path} made {got[path]} filesystem calls, budget {budget} (measured {measured}).")
 
 
+class UpdatePerfTest(unittest.TestCase):
+	"""AI-101: context()'s `update` on a git board. The context budgets above are unchanged (the big board has no git: `update` is []
+	after one cached rev-parse). Warm, `update` runs no git and stats each listed doc once (its sections are re-read only when that
+	stamp changed): measured 1 call for 1 doc (Windows py3.13); budget = 1 per doc."""
+
+	def test_warm_update_makes_no_git_call_and_one_stat_per_listed_doc(self):
+		from tests.test_cochange import Repo, history
+		from unblockd import branches, cochange
+		from unblockd import knowledge as kn
+		with tempfile.TemporaryDirectory() as tmp:
+			r = Repo(Path(tmp) / "p")
+			history(r)
+			write(r.root / "tickets" / "unblockd.json", json.dumps({"id": "p"}))
+			s = Store(r.root / "tickets")
+			tid = s.create({"title": "Claims heartbeat", "touches": ["a.py"]}, prefix="T")["id"]
+			want = len(kn.context(s, tid)["update"])  # warm: HEAD read, model built
+			self.assertEqual(want, 1)
+			counter, runs, real = Counter(), [], branches.subprocess.run
+			got = {}
+			for name, up in (("with", cochange.update), ("without", lambda root, t: [])):
+				counter.n = 0
+				with ExitStack() as stack:
+					for p in counter.patches():
+						stack.enter_context(p)
+					stack.enter_context(mock.patch.object(cochange, "update", up))
+					if name == "without":
+						stack.enter_context(mock.patch.object(cochange, "hub_docs", lambda root: []))
+					stack.enter_context(mock.patch.object(branches.subprocess, "run", lambda *a, **k: runs.append(a[0]) or real(*a, **k)))
+					kn.context(s, tid)
+				got[name] = counter.n
+			self.assertEqual(runs, [])
+			self.assertLessEqual(got["with"] - got["without"], want, got)
+
+	def test_warm_hub_docs_make_no_filesystem_call(self):
+		"""AI-106: update_hubs comes from the cached model (hubs computed once per model): measured 0 calls; budget 0."""
+		from tests.test_cochange import PAD, Repo
+		from unblockd import cochange
+		from unblockd import knowledge as kn
+		cochange._HEAD.clear()
+		cochange._MODEL.clear()
+		with tempfile.TemporaryDirectory() as tmp:
+			r = Repo(Path(tmp) / "p")
+			for i in range(cochange.HUB_MIN_COMMITS):
+				r.commit({f"f{i}.py": "x", "hub.md": f"# hub {i}\n" + PAD})
+			write(r.root / "tickets" / "unblockd.json", json.dumps({"id": "p"}))
+			s = Store(r.root / "tickets")
+			tid = s.create({"title": "x", "touches": ["f1.py"]}, prefix="T")["id"]
+			self.assertEqual(kn.context(s, tid)["update_hubs"], [{"path": "hub.md", "share": 1.0}])  # warm
+			counter, got = Counter(), {}
+			for name, fn in (("with", cochange.hub_docs), ("without", lambda root: [])):
+				counter.n = 0
+				with ExitStack() as stack:
+					for p in counter.patches():
+						stack.enter_context(p)
+					stack.enter_context(mock.patch.object(cochange, "hub_docs", fn))
+					kn.context(s, tid)
+				got[name] = counter.n
+			self.assertLessEqual(got["with"] - got["without"], 0, got)
+
+	def test_a_ticket_with_no_touches_costs_reads_per_other_live_claim_not_per_ticket(self):
+		"""AI-104: named_files / touch_clashes read the claims and one ticket per OTHER live claim, never the board: on 40 tickets
+		and 1 other live claim measured +1 call (Windows py3.13; the claims and ticket reads are cached); budget 3, not 40."""
+		from tests.test_cochange import Repo, history
+		from unblockd import knowledge as kn
+		with tempfile.TemporaryDirectory() as tmp:
+			r = Repo(Path(tmp) / "p")
+			history(r)
+			write(r.root / "tickets" / "unblockd.json", json.dumps({"id": "p"}))
+			s = Store(r.root / "tickets")
+			for i in range(40):
+				s.create({"title": f"filler {i}", "touches": [f"x{i}.py"]}, prefix="F")
+			held = s.create({"title": "held", "touches": ["a.py"]}, prefix="T")["id"]
+			tid = s.create({"title": "Fix the bug in a.py"}, prefix="T")["id"]
+			s.claim("w-1", tid=held)
+			self.assertEqual(kn.context(s, tid)["touch_clashes"][0]["id"], held)  # warm
+			counter, got = Counter(), {}
+			for name, fn in (("with", kn._untouched), ("without", lambda *a: None)):
+				counter.n = 0
+				with ExitStack() as stack:
+					for p in counter.patches():
+						stack.enter_context(p)
+					stack.enter_context(mock.patch.object(kn, "_untouched", fn))
+					kn.context(s, tid)
+				got[name] = counter.n
+			self.assertLessEqual(got["with"] - got["without"], 3, got)
+
+
 if __name__ == "__main__":
 	unittest.main()

@@ -50,6 +50,7 @@ DEFAULT_CONFIG = {
 	# Knowledge every ticket on this board comes with: repo paths, folders or globs (see knowledge.py).
 	"docs": [],  # ["AGENTS.md", "docs/HANDOFF.md"]
 	"docs_by_tag": {},  # {"map": ["docs/MAP_BRIEF.md"]}: read only by tickets with that tag (trusted like board docs)
+	"docs_preloaded": [],  # ["AGENTS.md"]: docs the workers' harness already loads (CLAUDE.md's @AGENTS.md): context() names them, outline only, 0 budget (AI-100)
 	"architecture": "docs/arch",  # repo-relative folder of component notes (one .md per component, see knowledge.components); on when the folder exists, None = off
 	# Capabilities the agent harness provides. unblockd only DECLARES them (never starts a server, never stores a secret): the registry is the allow-list,
 	# agents[].skills/mcp, use_skills/use_mcp (every ticket on the board) and a ticket's skills/mcp field select from it by name.
@@ -192,7 +193,8 @@ FIELDS = {
 
 RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified", "evidence"}  # evidence = before / after image pairs (AI-72)  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
 CLOSES_MAX = 20  # tickets one complete(closes=) may close (AI-57)
-USAGE_KEYS = {"input", "output", "cache_read", "cache_write", "model", "source", "from", "to"}  # complete(usage=) (AI-65)
+USAGE_KEYS = {"input", "output", "cache_read", "cache_write", "model", "source", "from", "to", "opened", "opened_bash", "opened_cut"}  # complete(usage=) (AI-65, AI-107)
+OPENED_MAX, OPENED_CHARS = 30, 3000  # usage.opened / opened_bash: docs read during the claim (AI-107), each list and all paths together
 USAGE_COUNTERS = ("input", "output", "cache_read", "cache_write")
 EVIDENCE_EXEMPT = "no-evidence"  # the tag that exempts a ticket when require_evidence is true (CORE-23)
 FOLLOWUP_KEYS = {"title", "done_when", "blocked_by", "body", "priority", "touches"}  # what complete(followup=) takes; the rest is copied (AI-60)
@@ -385,7 +387,7 @@ NEEDS_NOTES = 10  # Store.needs: the newest notes sent per item (the panel shows
 SKILL_KEYS, MCP_KEYS = {"path", "description"}, {"hint", "doc", "required"}
 PROFILE_KEYS = {"name", "pillars", "tags", "components", "model", "instructions", "docs", "skills", "mcp"}  # what the Agents panel edits (AI-51)
 PROFILE_TEXT_MAX = 4000  # a profile's instructions, chars (refused above)
-INSTRUCTIONS_SOFT = 300  # DOCS-33: above this a profile's instructions get a warning (never a refusal) pointing at agents[].docs
+INSTRUCTIONS_SOFT = 300  # DOCS-33: above this a profile's instructions get a warning (never a refusal) pointing at the profile's Docs (agents[].docs)
 PREVIEW_MAX = 50  # tickets listed per group by profile_preview
 STEP_KEEP = 30  # AI-62: durations kept per step label (newest), in the runtime doc `steps`
 STEP_MIN_RUNS = 3  # runs of a label before the board suggests an until for it
@@ -396,6 +398,19 @@ STEP_LIST = 10  # labels a claim reply lists in step_times
 def load_config(tickets_dir: Path) -> dict:
 	"""DEFAULT_CONFIG overlaid with <tickets_dir>/unblockd.json when it exists."""
 	return config_from(*FileBackend(tickets_dir).read_config(), Path(tickets_dir))
+
+
+PRELOADED_MAX = 30  # paths in docs_preloaded (AI-100)
+PRELOADED_PATH_MAX = 200  # characters per docs_preloaded path
+
+
+def _preloaded_path(x: str) -> bool:
+	"""One docs_preloaded entry: a repo-relative path of ONE file, matched exactly by context() (so a glob, a folder or an absolute
+	path would silently match nothing). Checks the string only: a check on disk would run on every config load, and one entry that
+	later became a folder would stop the board from opening."""
+	if not (0 < len(x) <= PRELOADED_PATH_MAX) or x != x.strip() or ".." in x or "#" in x or any(c in x for c in "*?["):
+		return False
+	return not (x[0] in "/\\" or x[-1] in "/\\" or re.match(r"[A-Za-z]:", x))
 
 
 def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict:
@@ -476,6 +491,11 @@ def config_from(user: dict | None, where: str, tickets_dir: Path | None) -> dict
 			raise TicketError(f"{CONFIG_FILE}: owner {o['name']}: kind must be \"human\" or \"agent\" (got {o.get('kind')!r})")
 	if not (isinstance(cfg["docs"], list) and all(isinstance(x, str) for x in cfg["docs"])):
 		raise TicketError(f"{CONFIG_FILE}: docs is a list of repo paths")
+	dp = cfg["docs_preloaded"]
+	if not (isinstance(dp, list) and len(dp) <= PRELOADED_MAX and all(isinstance(x, str) and _preloaded_path(x) for x in dp)):
+		raise TicketError(f"{CONFIG_FILE}: docs_preloaded is a list of up to {PRELOADED_MAX} repo paths of whole docs your workers' harness already loads, "
+		                  "e.g. [\"AGENTS.md\"] when CLAUDE.md says @AGENTS.md: single files, relative to the repo (a folder matches nothing; no trailing /, "
+		                  f"no glob * ? [, no leading / or drive letter, no .., no #section, up to {PRELOADED_PATH_MAX} characters each)")
 	dbt = cfg["docs_by_tag"]
 	if not isinstance(dbt, dict):
 		raise TicketError(f"{CONFIG_FILE}: docs_by_tag is an object of tag -> list of repo paths, e.g. {{\"map\": [\"docs/MAP_BRIEF.md\"]}}")
@@ -994,7 +1014,7 @@ class Store:
 		"""DOCS-33: one how-to-fix line per profile whose instructions pass INSTRUCTIONS_SOFT characters (a long instruction is one
 		JSON line, hard to read in a PR; agents[].docs already sends Markdown to that profile's workers). Pure: reads only `agents`."""
 		return [f"profile {a.get('name')}: instructions are {len(a['instructions'])} chars; keep one or two lines here and put the rest "
-		        "in a Markdown doc listed in agents[].docs (sent to that profile's workers)"
+		        "in a Markdown doc in this profile's Docs (sent to that profile's workers)"
 		        for a in (agents if isinstance(agents, list) else []) if isinstance(a, dict)
 		        and isinstance(a.get("instructions"), str) and len(a["instructions"]) > INSTRUCTIONS_SOFT]
 
@@ -1075,7 +1095,8 @@ class Store:
 		return {"deleted": name, "profile": gone, "config": self.config}
 
 	def restore_profile(self, profile: dict, by: str = "human") -> dict:
-		"""Undo of delete_profile: put the stored entry back whole (tools, lease and all), last in the list."""
+		"""Undo of delete_profile: put the stored entry back whole (tools, lease and all), last in the list. `warnings` like
+		set_profile's when its instructions pass INSTRUCTIONS_SOFT (DOCS-33)."""
 		by = str(by or "human").strip()[:40] or "human"
 		if self.profile_of(by):
 			raise TicketError(f"agent profiles are the owner's to change, and {by!r} is a worker: tell the human what to change (ask_human)")
@@ -1093,7 +1114,10 @@ class Store:
 			config_from(raw, where, self.dir)
 			self._save_config(raw, by, f"restore profile {profile['name']}", before=old)
 		self._locked(run)
-		return {"restored": profile["name"], "config": self.config}
+		out = {"restored": profile["name"], "config": self.config}
+		if (long := self.profile_warnings([profile])):
+			out["warnings"] = long
+		return out
 
 	def _save_config(self, raw: dict, by: str, note: str, before: dict | None = None) -> None:
 		"""Write the board's own settings (caller holds the lock; files: unblockd.json re-indented, other keys kept), reload them, log one
@@ -2141,7 +2165,29 @@ class Store:
 			if not (t.get("result") or {}).get("summary"):
 				return {**self.get(t["id"]), "warnings": [_NO_REPORT.format(id=t["id"])]}
 		got = self.get(t["id"])
-		return {**got, "warnings": w} if (w := self.unroutable(got) + self.unmapped(got)) else got
+		w = self.unroutable(got) + self.unmapped(got) + (self._touch_warnings(t) if "touches" in clean else [])
+		return {**got, "warnings": w} if w else got
+
+	def _touch_warnings(self, t: dict) -> list[str]:
+		"""AI-104: touches set on a claimed ticket (the holder adopting files mid-work) are not checked against the claims already
+		live, so say which of them overlap (a warning, not a refusal, and not counted in CORE-91's `overlaps`: nothing was refused),
+		worded by branch (CORE-80: apart = a merge conflict later), and which entries are folders or globs (they hold back every ticket
+		touching a file under them). Reads the claims and the stored tickets only (CORE-85: no board derive under the lock), so a claim
+		on a branch known only from branch evidence (no branch= at claim) reads as same-branch here: the stricter wording."""
+		claims = self._claims()
+		if not (mine := claims.get(t["id"])) or not t.get("touches"):
+			return []
+		out = []
+		for o in self._overlaps(t, {k: c for k, c in claims.items() if k != t["id"]}, self._raw(), mine.get("branch")):
+			files = ", ".join(o["files"])
+			out.append(f"{o['id']} ({o['agent']} on branch {o['branch']}) also touches {files}: expect a merge conflict there" if o["apart"] else
+			           f"{o['id']} (held by {o['agent']}) also touches {files}: add_note to coordinate before you edit it, or narrow your touches")
+		base = self.backend.project_root()
+		for x in t["touches"]:
+			if any(c in x for c in "*?[") or x.endswith("/") or (base is not None and _is_dir(base, x)):
+				out.append(f"{x} is a folder or glob: while {t['id']} is held, claim_next holds back every ticket touching a file under it; "
+				           "name the files your plan edits if you can")
+		return out
 
 	def update_many(self, items: list, agent: str | None = None, by: str | None = None) -> dict:
 		"""Change several tickets in ONE locked, all-or-nothing step (re-prioritise, retag, set milestone / parent / components on a
@@ -3532,7 +3578,7 @@ class Store:
 		complete too). result.closes lists them, each one's result.under = this id.
 		touched = the paths the work really edited (CORE-47): stored as result.touched; the ones outside the ticket's touches as
 		result.outside, and the reply warns about them and about any other doing ticket whose touches meet one of them.
-		usage = {input, output, cache_read?, cache_write?, model?, source, from?, to?} (AI-65): token counters MEASURED outside the model
+		usage = {input, output, cache_read?, cache_write?, model?, source, from?, to?, opened?, opened_bash?} (AI-65, AI-107: docs read): token counters MEASURED outside the model
 		(a Claude Code hook summing the transcript, an orchestrator, a person), stored as result.usage; a worker never guesses it.
 		tests = ["<command> -> <its last line>"], images = [screenshot paths], not_verified = [what was not checked] (CORE-23): stored in
 		`result` when given; required on a board with require_evidence (tests or images, and not_verified, [] allowed).
@@ -3879,10 +3925,21 @@ def _check_result_input(op: str, summary, files, refs, handoff) -> None:
 		raise TicketError("handoff must be text up to 2000 chars: what the tickets that wait on this one need to know")
 
 
+def opened_path(x: str) -> str:
+	"""One usage.opened path, cleaned (forward slashes, no ./), or TicketError: the usage hook calls it too, so the hook never
+	sends a path complete would refuse (AI-107)."""
+	x = x.strip().replace("\\", "/")
+	while x.startswith("./"):
+		x = x[2:]
+	if not x or x.startswith("/") or ":" in x or "\n" in x or "'" in x or ".." in x.split("/"):
+		raise TicketError("is not a repo-relative path: no leading /, drive letter, colon, quote or ..")
+	return x
+
+
 def _check_usage(u) -> dict:
 	"""complete(usage=), checked before anything changes (AI-65): counters are ints >= 0 (input and output required), source says who
 	measured them, from / to = the window summed (UTC ISO). Returns the cleaned dict, absent keys left out."""
-	how = "usage = {input, output, cache_read?, cache_write?, model?, source, from?, to?}: counters measured outside the model (hook, orchestrator, person); leave it out rather than estimate"
+	how = "usage = {input, output, cache_read?, cache_write?, model?, source, from?, to?, opened?, opened_bash?}: counters measured outside the model (hook, orchestrator, person); leave it out rather than estimate"
 	if not isinstance(u, dict):
 		raise TicketError(f"usage must be an object: {how}")
 	if bad := sorted(set(u) - USAGE_KEYS):
@@ -3913,6 +3970,28 @@ def _check_usage(u) -> dict:
 			except ValueError:
 				raise TicketError(f"usage.{k} must be a UTC ISO time, e.g. 2026-11-22T10:00:00Z")
 			out[k] = str(v)
+	chars = 0
+	for k in ("opened", "opened_bash"):  # AI-107: repo-relative doc paths the harness saw the worker read
+		if (v := u.get(k)) is None:
+			continue
+		if not isinstance(v, list) or len(v) > OPENED_MAX or not all(isinstance(x, str) for x in v):
+			raise TicketError(f"usage.{k} must be a list of up to {OPENED_MAX} repo-relative paths")
+		clean = []
+		for i, x in enumerate(v):
+			try:
+				clean.append(opened_path(x))
+			except TicketError as e:
+				raise TicketError(f"usage.{k}[{i}] {e}") from None
+		chars += sum(map(len, clean))
+		if clean:
+			out[k] = clean
+	if (cut := u.get("opened_cut")) is not None:
+		if not isinstance(cut, bool):
+			raise TicketError("usage.opened_cut must be true or false: true when the caps left a doc out")
+		if cut:
+			out["opened_cut"] = True
+	if chars > OPENED_CHARS:
+		raise TicketError(f"usage.opened and opened_bash are {chars} chars together, the limit is {OPENED_CHARS}: keep the first ones")
 	if "from" in out and "to" in out and _ts(out["from"]) > _ts(out["to"]):
 		raise TicketError("usage.from is after usage.to: the window summed runs from the claim to the complete")
 	return out
@@ -4065,6 +4144,14 @@ def _title_words(title: str) -> frozenset:
 			_WORDS.clear()
 		got = _WORDS[title] = frozenset(ws)
 	return got
+
+
+def _is_dir(base, rel: str) -> bool:
+	"""Is a touches entry a folder of the project (one stat)?"""
+	try:
+		return (base / rel.replace("\\", "/").strip("/")).is_dir()
+	except (OSError, ValueError):
+		return False
 
 
 def _overlap(a: str, b: str) -> bool:

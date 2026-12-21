@@ -54,7 +54,7 @@ POST   profiles/preview                  {"profile": {name, pillars, tags, compo
 POST   profiles                          {"profile": {name, pillars?, tags?, components?, model?, instructions?, docs?, skills?, mcp?}, "by"?}  new agent profile in unblockd.json -> 201 preview + config (+ warnings)
 PUT    profiles/<name>                   {"profile": {...}, "by"?}  edit it (the name stays; tools / tools_off / lease_minutes kept) -> preview + config
 DELETE profiles/<name>?by=               400 while an open ticket pins it (agent:<name>) -> {deleted, profile (for Undo), config}
-POST   profiles/restore                  {"profile": <the deleted entry>, "by"?}  Undo of a delete -> {restored, config}
+POST   profiles/restore                  {"profile": <the deleted entry>, "by"?}  Undo of a delete -> {restored, config, warnings?}
 PATCH  config                            {"changes": {key: value | null}, "by"?, "expected"?}  change the board's settings (update_board): each key replaced whole, null = back to the default;
                                          every problem in one 400, nothing written; 400 for a worker -> {changed, settings, warnings?}
 GET    roadmap                           the milestones in order with progress counts, the next one, and the unscheduled counts

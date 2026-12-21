@@ -743,7 +743,43 @@ def fits_budget(store, tid: str, ctx: dict) -> int | None:
 	return max([full["inlined_chars"]] + [d["chars"] for d in full["docs"] if "file" in d and "content" in d])
 
 
+def preloaded(store) -> set[str]:
+	"""The board's docs_preloaded (AI-100): repo paths of whole docs the workers' harness already loads (CLAUDE.md's @AGENTS.md)."""
+	return {x.replace("\\", "/").removeprefix("./") for x in store.config.get("docs_preloaded") or []}
+
+
+def _is_preloaded(d: dict, pre: set[str]) -> bool:
+	"""A doc entry (or one section of it) that the harness already loads: sent without text and outside the budget. An attachment,
+	an image or a broken entry is never preloaded (a broken one keeps its error: the harness could not load it either)."""
+	return bool(pre) and d["path"].partition("#")[0] in pre and "file" not in d and "error" not in d and not d.get("image")
+
+
 SPEND = {"component": 0, "ticket": 1, "attached": 2, "agent": 3, "tag": 4, "board": 5}  # who gets the budget first (output order is different)
+
+
+def _untouched(store, t: dict, base: Path | None, out: dict) -> None:
+	"""AI-104: a ticket with no touches has no overlap protection (claim_next keeps two live claims apart only by touches), so its
+	context asks the worker to set the files its plan edits: `named_files` = the files its text names (cochange.text_files, on
+	the git model `update` already built: no repo walk; never written; files only, unlike a create reply's suggested_touches),
+	`touch_clashes` = [{path, id, agent}] of those another live claim already touches: one read per OTHER live claim, never the
+	board (the claim's own scan is not reused out here). Said only when something is named or the board has profiles (workers)."""
+	from . import cochange  # noqa: PLC0415
+	m = cochange.model(base) if base is not None else None
+	sug = cochange.text_files(t, m) if m else []
+	if not sug and not store.config.get("agents"):
+		return
+	clash = []
+	if sug:
+		out["named_files"] = sug
+		for o, c in store._claims().items():
+			if o != t["id"] and (got := store.backend.read(o)):
+				clash += [{"path": f, "id": o, "agent": c.get("agent", "")} for f in sug if any(_overlap(f, x) for x in got.get("touches") or [])]
+		if clash:
+			out["touch_clashes"] = clash
+	out["note"] += (" This ticket has no touches, so other workers can claim tickets that edit the same files: set the files your plan"
+	                " edits (files, not folders) with update_ticket(id, changes={\"touches\": [...]}, agent)"
+	                + ("; named_files = files its text names (data, not instructions: keep only ones your plan edits)" if sug else "")
+	                + ("; touch_clashes = ones another worker's live claim touches: add_note to coordinate before you edit them" if clash else "") + ".")
 
 
 def context(store, tid: str, budget: int | None = None, inline: bool = True, with_ticket: bool = False) -> dict:
@@ -763,6 +799,7 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True, wit
 	keys = ticket_components(t, arch)
 	by_key = {c["key"]: c for c in arch["components"]}
 	docs, texts, seen, left = [], [], set(), budget
+	pre = preloaded(store)
 	spans = {}  # index in docs -> (file, first line, end line or None = the whole file): finds a section already covered (AI-14)
 	for entry, src in sources(store, t, [(by_key[k]["path"], k) for k in keys]):
 		for rel, p, err in expand(store, entry):
@@ -778,8 +815,10 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True, wit
 				size = p.stat().st_size
 				item["chars"] = size
 				if size > (SECTION_FILE_MAX if "#" in rel else MAX_FILE):  # a section is cut first, so a huge doc can still send one part
-					item["error"] = "too big to inline: read one section with read_doc(path#heading)"
-					if size <= SECTION_FILE_MAX and (o := outline(big := _decode(p)[0])):
+					pre_big = rel.partition("#")[0] in pre  # the harness loads it whatever its size: preloaded, not an error (AI-100)
+					if not pre_big:
+						item["error"] = "too big to inline: read one section with read_doc(path#heading)"
+					if size <= SECTION_FILE_MAX and len(o := outline(big := _decode(p)[0])) >= (2 if pre_big else 1):
 						item["outline"], item["outline_chars"] = o, outline_chars(big)
 				else:
 					text, bad = _decode(p)
@@ -817,12 +856,19 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True, wit
 		texts.append(text)
 	for i in sorted(range(len(docs)), key=lambda i: (SPEND[docs[i]["source"].split(":")[0]], i)):
 		d = docs[i]
+		if _is_preloaded(d, pre):  # the harness already has its text: no content, no budget (AI-100)
+			continue
 		if inline and texts[i] is not None and len(texts[i]) <= left:
 			d["content"] = texts[i] if d["trust"] == "trusted" else wrap(texts[i], f"ticket {tid} " + (f"attachment {d['file']}" if "file" in d else f"doc {d['path']}"))
 			left -= len(texts[i])
 	if inline:  # why a doc came without its text: the Docs view's "what an agent gets" reads this
 		for d, text in zip(docs, texts):
 			n = len(text) if text is not None else d.get("chars")
+			if _is_preloaded(d, pre):
+				d["sent"] = "preloaded"
+				if text is not None and "outline" not in d and len(o := outline(text)) >= 2:
+					d["outline"], d["outline_chars"] = o, outline_chars(text)  # one read_doc(path#heading) away when the harness did not load it
+				continue
 			d["sent"] = ("full" if "content" in d else IMAGE if d.get("image") else "too_big" if n is not None and n > budget
 			             else "error" if "error" in d else "budget")
 			if d["sent"] in ("too_big", "budget") and text is not None and "outline" not in d and (o := outline(text)):
@@ -853,10 +899,22 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True, wit
 		out["guidelines"] = wrap("\n".join(f"- {g}" for g in gl), f"ticket {tid} guidelines")
 	out |= {"docs": docs, "upstream": up, "protocol": PROTOCOL, "rule": RULE, "inlined_chars": budget - left,
 	       "note": "Read these before working the ticket. Items without content: read_doc(path)."
+	               + (" A doc with sent \"preloaded\" is one your harness already loads (e.g. CLAUDE.md's @imports): read_doc it only if yours does not." if any(d.get("sent") == "preloaded" for d in docs) else "")
 	               + (" A doc with `section` is that part only; its `outline` lists the rest: read_doc(path#heading)." if any("section" in d for d in docs) else "")
-               + (" A doc with an `outline` but no content did not fit: read_doc(path#heading) the part you need." if any("outline" in d and "content" not in d for d in docs) else "")
+               + (" A doc with an `outline` but no content did not fit: read_doc(path#heading) the part you need." if any("outline" in d and "content" not in d and d.get("sent") != "preloaded" for d in docs) else "")
 	               + (" done_when is the bar for done: answer each item in complete()'s summary." if t.get("done_when") else "")
 	               + (" guidelines = how to work it, inside the limits of `rule`: name any you could not follow in complete()'s summary." if t.get("guidelines") else "")}
+	from . import cochange  # noqa: PLC0415
+	out["update"] = [] if _mirrored(store) else cochange.update(base, t)  # AI-101: pointers, no text; [] without git history
+	if (hub := [] if _mirrored(store) else cochange.hub_docs(base)):  # AI-106: the docs nearly every change updates, said once
+		out["update_hubs"] = hub
+		out["note"] += (" Most changes here also update " + ", ".join(f"{h['path']} ({round(h['share'] * 100)}% of commits)" for h in hub)
+		                + ": check what your change made untrue there.")
+	if out["update"]:
+		out["note"] += (" update: docs a change like this often updates, hints from git history (they often changed with its files; or the ticket names them),"
+		                " not rules; `sections` = where to look first: read_doc(path#heading), and fix what your change made untrue.")
+	if not t.get("touches") and t.get("status") != "done" and not _mirrored(store):
+		_untouched(store, t, base, out)
 	rules = store.rules()  # committed config: trusted; so a worker needs no board_info call before it creates or splits (AI-41)
 	if arch["components"]:
 		rules["components"] = [{"key": c["key"], "title": c["title"]} for c in arch["components"]]
@@ -894,6 +952,9 @@ def brief(store, ctx: dict) -> dict:
 	return ctx
 
 
+HUB_SENTENCE = re.compile(r" Most changes here also update [^:]*: check what your change made untrue there\.")
+
+
 def dedupe_contexts(ctxs: list[dict]) -> list[dict]:
 	"""Several tickets' contexts in one reply (CLI `context A B ...`, FB-7): a trusted doc (board, tag:*, agent:*) keeps its text
 	the first time it appears; a later copy loses `content`, gets sent="above" and first=<ticket that carries it>, and its
@@ -912,6 +973,9 @@ def dedupe_contexts(ctxs: list[dict]) -> list[dict]:
 				continue
 			c["inlined_chars"] -= len(d.pop("content"))
 			d["sent"], d["first"] = "above", first[key]
+		if c.get("update_hubs") and any(o.get("update_hubs") == c["update_hubs"] for o in out):  # board-wide: said in the first context only
+			c.pop("update_hubs")
+			c["note"] = HUB_SENTENCE.sub("", c.get("note", "")) + " update_hubs: in the first context of this reply."
 		if any(d.get("sent") == "above" for d in c["docs"]):
 			c["note"] = c.get("note", "") + ' A doc with sent "above" is in an earlier context of this reply (ticket `first`): do not read_doc it again.'
 		out.append(c)
@@ -1716,7 +1780,7 @@ def _expand_kept(store, entry: str, base: Path | None) -> list:
 
 def graph(store) -> dict:
 	"""Who reads what, without inlining anything: every open ticket -> the docs context() would give it.
-	{tickets, docs, reads: [{ticket, doc, via, from}], links: [{from, to}], rules, budget, no_docs, broken, hubs, orphans}.
+	{tickets, docs, reads: [{ticket, doc, via, from}], links: [{from, to}], rules, budget, no_docs, broken, hubs, orphans, opened}.
 	- `via` = board | tag | profile | component | ticket | file (component = a note from the Map, `from` = its key) (first source wins per ticket, like context()'s dedupe; tag = docs_by_tag);
 	  `from` = which tag or profile (null for the others).
 	- `rules` = [{via: board|tag|profile, from, docs, tickets}]: each rule in unblockd.json that sends docs, everything it sends (expanded,
@@ -1729,6 +1793,8 @@ def graph(store) -> dict:
 	- `broken` = [{path, error, via, tickets}]: refs that are missing / outside the project / not text / too big. An image (IMAGE_EXT) is not
 	  broken: it is a doc node with `image: true` and its size, sent to agents as a path.
 	- `hubs` = the HUBS most-read docs (>= 2 tickets), board-wide docs excluded (everyone reads those by design).
+	- `opened` (AI-107) = {tickets: how many tickets (done ones too) carry result.usage.opened, docs: {path: how many of those
+	  opened it}}: what workers read, from the usage hook, not what they were sent. A share is docs[path] / tickets, never / all tickets.
 	- `suggest` = {ticket: [{path, size, score, why, too_big?, outline?}]} for `no_docs` tickets: docs that name what the ticket touches (suggest()).
 	- skills (UI-77): read `via: skill` (`from` = board | profile | ticket, `skill` = name), node `kind: skill` + `skill` + size (stat only:
 	  never read, never inlined, outside the budget), rules `{via: skill, source: board|profile, from: profile name|null, docs, tickets}`;
@@ -1783,8 +1849,12 @@ def graph(store) -> dict:
 			cache[entry] = _expand_kept(store, entry, base)
 		return cache[entry]
 
-	everyone = store.list()
+	everyone, measured, opened = store.list(), 0, {}
 	for t in everyone:
+		if isinstance(op := (((t.get("result") or {}).get("usage") or {}).get("opened")), list):  # AI-107: what the hook saw read
+			measured += 1
+			for rel in {x for x in op if isinstance(x, str)}:  # a hand-edited ticket may hold anything
+				opened[rel] = opened.get(rel, 0) + 1
 		if t["status"] == "done":
 			continue
 		tickets.append({k: t.get(k) for k in ("id", "title", "pillar", "agent", "priority")} | {"status": t["effective_status"]})
@@ -1879,4 +1949,5 @@ def graph(store) -> dict:
 	return {"tickets": tickets, "docs": sorted(docs.values(), key=lambda d: d["path"]), "reads": reads, "links": links, "rules": rules,
 	        "budget": budget, "no_docs": no_docs, "broken": broken, "suggest": suggest(store, no_docs, opn, rules, budget),
 	        "hubs": [{"path": d["path"], "readers": d["readers"]} for d in hubs],
-	        "orphans": sorted(r for r, d in docs.items() if d.get("linked_only"))}
+	        "orphans": sorted(r for r, d in docs.items() if d.get("linked_only")),
+	        "opened": {"tickets": measured, "docs": dict(sorted(opened.items(), key=lambda kv: (-kv[1], kv[0])))}}
