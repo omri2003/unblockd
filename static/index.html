@@ -16,7 +16,7 @@
   color-scheme:light dark;
   --paper:light-dark(#F3F5F7,#0F1214); --surface:light-dark(#FFFFFF,#1C2125); --sunk:light-dark(#E8ECF0,#0A0C0E);
   --ink:light-dark(#161D24,#E5E9ED); --muted:light-dark(#5A6573,#98A2AE); --line:light-dark(#DCE1E7,#323A41); --hl:light-dark(transparent,rgba(255,255,255,.06)); /* dark: a top-edge highlight, since shadows vanish on near-black */
-  --jade:light-dark(#2A7864,#64B79E); --jade-soft:light-dark(#D2E5DC,#1D372F); --cinnabar:light-dark(#B1402E,#E27A66);
+  --jade:light-dark(#2A7864,#64B79E); --jade-soft:light-dark(#D2E5DC,#1D372F); --cinnabar:light-dark(#B1402E,#E27A66); --cinnabar-soft:light-dark(#F4DCD7,#3A1F1A);
   --amber:light-dark(#8F6410,#D8A645); --amber-soft:light-dark(#F1E5C8,#352B17);
   --slate:light-dark(#4F5F7A,#9DB0D3); --slate-soft:light-dark(#DDE3EE,#232C3B);
   --ag0b:light-dark(#DCEAF7,#1D3349); --ag0f:light-dark(#1F4F82,#9CC6F0); --ag1b:light-dark(#EEE2F5,#33243D); --ag1f:light-dark(#6A3D80,#D7B3EA); /* UI-119: agent badges, one hue per profile */
@@ -143,6 +143,7 @@ a.btn{display:inline-block;text-decoration:none}
 .rq{color:var(--amber)} form.edit .rq-l.rqe :is(input,select,textarea,.ddb){border-color:var(--amber)} /* not .empty: that is the empty-state box (dashed, centred) */
 .nb{font-size:.72rem;font-weight:800;border:1px solid currentColor;border-radius:3px;padding:0 5px;color:var(--slate)} .nb.r{color:var(--plum)} .nb.s{color:var(--amber)}
 .nd-q{font-size:.9rem;color:var(--muted);margin:2px 0 0;overflow-wrap:anywhere}
+.ddiff{font:.8rem/1.45 ui-monospace,Consolas,monospace;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:6px 8px;margin:4px 0;max-height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere} .ddiff .da{background:var(--jade-soft)} .ddiff .dr{background:var(--cinnabar-soft)} .ddiff .dh{color:var(--muted)} /* AI-84 doc edit: + and - stay in the text */
 .nr:not(.open) .nd-q{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;cursor:pointer}
 .nr:not(.open) .nd-q.w{display:block;overflow:visible}
 .nd-ln{font-size:.82rem;color:var(--muted);margin:2px 0 0;overflow-wrap:anywhere}
@@ -1678,7 +1679,7 @@ function renderDigest(){
 let NMARK=''; // ids of this board's failed-N-times cards; a change repaints the board (the cards read NEEDS)
 let DLATE=''; // the open drawer's late notes (AI-50) as last drawn: a change re-renders the drawer
 const DRAFTS={}; let NEEDS=[], nLoaded=false, nErr='', NX=null, npSig='', npShown=false, nTok=0, nEtag=null, lastNFocus=null; // NX = the one expanded row's key
-const KIND={question:'Question',review:'Review',proposal:'Proposal',stuck:'Stuck',late_note:'Note after done'}, nkey=(g,i)=>g.id+'/'+i.id;
+const KIND={question:'Question',review:'Review',proposal:'Proposal',stuck:'Stuck',late_note:'Note after done',doc_edit:'Doc edit'}, nkey=(g,i)=>g.id+'/'+(i.edit?'e:'+i.edit:i.id); // a doc edit (AI-84) sits under its ticket's id, so it keys on its own id
 const noteKind=n=>{const k=n.kind; return k==='answer'?`Answer to “${n.q}”:`:k==='question'?'Question:':k==='rejected'?'Rejected:':k==='released'?'Released:':k==='complete'?(n.status==='review'?'Finished, for review:':'Finished:'):k==='decision'?'Decision:':k==='finding'?'Finding:':k==='warning'?'Warning:':'';};
 const noteLine=n=>{const k=noteKind(n); return k?k+' '+n.text:n.text;};
 // a note as markdown (UI-112): its kind in bold leads the first paragraph; cut = the Needs panel's cap, made at a line break so a code block is not cut mid-line
@@ -1774,7 +1775,7 @@ function paintNeeds(){
   const b=$('needsBadge'),cur=curBoard(),n=NEEDS.find(g=>g.id===cur)?.items.length||0; b.hidden=!n; // this board only: another board's items show on that board
   if(n){ b.innerHTML=`<i class="bang" aria-hidden="true">!</i><span class="n">${n}</span><span class="w">${n===1?'needs':'need'} you</span>`;
     b.title='Needs you (i)'; b.setAttribute('aria-label',`Needs you: ${n}`); }
-  const was=store.get(NSEEN,null),seen=was||{},now={...seen},ids=(NEEDS.find(g=>g.id===cur)?.items||[]).map(i=>i.id),fresh=ids.some(id=>!(seen[cur]||[]).includes(id));
+  const was=store.get(NSEEN,null),seen=was||{},now={...seen},ids=(NEEDS.find(g=>g.id===cur)?.items||[]).map(i=>i.edit?'e:'+i.edit:i.id),fresh=ids.some(id=>!(seen[cur]||[]).includes(id));
   now[cur]=ids; store.set(NSEEN,now);
   if(fresh&&was&&n&&!reduce.matches&&$('npanel').hidden) b.animate([{boxShadow:'0 0 0 0 var(--plum)',transform:'scale(1)'},{boxShadow:'0 0 0 7px transparent',transform:'scale(1.12)',offset:.5},{boxShadow:'0 0 0 0 transparent',transform:'scale(1)'}],{duration:600,easing:'ease-out'});
   if(!$('npanel').hidden) renderNeedsPanel();
@@ -1806,6 +1807,12 @@ function needsRow(g,i){
   const notes=oneEach((i.notes||[]).filter(n=>!(i.kind==='question'&&isAsk(n,i.waiting_on))&&!sameAsResult(n,i.result))).slice(-3);
   const dw=((i.done_when||[]).length?`<h4>Done when</h4><ul class="dw">${i.done_when.map(x=>`<li>${inline(x)}</li>`).join('')}</ul>`:'')+glHtml(i.guidelines);
   const late=i.late||[],lby=i.kind==='review'?i.result?.by||'the agent':'',lx=lateHtml(late,lby); // a done ticket: "after it was done" (it may have been approved since)
+  const de=i.kind==='doc_edit',E=de?`data-board="${esc(g.id)}" data-eid="${esc(i.edit)}" data-epath="${esc(i.path)}"`:''; // AI-84: a worker's doc edit, written only when a person accepts it
+  if(de) return `<li class="nr${open?' open':''}" data-key="${esc(k)}"><div class="nd-h">${here?`<button type="button" class="nid" data-open="${esc(i.id)}"><span class="tid">${esc(i.id)}</span></button>`:`<a class="nid" href="${esc(bLink(g,i))}"><span class="tid">${esc(i.id)}</span></a>`}`
+    +`<button type="button" class="nttl" data-ntoggle aria-expanded="${open}">${esc(i.title)}</button><span class="nb r">${KIND[i.kind]}</span><time class="nd-age" data-since="${esc(i.since)}"></time></div>`
+    +`<p class="nd-q">${esc(i.by)} ${i.created?'wants to create this doc':'wants to change this doc'}${i.reason?`: ${esc(i.reason)}`:''}</p>${i.stale?`<p class="nd-q w">The doc changed after this edit was proposed. Accept is refused; Reject it and ask ${esc(i.by)} to redo it.</p>`:i.already?'<p class="nd-q">The doc already has this text: Accept clears it.</p>':''}`
+    +(open?`<div class="nr-x"><h4>Changes</h4>${diffHtml(i.diff)}${i.diff_cut?`<p class="none">${i.diff?'The diff is cut here':'Too big to compare here: compare it in git'}; Accept writes the whole proposed text.</p>`:''}<p class="none">Accept writes it to ${esc(i.path)} (edits stay uncommitted: review them in git).</p></div>`:'')
+    +`<form class="nd-f" data-nform="dropedit" ${E}><button type="button" class="btn sm" data-acceptedit ${E}>Accept</button>${f('xe:','Reject reason (optional)…')}<button class="btn ghost sm" type="submit">Reject</button></form></li>`;
   const x=open?`<div class="nr-x">${lx}${i.kind==='late_note'?`<h4>Result</h4>${resultHtml(i.result,1)||'<p class="none">No result recorded.</p>'}`:''}${i.kind==='review'?`<h4>Result</h4>${resultHtml(i.result,0,i.pr)||'<p class="none">No result recorded.</p>'}`:''}${i.kind==='proposal'?`${dw}<h4>Details</h4><div class="body">${bodyHtml((i.body||'').slice(0,3000))||'<p class="none">No details.</p>'}</div>`:dw}${notes.length&&i.kind!=='late_note'?`<h4>Latest notes</h4><ul class="nn">${notes.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(hm(new Date(n.at)))}</time>${repHtml(n)}${noteHtml(n,900)}</li>`).join('')}</ul>`:''}${i.kind==='stuck'||i.kind==='late_note'?'':`<p>${openBtn('btn ghost sm')}</p>`}</div>`:'';
   const ob=i.open_blockers||[],mb=i.missing_blockers||[],obl=ob.map(b=>`${b.id} (${NAME[b.effective_status]||b.effective_status})`).join(', '),obi=ob.map(b=>b.id).join(', ');
   const why=[ob.length&&`In progress but blocked by ${obl}. Move it back to To do? It will wait for ${obi} automatically.`,
@@ -1829,7 +1836,7 @@ function renderNeedsPanel(){
   const c=k=>all.filter(i=>i.kind===k).length;
   if(!nLoaded){ $('npSum').textContent=''; $('npEmpty').hidden=true; $('npGate').hidden=true; npSig=''; npShown=false; // nothing to say "nothing needs you" about yet
     $('npList').innerHTML=nErr?`<li class="ld" role="status"><span class="msg err">Could not check for questions and reviews: ${esc(nErr)}. It tries again every 15 seconds.</span></li>`:ldHtml('Checking every board for questions and reviews',3,'li'); return; }
-  $('npSum').textContent=all.length?[[c('question'),'question'],[c('review'),'in review'],[c('proposal'),'proposal'],[c('stuck'),'stuck'],[c('late_note'),'note after done']].filter(x=>x[0]).map(([n,l])=>n>1&&l==='note after done'?`${n} notes after done`:`${n} ${l}${n>1&&(l==='question'||l==='proposal')?'s':''}`).join(', '):'';
+  $('npSum').textContent=all.length?[[c('question'),'question'],[c('review'),'in review'],[c('proposal'),'proposal'],[c('doc_edit'),'doc edit'],[c('stuck'),'stuck'],[c('late_note'),'note after done']].filter(x=>x[0]).map(([n,l])=>n>1&&l==='note after done'?`${n} notes after done`:`${n} ${l}${n>1&&(l==='question'||l==='proposal'||l==='doc edit')?'s':''}`).join(', '):'';
   const gt=gs[0]?.gated; $('npGate').hidden=!gt; // claim_gate (CORE-90): ready tickets agents won't start until a person adds the tag
   if(gt) $('npGate').innerHTML=`${gt.count} ready ${gt.count===1?'ticket isn’t':'tickets aren’t'} marked go: agents start only tickets tagged <b>${esc(gt.tag)}</b>.`;
   $('npEmpty').hidden=!!all.length||!!gt;
@@ -1857,11 +1864,16 @@ function closeNeeds(quiet){ // quiet: the drawer is taking over, which keeps the
   if(!quiet) (lastNFocus?.isConnected?lastNFocus:$('needsBadge')).focus?.();
 }
 const by=()=>me()?{by:me()}:{}; // who is clicking: the "I am" name, else the server's default (human)
+const diffHtml=d=>`<pre class="ddiff">${(d||'').split('\n').filter(l=>!/^(---|\+\+\+) /.test(l)).map(l=>`<span class="${l[0]==='+'?'da':l[0]==='-'?'dr':l.startsWith('@@')?'dh':''}">${esc(l)}</span>`).join('\n')}</pre>`; // +/- stay in the text: colour is not the only sign
 const NFORM={answer:['text','Answered'],reject:['reason','Rejected'],notes:['text','Note added'],drop:['reason','Rejected'],report:['summary','Summary added']}; // report = a done ticket's missing summary (CORE-68) // drop = reject a proposal: DELETE, the reason is optional and only logged
 const refreshAfter=bd=>Promise.all([(!bd||bd===curBoard())&&load(true),loadNeeds()]);
 async function submitNeeds(f){ // panel + drawer forms: POST <board>/tickets/<id>/<answer|reject|notes>; the panel's carry data-board (any board, no switching)
-  const id=f.dataset.id,kind=f.dataset.nform,i=f.elements.t,text=(DRAFTS[i.dataset.draft]??i.value).trim(),bd=f.dataset.board; if(!text&&kind!=='drop') return i.focus(); // text from DRAFTS: it keeps the newlines a collapsed one-line input cannot show
+  const id=f.dataset.id,kind=f.dataset.nform,i=f.elements.t,text=(DRAFTS[i.dataset.draft]??i.value).trim(),bd=f.dataset.board; if(kind==='dropedit') return decideEdit(bd,f.dataset.eid,f.dataset.epath,'reject',text,i.dataset.draft); if(!text&&kind!=='drop') return i.focus(); // text from DRAFTS: it keeps the newlines a collapsed one-line input cannot show
   try{ const u=`${bd?'/api/b/'+bd:API}/tickets/${id}`; await (kind==='drop'?jf(`${u}?reason=${encodeURIComponent(text)}`,'DELETE'):jf(`${u}/${kind}`,'POST',{[NFORM[kind][0]]:text,...by()})); delete DRAFTS[i.dataset.draft]; await refreshAfter(bd); toast(`${NFORM[kind][1]}: ${id}`); }
+  catch(er){ toast(er.message,{err:1}); }
+}
+async function decideEdit(bd,eid,path,act,reason,dk){ // AI-84: accept writes the worker's text (409: the doc changed since), reject drops it
+  try{ await jf(`/api/b/${bd}/doc-edits/${eid}/${act}`,'POST',{...(reason?{reason}:{}),...by()}); if(dk) delete DRAFTS[dk]; await refreshAfter(bd); toast(act==='accept'?`Written: ${path}`:`Doc edit rejected: ${path}`); }
   catch(er){ toast(er.message,{err:1}); }
 }
 async function approveTicket(bd,id){ // POST approve (records who); Undo = one PATCH back to review, which drops the approver
@@ -2693,6 +2705,7 @@ document.addEventListener('click',async e=>{
   if(b=g('[data-unlink]')){removeLink(b.dataset.a,b.dataset.b);return;}
   if(g('[data-split]')){closeMenus();SPLIT=openId;SPLITD={text:'',seq:false};showTicket(openId,true);$('sp-t')?.focus();$('splitForm')?.scrollIntoView({block:'nearest'});return;}
   if(b=g('[data-accept]')){acceptTicket(b.dataset.board,b.dataset.id);return;}
+  if(b=g('[data-acceptedit]')){decideEdit(b.dataset.board,b.dataset.eid,b.dataset.epath,'accept');return;}
   if(b=g('[data-approve]')){approveTicket(b.dataset.board,b.dataset.id);return;}
   if(b=g('[data-clearneeds]')){const old=(NEEDS.find(x=>x.id===b.dataset.board)?.items.find(x=>x.id===b.dataset.id)||{}).needs||[];nPatch(b.dataset.board,b.dataset.id,{needs:[]},{needs:old},`${b.dataset.id}: missing tool cleared`);return;}
   if(b=g('[data-reopen]')){nPatch(b.dataset.board,b.dataset.id,{status:'todo'},{status:'done'},`${b.dataset.id} reopened: back in To do, the note goes to the next worker`);return;}

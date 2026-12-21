@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 
 from . import media
-from .store import Conflict, TicketError, _overlap
+from .store import Conflict, NotFound, TicketError, _now, _overlap
 
 TEXT_EXT = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".csv", ".py", ".gd",
             ".js", ".ts", ".html", ".css", ".sh", ".ps1", ".xml", ".tscn", ".tres", ".gdshader", ""}
@@ -510,7 +510,7 @@ def read_doc(store, path: str) -> dict:
 	if anchor:  # one section + the outline, like context() sends it
 		part, outline = section(text, anchor, rel)
 		return {"path": f"{rel}#{anchor}", "content": part, "outline": outline, "links": links_of(part, p, base), **({"warning": bad} if bad else {})}
-	return {"path": rel, "content": text, "links": links_of(text, p, base), **({"warning": bad} if bad else {})}
+	return {"path": rel, "content": text, "sha": doc_sha(p.read_bytes()), "links": links_of(text, p, base), **({"warning": bad} if bad else {})}  # sha: write_doc's expected
 
 
 DOC_EXT = {".md", ".txt"}  # what write_doc writes (API-20): docs, never code or config
@@ -574,19 +574,21 @@ def _same_endings(text: str, old: bytes) -> str:
 	return text
 
 
-def write_doc(store, path: str, text: str, expected: str | None = None, by: str = "human") -> dict:
+def write_doc(store, path: str, text: str, expected: str | None = None, by: str = "human", ticket: str | None = None, reason: str = "") -> dict:
 	"""Write a repo doc (API-20; REST PUT docs/<path> with If-Match: <sha>). An existing file needs `expected` = the sha you read
 	(GET docs/<path>): a different one = Conflict carrying the current text and sha (REST 409). No `expected` = create: the file must
 	not exist and its folder must. Under the board lock, so of two writes from the same sha one wins. Line endings and a final newline
 	are kept (_same_endings); an unchanged doc is not written. Logs one `doc` event. Edits stay uncommitted (review them in git).
-	Returns {path, sha, size, created, stored (see get_doc), unchanged?}."""
+	A worker (by = a profile's name) never writes: its edit becomes a proposal a person accepts (propose_doc, AI-84).
+	`ticket` = the ticket the edit is for: named in the `doc` event. Returns {path, sha, size, created, stored (see get_doc), unchanged?}."""
 	p, rel = _doc_path(store, path)
 	if not isinstance(text, str):
 		raise TicketError("text must be the doc's whole content as a string")
 	expected = (expected or "").strip().strip('"') or None
 	by = str(by or "human").strip()[:40] or "human"
-	if store.profile_of(by):  # repo docs become trusted context (board / profile docs, skills): a worker must not rewrite them
-		raise TicketError(f"repo docs are the owner's to change here, and {by!r} is a worker: put the change in a note (add_note) or ask_human; an architecture contract goes through arch_set_edge")
+	tid = store._valid(ticket) if ticket else None
+	if store.profile_of(by):  # repo docs become context (board / profile docs, skills, AGENTS.md): a worker's edit waits for a person
+		return propose_doc(store, rel, text, by, tid, reason, expected)
 
 	def run():
 		if p.exists() and not p.is_file():
@@ -623,9 +625,159 @@ def write_doc(store, path: str, text: str, expected: str | None = None, by: str 
 			raise TicketError(f"cannot write {rel}: {e}")
 		_COMPS.clear()  # an architecture note written this way shows on the Map at once
 		_HAS.clear()
-		store._log("doc", None, by, f"{'create' if old is None else 'edit'} {rel}")
+		store._log("doc", tid, by, f"{'create' if old is None else 'edit'} {rel}")
 		return {"path": rel, "sha": doc_sha(data), "size": len(data), "created": old is None, "stored": _stored(store)}
 	return _write_locked(store, run)
+
+
+EDITS = "doc_edits"  # runtime doc (any connector, like `prs`): {"items": [proposal, ...]}; only unblockd writes it, so the text a person approves is the text written
+EDITS_PER_AGENT, EDITS_MAX = 5, 50  # pending proposals per worker / per board
+DIFF_MAX = 6000  # chars of the diff Needs you shows; the full new text stays stored
+DIFF_DOC_MAX = 100_000  # bytes per side above which Needs you shows no diff (difflib on two 200 KB docs took 0.5 s): compare in git
+_DIFFS: dict[tuple, str] = {}  # (edit id, doc sha now) -> unified diff: needs() runs on every event, the diff only when the doc or edit changed
+
+
+def _edits(store) -> list[dict]:
+	return list((store.backend.get_doc(EDITS) or {}).get("items") or [])
+
+
+def propose_doc(store, path: str, text: str, by: str, ticket: str | None = None, reason: str = "", expected: str | None = None) -> dict:
+	"""A worker's doc edit as a proposal (AI-84): stored with the doc's sha now (base) and the new text's sha, shown in Needs you as
+	kind doc_edit; accept_doc_edit writes it, reject_doc_edit drops it. The worker must hold a live claim on `ticket` (the edit's home
+	in Needs you). A newer proposal for the same doc by the same worker replaces its older one. `expected` (the sha the worker read)
+	must still be current: a stale read is a Conflict with the current text, like write_doc. Returns {proposal, path, base_sha, note}."""
+	p, rel = _doc_path(store, path)
+	if not ticket:
+		raise TicketError(f"{by} is a worker: its doc edits are proposals for a person, filed under the ticket it holds: pass the ticket (MCP ticket=<id>, CLI --ticket ID, REST \"ticket\" in the body)")
+	tid = store._valid(ticket)
+	reason = str(reason or "").strip()[:300]
+	expected = (expected or "").strip().strip('"') or None
+
+	def run():
+		c = store._live_claims().get(tid)
+		if not c or c["agent"] != by:
+			raise TicketError(f"{by} doesn't hold {tid}: propose doc edits for a ticket you have claimed")
+		try:
+			old = p.read_bytes() if p.is_file() else None
+		except OSError as e:  # a replace racing the read (Windows), or a folder
+			raise TicketError(f"cannot read {rel} now ({e.__class__.__name__}): try again")
+		data = _same_endings(text, old or b"").encode("utf-8")
+		if len(data) > MAX_FILE:
+			raise TicketError(f"{rel} would be {len(data)} bytes; docs up to {MAX_FILE} can be written here")
+		if old is None and not p.parent.is_dir() and not _mirrored(store):
+			raise TicketError(f"folder {p.parent.relative_to(root(store)).as_posix() or '.'} does not exist: docs are created in an existing folder")
+		base = doc_sha(old) if old is not None else None
+		if expected and expected != base:
+			raise Conflict(f"{rel} changed since you read it (sha {expected[:12]}, now {(base or 'deleted')[:12]}): merge your edit into the current text and propose again",
+			               extra={"path": rel, "content": old.decode("utf-8", errors="replace") if old is not None else None, "sha": base})
+		if old is not None and data == old:
+			return {"path": rel, "sha": base, "unchanged": True}
+		items = [e for e in _edits(store) if not (e["path"] == rel and e["by"] == by)]
+		if sum(e["by"] == by for e in items) >= EDITS_PER_AGENT or len(items) >= EDITS_MAX:
+			raise TicketError(f"too many doc edits waiting for a person ({EDITS_PER_AGENT} per worker, {EDITS_MAX} per board): put the change in a note (add_note) or ask_human")
+		eid = doc_sha(f"{rel}\0{by}\0{time.time_ns()}".encode())[:10]
+		items.append({"id": eid, "path": rel, "ticket": tid, "by": by, "reason": reason, "at": _now(), "base_sha": base,
+		              "sha": doc_sha(data), "text": data.decode("utf-8")})
+		store.backend.put_doc(EDITS, {"items": items})
+		store._log("doc_proposed", tid, by, f"{'create' if old is None else 'edit'} {rel}" + (f": {reason}" if reason else ""), edit=eid)
+		return {"proposal": eid, "path": rel, "base_sha": base,
+		        "note": f"workers don't write repo docs: your edit of {rel} waits in Needs you for a person to accept; carry on with the ticket"}
+	return _write_locked(store, run)
+
+
+def edit_items(store) -> list[dict]:
+	"""Needs you items for pending doc edits (store.needs): the edit's ticket id (where it opens), kind doc_edit, `edit`, path, who,
+	why, and a unified diff against the doc as it is NOW (capped at DIFF_MAX; `stale` when the doc changed since the proposal)."""
+	import difflib  # noqa: PLC0415
+	out = []
+	for e in _edits(store):
+		try:
+			p, rel = _doc_path(store, e["path"])
+			old = p.read_bytes() if p.is_file() else None
+		except (TicketError, OSError):  # gone, refused, or a replace racing the read: never take Needs you down for one edit
+			old = None
+		cur = doc_sha(old) if old is not None else None
+		key = (e["id"], cur)
+		if key not in _DIFFS:
+			if len(_DIFFS) > 200:
+				_DIFFS.clear()
+			if max(len(old or b""), len(e["text"])) > DIFF_DOC_MAX:
+				_DIFFS[key] = ""
+			else:
+				a = (old or b"").decode("utf-8", errors="replace").splitlines(keepends=True)
+				_DIFFS[key] = "".join(difflib.unified_diff(a, e["text"].splitlines(keepends=True), f"a/{e['path']}", f"b/{e['path']}"))
+		diff = _DIFFS[key]
+		out.append({"id": e["ticket"], "kind": "doc_edit", "edit": e["id"], "title": f"Doc edit: {e['path']}", "path": e["path"], "by": e["by"],
+		            "reason": e.get("reason", ""), "since": e["at"], "score": 0, "unblocks": 0, "priority": None,
+		            "diff": diff[:DIFF_MAX], "diff_cut": len(diff) > DIFF_MAX or (not diff and cur != e["sha"]), "created": e["base_sha"] is None,
+		            **({"stale": True} if cur not in (e["base_sha"], e["sha"]) else {}), **({"already": True} if cur == e["sha"] else {})})
+	return out
+
+
+def edit_stamp(store) -> tuple:
+	"""What the Needs you cache must also key on (web `_needs_body`): each waiting edit's doc stamp, so a doc changed in the checkout
+	refreshes its diff and `stale`. () when nothing waits = one runtime-doc read."""
+	out = []
+	for e in _edits(store):
+		try:
+			st_ = _doc_path(store, e["path"])[0].stat()
+			out.append((e["id"], st_.st_mtime_ns, st_.st_size))
+		except (TicketError, OSError):
+			out.append((e["id"], None))
+	return tuple(out)
+
+
+def _take_edit(store, eid: str) -> tuple[list[dict], dict]:
+	items = _edits(store)
+	e = next((x for x in items if x["id"] == eid), None)
+	if e is None:
+		raise NotFound(f"no doc edit {eid!r} waiting: it was accepted, rejected or replaced by a newer edit; refresh Needs you")
+	return [x for x in items if x["id"] != eid], e
+
+
+def accept_doc_edit(store, eid: str, by: str) -> dict:
+	"""A person applies a worker's doc edit: the stored text is written (write_doc rules) when the doc is still what the worker
+	read; already written (doc sha == the proposal's) = done again without a write. Changed since = Conflict, nothing written: reject
+	it and ask the worker to redo it. Logs doc_accepted (and write_doc's `doc` event). Returns write_doc's reply + {edit, ticket}."""
+	if not (isinstance(by, str) and by.strip()):
+		raise TicketError("accept needs `by`: who is accepting")
+	by = by.strip()
+	store._human_only("accept", by)
+
+	def run():
+		rest, e = _take_edit(store, eid)
+		if e["by"] == by:
+			raise TicketError(f"{by} proposed this edit and can't accept it: someone else decides")
+		if doc_sha(e["text"].encode("utf-8")) != e["sha"]:
+			raise TicketError(f"doc edit {eid} is damaged (its text no longer matches its sha): reject it")
+		p, rel = _doc_path(store, e["path"])
+		cur = doc_sha(p.read_bytes()) if p.is_file() else None
+		if cur == e["sha"]:
+			out = {"path": rel, "sha": cur, "unchanged": True}
+		elif cur != e["base_sha"]:
+			raise Conflict(f"{rel} changed since {e['by']} proposed this edit: reject it and ask {e['by']} to redo it on the current text",
+			               extra={"path": rel, "sha": cur})
+		else:
+			out = write_doc(store, rel, e["text"], expected=cur, by=by, ticket=e["ticket"])
+		store.backend.put_doc(EDITS, {"items": rest})  # after the doc: a failure in between leaves the edit, and a retry finds it written
+		store._log("doc_accepted", e["ticket"], by, f"{rel} proposed by {e['by']}", edit=eid)
+		return {**out, "edit": eid, "ticket": e["ticket"]}
+	return _write_locked(store, run)
+
+
+def reject_doc_edit(store, eid: str, by: str, reason: str = "") -> dict:
+	"""A person drops a worker's doc edit (nothing is written). Logs doc_rejected with the reason. Returns {edit, path, ticket}."""
+	if not (isinstance(by, str) and by.strip()):
+		raise TicketError("reject needs `by`: who is rejecting")
+	by = by.strip()
+	store._human_only("reject", by)
+
+	def run():
+		rest, e = _take_edit(store, eid)
+		store.backend.put_doc(EDITS, {"items": rest})
+		store._log("doc_rejected", e["ticket"], by, f"{e['path']} proposed by {e['by']}" + (f": {reason.strip()[:300]}" if str(reason or "").strip() else ""), edit=eid)
+		return {"edit": eid, "path": e["path"], "ticket": e["ticket"], "rejected": True}
+	return store._locked(run)
 
 
 READ_MAX = 50  # paths per read_docs call

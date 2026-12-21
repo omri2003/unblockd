@@ -19,7 +19,8 @@
     python -m unblockd.cli knowledge               # open tickets with no doc of their own (+ suggested docs) and broken doc refs
     python -m unblockd.cli doc PATH                # one file from the project repo
     python -m unblockd.cli docs [SECTION]          # this reference, or one section of it (docs architecture)
-    python -m unblockd.cli put-doc PATH --file F|- [--sha SHA]   # write a doc (a database board: stored in its database)
+    python -m unblockd.cli put-doc PATH --file F|- [--sha SHA] [--by NAME --ticket ID --reason R]   # write a doc (a database board: stored in its database); a worker's edit is a proposal
+    python -m unblockd.cli doc-edits [--accept ID | --reject ID [--reason R]] [--by NAME]   # workers' doc edits waiting for a person
     python -m unblockd.cli attach ID FILE [--name N]   # attach a local text file to a ticket
     python -m unblockd.cli attach-image ID FILE [--by NAME]   # an image (PNG / JPEG / WebP / GIF) on a ticket, out of git by default (CORE-101); FILE's name = its label: what it shows (drawer-light-1400.png)
     python -m unblockd.cli images ID | image ID NAME --out FILE | detach-image ID NAME [--by NAME]   # list / save / delete a ticket's images
@@ -243,8 +244,11 @@ class Remote:
 	def knowledge(self): return self._call("GET", "/knowledge")
 	def read_doc(self, path): return self._call("GET", "/doc", path=path)
 	def get_doc(self, path): return self._call("GET", "/docs/" + urllib.parse.quote(path))
-	def write_doc(self, path, text, expected=None, by="human"):
-		return self._call("PUT", "/docs/" + urllib.parse.quote(path), {"text": text, "by": by}, headers={"If-Match": expected} if expected else None)
+	def write_doc(self, path, text, expected=None, by="human", ticket=None, reason=""):
+		return self._call("PUT", "/docs/" + urllib.parse.quote(path), {"text": text, "by": by, "ticket": ticket, "reason": reason}, headers={"If-Match": expected} if expected else None)
+	def doc_edits(self): return self._call("GET", "/doc-edits")
+	def accept_doc_edit(self, eid, by): return self._call("POST", f"/doc-edits/{eid}/accept", {"by": by})
+	def reject_doc_edit(self, eid, by, reason=""): return self._call("POST", f"/doc-edits/{eid}/reject", {"by": by, "reason": reason})
 	def read_docs(self, paths): return self._call("GET", "/docs?" + urllib.parse.urlencode([("path", p) for p in paths]))
 	def attach(self, tid, name, content): return self._call("POST", f"/tickets/{tid}/files", {"name": name, "content": content})
 	def attach_image(self, tid, data, by=None, filename=None):
@@ -476,7 +480,14 @@ def main(argv: list[str] | None = None) -> int:
 	pd.add_argument("path")
 	pd.add_argument("--file", required=True, help="the doc's whole new text: a local file, or - for stdin")
 	pd.add_argument("--sha", help="the sha you last read (GET docs/<path>, or the conflict error of an earlier put-doc): needed to change an existing doc; none = create")
-	pd.add_argument("--by", default="human")
+	pd.add_argument("--by", default="human", help="a worker's name (a profile's) proposes the edit instead: a person accepts it in Needs you")
+	pd.add_argument("--ticket", help="the ticket the edit is for (a worker: one it holds); named in the doc event")
+	pd.add_argument("--reason", default="", help="one line for the person reviewing a worker's edit")
+	dx = sub.add_parser("doc-edits", help="workers' doc edits waiting for a person; --accept ID / --reject ID to decide one")
+	dx.add_argument("--accept")
+	dx.add_argument("--reject")
+	dx.add_argument("--reason", default="")
+	dx.add_argument("--by", default="human")
 	at = sub.add_parser("attach")
 	at.add_argument("id")
 	at.add_argument("file")
@@ -703,7 +714,14 @@ def main(argv: list[str] | None = None) -> int:
 				out = s.read_doc(a.path[0]) if url else kn.read_doc(s, a.path[0])
 		elif a.cmd == "put-doc":
 			text = sys.stdin.read() if a.file == "-" else Path(a.file).read_text(encoding="utf-8")
-			out = (s.write_doc if url else lambda *x, **k: kn.write_doc(s, *x, **k))(a.path, text, expected=a.sha, by=a.by)
+			out = (s.write_doc if url else lambda *x, **k: kn.write_doc(s, *x, **k))(a.path, text, expected=a.sha, by=a.by, ticket=a.ticket, reason=a.reason)
+		elif a.cmd == "doc-edits":
+			if a.accept:
+				out = s.accept_doc_edit(a.accept, a.by) if url else kn.accept_doc_edit(s, a.accept, a.by)
+			elif a.reject:
+				out = s.reject_doc_edit(a.reject, a.by, a.reason) if url else kn.reject_doc_edit(s, a.reject, a.by, a.reason)
+			else:
+				out = s.doc_edits() if url else {"edits": kn.edit_items(s)}
 		elif a.cmd == "attach":
 			f = Path(a.file)
 			out = (s.attach if url else lambda *x: kn.attach(s, *x))(a.id, a.name or f.name, f.read_text(encoding="utf-8"))

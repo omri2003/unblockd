@@ -84,6 +84,11 @@ class NotifyTest(unittest.TestCase):
 		                                          "⚠ game: BUG-2 stuck — w-3 no heartbeat for 10 min; back to todo"])
 		self.assertEqual([e["event"] for e in p["events"]], ["release", "expired"])
 
+	def test_doc_edit_lines(self):  # AI-84
+		line = notify._line("b", {"event": "doc_proposed", "ticket": "T-1", "agent": "backend-1", "note": "edit docs/a.md: why"}, {})
+		self.assertEqual(line, "📝 b: backend-1 proposes a doc edit for T-1 (edit docs/a.md: why): accept or reject it in Needs you")
+		self.assertTrue(notify._line("b", {"event": "doc_rejected", "ticket": "T-1", "agent": "omri", "note": "x"}, {}).startswith("↩ b: doc edit rejected by omri"))
+
 	def test_question_line(self):
 		n = self.notifier()
 		self.s.create({"title": "keep busy", "owner": "Claude"}, tid="BUG-99")
