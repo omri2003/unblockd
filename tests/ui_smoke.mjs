@@ -494,7 +494,7 @@ try {
 		ok(!(await page.locator('#bsum').evaluate((e) => e.inert)), `[${tag}] two boards: title should be a button`);
 		await page.click('#bsum');
 		await visible('#bbody .bi', 'board list');
-		ok((await page.locator('#bbody .bi').count()) === 4, `[${tag}] board list: 2 boards + All boards + New board`);
+		ok((await page.locator('#bbody .bi[data-bd]').count()) === 4 && (await page.locator('#bbody .bi[data-bact]').count()) === 2, `[${tag}] board list: 2 boards + All boards + New board, then Archive / Delete board (CORE-170: sign-in off offers them): ${JSON.stringify(await page.locator('#bbody .bi').allInnerTexts())}`);
 		ok((await page.locator('#bbody [aria-current=true]').innerText()).includes(title0), `[${tag}] current board not marked`);
 		await noOverflow('board list');
 		await page.keyboard.press('Escape');
@@ -2417,6 +2417,105 @@ try {
 			await ctx.close();
 		}
 	}
+	{ // CORE-170: archive, delete (24 h to restore) and restore boards. GET /api/boards and PATCH /api/boards/<id> are stubbed with the contract's
+		// shapes: example active, zsecond archived, zold deleting (a listing-only board). Sign-in off first (every action offered), then roles.
+		const shots = process.env.LC_SHOTS; // a folder: <view>-<theme>-<width>.png
+		const PA = '2026-12-23T21:40:00Z';
+		for (const [w, h, theme] of [[1400, 900, 'light'], [1400, 900, 'dark'], [390, 844, 'light']]) {
+			const tag = `CORE-170 ${w}px/${theme}`, errs = [];
+			const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme });
+			await ctx.addInitScript((t) => { try { localStorage.setItem('theme', JSON.stringify(t)); } catch {} }, theme);
+			const page = await ctx.newPage(); lastPage = page;
+			watchErrors(page, errs, /status of 400/); // the env-listed refusal is provoked on purpose
+			const noOver = async (what) => { const sw = await page.evaluate(() => document.documentElement.scrollWidth); ok(sw <= w, `[${tag}] ${what}: horizontal overflow ${sw} > ${w}`); };
+			const shot = async (name) => { if (!shots) return; await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)); await page.screenshot({ path: `${shots}/${name}-${theme}-${w}.png` }); };
+			const ST = { example: 'active', zsecond: 'archived', zold: 'deleting' }, sent = [], S = { refuse: false, me: null };
+			const J = (r, status, json) => r.fulfill({ status, json });
+			await page.route('**/api/boards', async (r) => { if (r.request().method() !== 'GET') return r.fallback(); const res = await r.fetch();
+				const l = (await res.json()).filter((b) => ['example', 'zsecond'].includes(b.id)).concat([{ id: 'zold', title: 'Old experiments', tickets: 3, open: 2, ready: 0 }]);
+				await r.fulfill({ response: res, json: l.map((b) => ({ ...b, state: ST[b.id], ...(ST[b.id] === 'deleting' ? { purge_after: PA } : {}) })).filter((b) => !S.me || b.state !== 'deleting') }); });
+			await page.route('**/api/boards/*', (r) => { const id = decodeURIComponent(new URL(r.request().url()).pathname.split('/').pop()), st = r.request().postDataJSON().state; sent.push(`${id}:${st}`);
+				if (S.refuse) return J(r, 400, { error: `board ${id} comes from TICKETS_DIR / UNBLOCKD_BOARDS: remove it from that list and restart the server` });
+				ST[id] = st; return J(r, 200, { id, state: st, ...(st === 'deleting' ? { purge_after: PA } : {}) }); });
+			await page.route('**/api/me', (r) => S.me ? J(r, 200, S.me) : r.fallback());
+			const until = await page.evaluate((p) => { const d = new Date(p); return d.toLocaleDateString([], { weekday: 'short' }) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }, PA); // the viewer's local time
+
+			// the overview: active cards, then Archived (muted, still opens), then Deleted (restore until <local time> + Restore); a poll changes nothing
+			await page.goto(base); await page.waitForSelector('#ovGrid .ovdel li');
+			const ov = await page.evaluate(() => ({ act: [...document.querySelectorAll('#ovGrid .ovc:not(.arc):not(.add) .ovo')].map((b) => b.dataset.bd), arc: [...document.querySelectorAll('#ovGrid .ovc.arc .ovo')].map((b) => b.dataset.bd), secs: [...document.querySelectorAll('#ovGrid .ovsec')].map((s) => s.firstChild.textContent.trim()), del: document.querySelector('#ovGrid .ovdel').innerText, sub: document.getElementById('ovSub').textContent, menu: [...document.querySelectorAll('#bbody [data-bd]')].map((b) => b.dataset.bd) }));
+			ok(ov.act.join() === 'example' && ov.arc.join() === 'zsecond' && ov.secs.join() === 'Archived,Deleted' && ov.del.includes('Old experiments') && ov.del.includes('restore until ' + until) && /Restore/.test(ov.del) && /^2 boards/.test(ov.sub), `[${tag}] the overview's sections: ${JSON.stringify(ov)} (want restore until ${until})`);
+			ok(!ov.menu.includes('zsecond') && !ov.menu.includes('zold'), `[${tag}] the board menu lists neither archived nor deleting boards: ${ov.menu}`);
+			const poll = () => Promise.all([page.waitForResponse((r) => /\/api\/boards$/.test(r.url())), page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))]).then(() => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r))))); // the overview's poll, now
+			const html0 = await page.locator('#ovGrid').innerHTML(); await poll(); ok(html0 === await page.locator('#ovGrid').innerHTML(), `[${tag}] an idle poll leaves the overview as it was (the time is fixed, not counting down)`);
+			await noOver('overview with Archived + Deleted'); await shot('overview');
+			// a card's ⋯: Archive / Delete on an active board, Unarchive / Delete on an archived one; the deleting row has none
+			await page.click('#ovGrid .ovc:has(.ovo[data-bd="zsecond"]) .ovf>summary');
+			ok((await page.locator('#ovGrid .ovc:has(.ovo[data-bd="zsecond"]) .ovm').innerText()).replace(/\s+/g, ' ').trim() === 'Unarchive board Delete board…', `[${tag}] an archived card's ⋯ offers Unarchive and Delete`);
+			await page.click('#ovGrid .ovc:has(.ovo[data-bd="example"]) .ovf>summary'); // opening one closes the other (MENUS)
+			ok(await page.locator('#ovGrid .ovf[open]').count() === 1 && (await page.locator('#ovGrid .ovf[open] .ovm').innerText()).replace(/\s+/g, ' ').trim() === 'Archive board… Delete board…', `[${tag}] an active card's ⋯ offers Archive and Delete, one menu open at a time`);
+			{ const bx = await page.locator('#ovGrid .ovf[open]>summary').boundingBox(); ok(bx.width >= 36 && bx.height >= 36, `[${tag}] the ⋯ button is a full control: ${JSON.stringify(bx)}`); }
+			await noOver('card menu'); await shot('card-menu');
+			// Delete: the drawer form says what happens and until when; a refusal shows there in the server's words; then hidden, toast with Undo
+			await page.click('#ovGrid .ovf[open] [data-bact="delete"]'); await page.waitForSelector('#drawer:not([hidden]) [data-bgo="delete"]');
+			const dc = await page.evaluate(() => ({ t: document.getElementById('dTitle').textContent, p: document.querySelector('#drawer .scrnote').innerText, f: document.activeElement.textContent }));
+			const goCls = await page.locator('#drawer [data-bgo]').getAttribute('class');
+			ok(dc.t === 'Delete Example project?' && /Hidden now for everyone/.test(dc.p) && /Restore it until \w+/.test(dc.p) && /\.unblockd-trash/.test(dc.p) && /danger/.test(goCls) && (await page.locator('#drawer [data-bgo]').innerText()) === 'Delete board' && dc.f === 'Cancel', `[${tag}] the delete confirm: ${JSON.stringify(dc)} ${goCls}`);
+			await noOver('delete confirm'); await shot('delete-confirm');
+			S.refuse = true; await page.click('#drawer [data-bgo]');
+			await page.waitForFunction(() => /TICKETS_DIR/.test(document.getElementById('bgMsg').textContent));
+			ok(!(await page.locator('#drawer').isHidden()) && !(await page.locator('#drawer [data-bgo]').isDisabled()), `[${tag}] a refused delete stays in the form, the button usable again`);
+			S.refuse = false; await page.click('#drawer [data-bgo]');
+			await page.waitForSelector('#drawer', { state: 'hidden' });
+			await page.waitForFunction((u) => document.getElementById('toasts').innerText.includes('Deleted Example project: restore until ' + u), until);
+			ok(sent.slice(-1)[0] === 'example:deleting' && (await page.locator('#ovGrid .ovdel').innerText()).includes('Example project') && !(await page.locator('#ovGrid .ovc .ovo[data-bd="example"]').count()), `[${tag}] Delete board: PATCH deleting, the board moves to Deleted: ${sent}`);
+			await page.click('#toasts button:has-text("Undo")');
+			await page.waitForSelector('#ovGrid .ovc:not(.arc) .ovo[data-bd="example"]');
+			ok(sent.slice(-1)[0] === 'example:active' && /Restored Example project/.test(await page.locator('#toasts').innerText()), `[${tag}] Undo restores it: ${sent}`);
+			// Restore from the Deleted section, and Unarchive from an archived card (with Undo back to archived)
+			await page.click('#ovGrid [data-brestore="zold"]'); await page.waitForFunction(() => !document.querySelector('#ovGrid [data-brestore="zold"]'));
+			ok(sent.slice(-1)[0] === 'zold:active' && !(await page.locator('#ovGrid .ovdel').count()) && (await page.locator('#ovGrid .ovsec').allInnerTexts()).join().indexOf('Deleted') < 0, `[${tag}] Restore: back with the active boards, the empty Deleted section is gone`);
+			await page.click('#ovGrid .ovc:has(.ovo[data-bd="zsecond"]) .ovf>summary'); await page.click('#ovGrid .ovf[open] [data-bact="unarchive"]');
+			await page.waitForFunction(() => /Unarchived Second board/.test(document.getElementById('toasts').innerText) && !document.querySelector('#ovGrid .ovc.arc'));
+			await page.click('#toasts button:has-text("Undo")'); await page.waitForSelector('#ovGrid .ovc.arc .ovo[data-bd="zsecond"]');
+			ok(sent.slice(-2).join() === 'zsecond:active,zsecond:archived', `[${tag}] Unarchive, then Undo archives it again: ${sent}`);
+			ST.zold = 'deleting'; await poll(); await page.waitForSelector('#ovGrid [data-brestore="zold"]');
+			await page.evaluate(() => document.getElementById('toasts').replaceChildren()); // the screenshots below show only their own toast
+
+			// inside a board: the board menu's items; Archive asks first, then the banner and no write controls; Unarchive from the banner
+			await page.click('#ovGrid .ovo[data-bd="example"]'); await page.waitForURL(/[?&]board=example/); await page.waitForSelector('#board .card', { state: 'attached' });
+			ok(await page.locator('#arcBan').isHidden(), `[${tag}] an active board has no archived banner`);
+			await page.click('#bsum'); await page.waitForSelector('#bbody [data-bact]');
+			ok((await page.locator('#bbody [data-bact]').allInnerTexts()).join() === 'Archive board…,Delete board…' && await page.locator('#bbody .bi.dz[data-bact="delete"]').count() === 1, `[${tag}] the board menu ends with Archive board… and Delete board… (danger)`);
+			await noOver('board menu'); await shot('board-menu');
+			await page.click('#bbody [data-bact="archive"]'); await page.waitForSelector('#drawer:not([hidden]) [data-bgo="archive"]');
+			ok(/Read-only and moved to Archived; unarchive any time/.test(await page.locator('#drawer .scrnote').innerText()) && (await page.locator('#drawer [data-bgo]').innerText()) === 'Archive board', `[${tag}] the archive confirm says what it does`);
+			await noOver('archive confirm'); await shot('archive-confirm');
+			await page.click('#drawer [data-bgo]'); await page.waitForSelector('#arcBan:not([hidden])');
+			const ro = await page.evaluate(() => ({ ban: document.getElementById('arcBan').innerText, cls: document.body.className, newBtn: getComputedStyle(document.getElementById('newBtn')).display, qa: [...document.querySelectorAll('.qa')].filter((d) => getComputedStyle(d).display !== 'none').length, mv: [...document.querySelectorAll('#board details.mv')].filter((d) => getComputedStyle(d).display !== 'none').length }));
+			ok(/Archived: read-only/.test(ro.ban) && /Unarchive/.test(ro.ban) && /no-write/.test(ro.cls) && /no-admin/.test(ro.cls) && ro.newBtn === 'none' && !ro.qa && !ro.mv && !/no-chat/.test(ro.cls) && sent.slice(-1)[0] === 'example:archived', `[${tag}] an archived board: the banner, no write controls (Ask AI stays): ${JSON.stringify(ro)}`);
+			await page.keyboard.press('n'); await page.waitForTimeout(100); ok(await page.locator('#drawer').isHidden(), `[${tag}] n opens no New ticket form on an archived board`);
+			await page.click('#bsum'); ok((await page.locator('#bbody [data-bact]').allInnerTexts()).join() === 'Unarchive board,Delete board…' && /archived, read-only/.test(await page.locator('#bbody [aria-current=true]').innerText()), `[${tag}] the board menu: Unarchive, and the open archived board stays listed`); await page.keyboard.press('Escape');
+			await noOver('archived board'); await shot('archived-banner');
+			await page.click('#arcBan [data-bact="unarchive"]'); await page.waitForSelector('#arcBan', { state: 'hidden' });
+			ok(!(await page.evaluate(() => document.body.classList.contains('no-write'))) && sent.slice(-1)[0] === 'example:active', `[${tag}] Unarchive from the banner gives the controls back`);
+			// deleting the open board: the overview (Back does not return to the deleted board), a toast with Undo
+			await page.click('#bsum'); await page.click('#bbody [data-bact="delete"]'); await page.waitForSelector('#drawer [data-bgo="delete"]'); await page.click('#drawer [data-bgo]');
+			await page.waitForSelector('#ovw:not([hidden])');
+			ok(/[?&]boards=all/.test(page.url()) && (await page.locator('#toasts').innerText()).includes('Deleted Example project: restore until ' + until) && await page.locator('#ovGrid [data-brestore="example"]').count() === 1, `[${tag}] deleting the open board leads to the overview, with Restore in reach: ${page.url()}`);
+			await page.click('#toasts button:has-text("Undo")'); await page.waitForSelector('#ovGrid .ovc:not(.arc) .ovo[data-bd="example"]');
+
+			// roles (sign-in on, stubbed /api/me): a board admin gets the items; a member gets no ⋯ and an archived board's banner without Unarchive
+			S.me = { users_on: true, user: 'dana', display: 'Dana', server_admin: false, can_create_boards: false, boards: { example: { role: 'admin', can: ['ticket.edit', 'chat', 'board.config', 'members', 'ticket.delete', 'board.archive', 'board.delete'] }, zsecond: { role: 'member', can: ['ticket.edit', 'chat'] } } };
+			await page.goto(base + '?boards=all'); await page.waitForSelector('#ovGrid .ovc.arc .ovo[data-bd="zsecond"]');
+			ok(await page.locator('#ovGrid .ovc:has(.ovo[data-bd="example"]) .ovf').count() === 1 && !(await page.locator('#ovGrid .ovc:has(.ovo[data-bd="zsecond"]) .ovf').count()) && !(await page.locator('#ovGrid .ovdel').count()), `[${tag}] a member gets no ⋯ on that board; deleting boards are not listed to them`);
+			await page.click('#ovGrid .ovo[data-bd="zsecond"]'); await page.waitForSelector('#arcBan:not([hidden])');
+			ok(!(await page.locator('#arcBan [data-bact]').count()) && await page.evaluate(() => document.body.classList.contains('no-write')), `[${tag}] a member inside an archived board: read-only, no Unarchive`);
+			await page.click('#bsum'); ok(!(await page.locator('#bbody [data-bact]').count()), `[${tag}] a member's board menu has no Archive / Delete`); await page.keyboard.press('Escape');
+			await noOver('member on an archived board');
+			ok(!errs.length, `[${tag}] browser errors:\n  ` + errs.join('\n  '));
+			await ctx.close();
+		}
+	}
 	await cleanup();
-	console.log(`UI smoke OK: board/graph/docs/map/drawer/filters/settings/agents/toast, overview + sign-in (UI-131) x 1400+390px (full flow light, quick pass dark), no errors, no overflow (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+	console.log(`UI smoke OK: board/graph/docs/map/drawer/filters/settings/agents/toast, overview + sign-in (UI-131), archive + delete boards (CORE-170) x 1400+390px (full flow light, quick pass dark), no errors, no overflow (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
 } catch (e) { await die(process.env.DEBUG ? e.stack : e.message + '\n  at ' + ((e.stack || '').match(/ui_smoke\.mjs:\d+/g) || ['?']).join(' <- ')); } // the test line(s), so a CI failure says where
