@@ -1,6 +1,8 @@
 """API-20: writing a repo doc (GET / PUT docs/<path> with a content-hash If-Match): inside the project only, .md / .txt only,
 never the tickets folder or .git, a stale sha = 409 with the current text, one of two parallel writes wins, line endings kept,
 a `doc` event logged, database boards refused, CSRF like every write."""
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -10,11 +12,12 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 from unblockd import cli
 from unblockd import knowledge as kn
 from unblockd.boards import Boards
-from unblockd.store import Conflict, Store, TicketError
+from unblockd.store import Conflict, NotFound, Store, TicketError
 
 
 def project(root: Path) -> Path:
@@ -194,7 +197,7 @@ class DocEdits(unittest.TestCase):
 		with self.assertRaisesRegex(Conflict, "changed since backend-1 proposed"):
 			kn.accept_doc_edit(self.s, eid, "omri")
 		self.assertEqual(self.guide.read_bytes(), b"# Guide\n\nSomeone else.\n")
-		kn.reject_doc_edit(self.s, eid, "omri", "redo it")
+		self.assertEqual(kn.reject_doc_edit(self.s, eid, "omri", "redo it"), {"edit": eid, "path": "docs/guide.md", "ticket": self.t, "rejected": True})
 		self.assertEqual(kn.edit_items(self.s), [])
 		self.assertIn("redo it", self.s.activity(limit=1)[0]["note"])
 
@@ -228,14 +231,79 @@ class DocEdits(unittest.TestCase):
 		self.propose("# A\n")
 		self.propose("# B\n")  # same worker, same doc: replaces its own
 		self.assertEqual([i["diff"].count("+# B") for i in kn.edit_items(self.s)], [1])
-		for n in range(kn.EDITS_PER_AGENT - 1):
+		for n in range(4):  # 1 waiting + 4 = the documented 5 per worker (docs/reference.md); a literal, so a changed cap fails here
 			self.propose("x\n", path=f"docs/n{n}.md")
-		with self.assertRaisesRegex(TicketError, "too many doc edits"):
+		with self.assertRaisesRegex(TicketError, r"^too many doc edits waiting for a person \(5 per worker, 50 per board\): put the change in a note \(add_note\) or ask_human$"):
 			self.propose("x\n", path="docs/one-more.md")
+		self.assertEqual(len(kn.edit_items(self.s)), 5)
+		self.assertFalse((self.root / "p" / "docs" / "one-more.md").exists())
 		new = [i for i in kn.edit_items(self.s) if i["path"] == "docs/n0.md"][0]
 		self.assertTrue(new["created"])
 		kn.accept_doc_edit(self.s, new["edit"], "omri")
 		self.assertEqual((self.root / "p" / "docs" / "n0.md").read_text(), "x\n")
+
+
+	def test_the_board_holds_at_most_50(self):  # documented: 50 per board; ten workers at their 5 each fill it
+		for w in range(1, 12):
+			t = self.t if w == 1 else self.s.create({"title": f"w{w}"}, prefix="T")["id"]
+			if w > 1:
+				self.s.claim(f"backend-{w}", t)
+			if w == 11:  # its first edit: only the board cap can refuse it
+				with self.assertRaisesRegex(TicketError, r"^too many doc edits waiting for a person \(5 per worker, 50 per board\)"):
+					kn.write_doc(self.s, "docs/w11.md", "x\n", by="backend-11", ticket=t)
+				break
+			for n in range(5):
+				kn.write_doc(self.s, f"docs/w{w}-{n}.md", "x\n", by=f"backend-{w}", ticket=t)
+		self.assertEqual(len(kn.edit_items(self.s)), 50)
+
+	def test_reason_is_kept_to_300_chars(self):
+		eid = kn.write_doc(self.s, "docs/guide.md", "# Guide\n\nTwo.\n", by="backend-1", ticket=self.t, reason="a" * 300 + "b" * 100)["proposal"]
+		self.assertEqual(kn.edit_items(self.s)[0]["reason"], "a" * 300)
+		self.assertEqual(self.s.activity(limit=1)[0]["note"], "edit docs/guide.md: " + "a" * 300)
+		kn.reject_doc_edit(self.s, eid, "omri", "c" * 300 + "d" * 50)
+		self.assertEqual(self.s.activity(limit=1)[0]["note"], "docs/guide.md proposed by backend-1: " + "c" * 300)
+
+	def test_needs_you_diff_is_cut_at_6000_chars(self):
+		self.propose("".join(f"line {n}\n" for n in range(2000)))  # its diff is ~16,000 chars
+		item = kn.edit_items(self.s)[0]
+		self.assertEqual((len(item["diff"]), item["diff_cut"]), (6000, True))
+		self.assertTrue(item["diff"].startswith("--- a/docs/guide.md\n+++ b/docs/guide.md\n"))
+		self.propose("# Guide\n\nTwo.\n")  # a small one is whole and not cut
+		item = kn.edit_items(self.s)[0]
+		self.assertEqual(item["diff_cut"], False)
+		self.assertTrue(item["diff"].endswith("-One.\n+Two.\n"))
+
+	def test_no_diff_above_100000_bytes_a_side(self):  # the edge: 100,000 bytes still gets a diff, 100,001 doesn't
+		self.propose("x" * 99_999 + "\n")
+		self.assertNotEqual(kn.edit_items(self.s)[0]["diff"], "")
+		self.propose("x" * 100_000 + "\n")
+		item = kn.edit_items(self.s)[0]
+		self.assertEqual((item["diff"], item["diff_cut"]), ("", True))
+
+	def test_proposing_the_text_the_doc_has_stores_nothing(self):
+		for text in ("# Guide\n\nOne.\n", "# Guide\n\nOne."):  # a browser drops the final newline: still the same doc
+			with self.subTest(text=text):
+				self.assertEqual(self.propose(text), {"path": "docs/guide.md", "sha": kn.doc_sha(b"# Guide\n\nOne.\n"), "unchanged": True})
+		self.assertEqual(kn.edit_items(self.s), [])
+		self.assertNotIn("doc_proposed", [e["event"] for e in self.s.activity(limit=20)])
+
+	def test_a_new_doc_needs_an_existing_folder(self):
+		with self.assertRaisesRegex(TicketError, r"^folder nope does not exist: docs are created in an existing folder$"):
+			self.propose("# New\n", path="nope/new.md")
+		self.assertEqual(kn.edit_items(self.s), [])
+		self.assertFalse((self.root / "p" / "nope").exists())
+		self.assertTrue(self.propose("# New\n", path="docs/new.md")["proposal"])  # the same file in a folder that exists is proposed
+
+	def test_accept_and_reject_need_a_name(self):
+		eid = self.propose()["proposal"]
+		for by in ("", "   ", None):
+			with self.subTest(by=by):
+				with self.assertRaisesRegex(TicketError, r"^accept needs `by`: who is accepting$"):
+					kn.accept_doc_edit(self.s, eid, by)
+				with self.assertRaisesRegex(TicketError, r"^reject needs `by`: who is rejecting$"):
+					kn.reject_doc_edit(self.s, eid, by)
+		self.assertEqual([i["edit"] for i in kn.edit_items(self.s)], [eid])  # still waiting
+		self.assertEqual(self.guide.read_bytes(), b"# Guide\n\nOne.\n")
 
 
 class WriteDocRest(unittest.TestCase):
@@ -289,8 +357,8 @@ class WriteDocRest(unittest.TestCase):
 		self.assertEqual([e["edit"] for e in self.r.doc_edits()["edits"]], [eid])
 		self.assertEqual(self.r.accept_doc_edit(eid, "dana")["ticket"], t)
 		self.assertEqual((self.root / "p" / "docs" / "guide.md").read_bytes(), b"# Guide\n\nW.\n")
-		with self.assertRaises(Exception):
-			self.r.reject_doc_edit(eid, "dana")  # gone
+		with self.assertRaisesRegex(NotFound, rf"^no doc edit '{eid}' waiting: it was accepted, rejected or replaced by a newer edit; refresh Needs you$"):
+			self.r.reject_doc_edit(eid, "dana")  # gone: 404, not any error
 
 	def test_csrf_and_status_codes(self):
 		e = self.put("docs/guide.md", b'{"text": "x"}', {"Content-Type": "text/plain"})
@@ -304,6 +372,113 @@ class WriteDocRest(unittest.TestCase):
 		req = urllib.request.Request(f"{self.base}/api/docs/docs/made.md", method="PUT", data=b'{"text": "# Made\\n"}', headers={"Content-Type": "application/json"})
 		with urllib.request.urlopen(req) as r:
 			self.assertEqual(r.status, 201)
+
+
+class _DocEditsCli:
+	"""AI-84 through the real CLI entry (cli.main), parsed from stdout: put-doc --by --ticket --reason, doc-edits (list, --accept,
+	--reject --reason). DocEditsCliLocal runs it on the folder; DocEditsCliRemote sends every command to a web server (UNBLOCKD_URL)
+	through Remote.write_doc / doc_edits / accept_doc_edit / reject_doc_edit."""
+	url = ""
+
+	def setUp(self):
+		self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+		self.root = Path(self.tmp.name)
+		self.dir = project(self.root)
+		(self.dir / "unblockd.json").write_text(json.dumps({"id": "p", "agents": [{"name": "backend"}]}), encoding="utf-8")
+		self.s = Store(self.dir)
+		self.t = self.s.create({"title": "guide"}, prefix="T")["id"]
+		self.s.claim("backend-1", self.t)
+		self.guide = self.root / "p" / "docs" / "guide.md"
+		self.new = self.root / "new.txt"
+		self.new.write_text("# Guide\n\nTwo.\n", encoding="utf-8")
+
+	def tearDown(self):
+		self.tmp.cleanup()
+
+	def cli(self, *args, stdin=None):
+		out = io.StringIO()
+		env = {"UNBLOCKD_URL": self.url, "UNBLOCKD_TOKEN": "", "UNBLOCKD_BOARD": ""}
+		with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(out), mock.patch("sys.stdin", io.StringIO(stdin or "")):
+			code = cli.main(["--dir", str(self.dir), *args])
+		return code, json.loads(out.getvalue())
+
+	def propose(self, reason="say two"):
+		sha = kn.doc_sha(self.guide.read_bytes())
+		if not self.url:  # a worker reads first: the read carries the sha it sends back (the local read; remote mode sends the same sha)
+			code, got = self.cli("doc", "docs/guide.md")
+			self.assertEqual((code, got["sha"]), (0, sha))
+		return self.cli("put-doc", "docs/guide.md", "--file", str(self.new), "--sha", sha, "--by", "backend-1", "--ticket", self.t, "--reason", reason)
+
+	def test_propose_list_accept(self):
+		one = kn.doc_sha(b"# Guide\n\nOne.\n")
+		code, got = self.propose()
+		self.assertEqual(code, 0)
+		self.assertRegex(got.get("proposal") or "", r"^[0-9a-f]{10}$")
+		eid = got["proposal"]
+		self.assertEqual(got, {"proposal": eid, "path": "docs/guide.md", "base_sha": one,
+		                       "note": "workers don't write repo docs: your edit of docs/guide.md waits in Needs you for a person to accept; carry on with the ticket"})
+		self.assertEqual(self.guide.read_bytes(), b"# Guide\n\nOne.\n")  # nothing written yet
+		code, got = self.cli("doc-edits")
+		self.assertEqual((code, list(got)), (0, ["edits"]))
+		self.assertEqual(len(got["edits"]), 1)
+		item = got["edits"][0]
+		self.assertEqual({k: item[k] for k in ("id", "kind", "edit", "path", "by", "reason", "created", "diff_cut")},
+		                 {"id": self.t, "kind": "doc_edit", "edit": eid, "path": "docs/guide.md", "by": "backend-1", "reason": "say two", "created": False, "diff_cut": False})
+		self.assertEqual(item["diff"], "--- a/docs/guide.md\n+++ b/docs/guide.md\n@@ -1,3 +1,3 @@\n # Guide\n \n-One.\n+Two.\n")
+		code, got = self.cli("doc-edits", "--accept", eid, "--by", "omri")
+		self.assertEqual((code, got), (0, {"path": "docs/guide.md", "sha": kn.doc_sha(b"# Guide\n\nTwo.\n"), "size": 14, "created": False, "stored": "repo",
+		                                   "edit": eid, "ticket": self.t}))
+		self.assertEqual(self.guide.read_bytes(), b"# Guide\n\nTwo.\n")
+		self.assertEqual([(e["event"], e["agent"]) for e in self.s.activity(limit=2)], [("doc_accepted", "omri"), ("doc", "omri")])
+		self.assertEqual(self.cli("doc-edits"), (0, {"edits": []}))
+
+	def test_reject_and_the_errors(self):
+		eid = self.propose()[1]["proposal"]
+		code, got = self.cli("doc-edits", "--reject", eid, "--by", "omri", "--reason", "not now")
+		self.assertEqual((code, got), (0, {"edit": eid, "path": "docs/guide.md", "ticket": self.t, "rejected": True}))
+		self.assertEqual(self.guide.read_bytes(), b"# Guide\n\nOne.\n")
+		ev = self.s.activity(limit=1)[0]
+		self.assertEqual((ev["event"], ev["agent"], ev["note"]), ("doc_rejected", "omri", "docs/guide.md proposed by backend-1: not now"))
+		self.assertEqual(self.cli("doc-edits"), (0, {"edits": []}))
+		self.assertEqual(self.cli("doc-edits", "--accept", eid, "--by", "omri"),
+		                 (1, {"error": f"no doc edit '{eid}' waiting: it was accepted, rejected or replaced by a newer edit; refresh Needs you", "code": "not_found"}))
+		eid = self.propose()[1]["proposal"]
+		code, got = self.cli("doc-edits", "--accept", eid, "--by", "backend-2")  # a worker never accepts
+		self.assertEqual((code, got["code"]), (1, "refused"))
+		self.assertRegex(got["error"], r"^accept is a human action, and 'backend-2' is a worker")
+		self.assertEqual(self.guide.read_bytes(), b"# Guide\n\nOne.\n")
+		code, got = self.cli("put-doc", "docs/guide.md", "--file", str(self.new), "--by", "backend-1")  # no --ticket
+		self.assertEqual((code, got["code"]), (1, "refused"))
+		self.assertIn("CLI --ticket ID", got["error"])
+		code, got = self.cli("put-doc", "docs/guide.md", "--file", str(self.new), "--sha", "0" * 64, "--by", "backend-1", "--ticket", self.t)
+		self.assertEqual((code, got["code"]), (1, "conflict"))
+
+	def test_a_person_writes_at_once_from_stdin(self):  # --by a non-worker: put-doc writes, no proposal
+		sha = kn.doc_sha(self.guide.read_bytes())
+		code, got = self.cli("put-doc", "docs/guide.md", "--file", "-", "--sha", sha, "--by", "omri", "--ticket", self.t, stdin="# Guide\n\nThree.\n")
+		self.assertEqual((code, got), (0, {"path": "docs/guide.md", "sha": kn.doc_sha(b"# Guide\n\nThree.\n"), "size": 16, "created": False, "stored": "repo"}))
+		self.assertEqual(self.guide.read_bytes(), b"# Guide\n\nThree.\n")
+		ev = self.s.activity(limit=1)[0]
+		self.assertEqual((ev["event"], ev["agent"], ev["ticket"]), ("doc", "omri", self.t))
+
+
+class DocEditsCliLocal(_DocEditsCli, unittest.TestCase):
+	pass
+
+
+class DocEditsCliRemote(_DocEditsCli, unittest.TestCase):
+	def setUp(self):
+		super().setUp()
+		from unblockd import web
+		web.BOARDS = Boards([self.tmp.name])
+		self.srv = ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
+		threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+		self.url = f"http://127.0.0.1:{self.srv.server_port}"
+
+	def tearDown(self):
+		self.srv.shutdown()
+		self.srv.server_close()
+		super().tearDown()
 
 
 if __name__ == "__main__":
