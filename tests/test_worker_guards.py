@@ -151,6 +151,17 @@ class LeanClaimTest(unittest.TestCase):
 		m.complete(r2["id"], "w", "done")
 		self.assertEqual(self.sent(m.claim_next("w", fresh=True)), {"POLICY.md": True, "STYLE.md": True, "rules": True})
 
+	def test_cli_claim_is_lean_too(self):  # the CLI printed done_when twice and every limit (43 KB claim on the real board)
+		import contextlib, io, os
+		from unblockd import cli
+		out = io.StringIO()
+		with mock.patch.dict(os.environ, {"UNBLOCKD_URL": ""}), contextlib.redirect_stdout(out):
+			self.assertEqual(cli.main(["--dir", os.environ["TICKETS_DIR"], "claim", "--agent", "w", "--id", "A-1"]), 0)
+		got = json.loads(out.getvalue())
+		self.assertEqual(got["done_when"], ["it works"])
+		self.assertNotIn("done_when", got["context"])
+		self.assertIn("board_info", got["context"]["rules"]["limits"])
+
 	def test_http_dedupes_only_inside_a_next_chain(self):
 		m = self.m  # DEDUPE False = the shared --http server
 		r1 = m.claim_next("w")

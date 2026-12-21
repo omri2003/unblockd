@@ -729,13 +729,17 @@ def capabilities(store, t: dict) -> dict:
 def with_context(store, t: dict | None) -> dict | None:
 	"""A freshly claimed ticket plus its context bundle: what a worker reads first. Anything without an id
 	(None, or claim_next's "nothing, and why" answer) passes through."""
-	if not (t and "id" in t):
-		return t
-	ctx = context(store, t["id"])
-	ctx.pop("done_when", None)  # the claim reply has it at top level: twice was ~300 chars a claim (guidelines stay: that copy is the fenced one)
-	if isinstance(ctx.get("rules", {}).get("limits"), dict):  # the same 1.4k on every claim; a refused write names the cap it broke (API-14)
+	return {**t, "context": lean(context(store, t["id"]))} if t and "id" in t else t
+
+
+def lean(ctx: dict) -> dict:
+	"""A claim's context, next to the ticket it came with (MCP and CLI claims, AI-113): done_when once (the claim has it at top level:
+	twice was ~300 chars a claim; guidelines stay, that copy is the fenced one) and the 1.4k of field limits as a pointer (a refused
+	write names each cap it broke, API-14)."""
+	ctx.pop("done_when", None)
+	if isinstance(ctx.get("rules", {}).get("limits"), dict):
 		ctx["rules"]["limits"] = "field caps: board_info().limits (a refused write names each cap it broke)"
-	return {**t, "context": ctx}
+	return ctx
 
 
 def fits_budget(store, tid: str, ctx: dict) -> int | None:
