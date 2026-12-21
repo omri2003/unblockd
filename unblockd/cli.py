@@ -615,7 +615,7 @@ def main(argv: list[str] | None = None) -> int:
 			                     "(in a git worktree, the main checkout's). To start a new board, create the folder first.")
 		s = Remote(url, sy.env("UNBLOCKD_TOKEN"), os.environ.get("UNBLOCKD_BOARD")) if url else \
 			st.Store(a.dir, [p for p in os.environ.get("UNBLOCKD_LEGACY", "").split(os.pathsep) if p])
-		ctx = (lambda tid: s.context(tid, ticket=False)) if url else lambda tid: kn.context(s, tid)  # a claim's: its reply holds body and notes
+		ctx = (lambda tid: kn.lean(s.context(tid, ticket=False))) if url else lambda tid: kn.lean(kn.context(s, tid))  # a claim's: its reply holds body, notes, done_when
 		ses = os.environ.get("UNBLOCKD_SESSION") or None  # CORE-88: the worker session's id; unset = no session check (one command per process)
 		with_ctx = lambda got: {**got, "context": ctx(got["id"])} if "id" in got else got  # no id = {ticket: null, reason, counts}
 		if a.cmd == "list":

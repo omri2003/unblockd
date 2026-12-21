@@ -101,7 +101,9 @@ def build(root: Path, rev: str = "HEAD", prefix: str | None = None) -> dict:
 		if path.lower().endswith(".md") and parts[3].isdigit() and int(parts[3]) >= MIN_MD and not VENDOR_RE.search("/" + path):
 			docs[path] = int(parts[3])
 	n, co, counted = {}, {}, 0
-	log = _git(root, "log", "-z", "--no-merges", "--name-only", "--format=%x01", f"-n{MAX_COMMITS}", rev)
+	# --no-renames: rename detection reads file contents; in a partial (blobless) clone that fetched blobs over the network and a
+	# 65k-file repo's log took over GIT_TIMEOUT (0.7 s without it, AI-114). A rename then counts both paths, which only makes it bigger.
+	log = _git(root, "log", "-z", "--no-merges", "--no-renames", "--name-only", "--format=%x01", f"-n{MAX_COMMITS}", rev)
 	for chunk in log.split("\x01"):
 		every = [f for f in chunk.removeprefix("\0").removeprefix("\n").split("\0") if f]  # full paths, verbatim (-z)
 		if not every or len(every) > MAX_COMMIT_FILES:

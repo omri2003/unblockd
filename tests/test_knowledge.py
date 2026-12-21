@@ -369,6 +369,16 @@ class KnowledgeTest(unittest.TestCase):
 			self.s.update("CMB-1", {"docs": ["../secret.md"]})  # refused at write time too
 		self.assertIn("outside the project", kn.expand(self.s, "../*.md")[0][2])  # reported, not raised
 
+	def test_binary_attachments_go_as_a_path_never_as_text(self):
+		png = b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4  # UI-80's PNG once arrived as 79k chars of escaped bytes
+		for name, data in (("shot.png", png), ("shot.bin", png), ("dump.dat", b"ab\0cd"), ("note.txt", b"plain text")):
+			self.s.backend.put_attachment("CMB-1", name, data)
+		got = {d["file"]: d for d in kn.context(self.s, "CMB-1")["docs"] if d.get("source") == "attached"}
+		self.assertEqual({n: d["sent"] for n, d in got.items()},
+		                 {"shot.png": "image", "shot.bin": "image", "dump.dat": "binary", "note.txt": "full"})
+		self.assertTrue(all("content" not in got[n] for n in ("shot.png", "shot.bin", "dump.dat")))
+		self.assertIn("plain text", got["note.txt"]["content"])
+
 	def test_attach_list_read_detach(self):
 		kn.attach(self.s, "CMB-1", "spec.md", "# Parry\nwindow 0.2 s")
 		self.assertEqual(self.s.get("CMB-1")["files"], ["spec.md"])
