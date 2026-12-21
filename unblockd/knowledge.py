@@ -48,6 +48,7 @@ _MD_TARGET = r"\(\s*(?:<([^<>\n]*)>|([^()\s]*))(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))
 _WIKI = r"!?\[\[([^\[\]\n]*)\]\]"
 LINK_RE = re.compile(r"\]" + _MD_TARGET + "|" + _WIKI + r"|^@(\S+)", re.M)
 FRONT_RE = re.compile(r"\A---[ \t]*\r?\n(?:.*\r?\n)*?---[ \t]*(?:\r?\n|\Z)")  # a leading --- block (YAML front matter)
+CODE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]*\1[`~]*[ \t]*\r?$|\Z)|(`+)(?!`)[^\n]*?(?<!`)\2(?!`)", re.M | re.S)  # a fence | `code`
 
 
 NO_REPO = "this board has no repo linked, so repo paths can't be read (attach the file to the ticket instead)"
@@ -452,13 +453,16 @@ def links_of(text: str, here: Path, base: Path, store=None) -> list[str]:
 def _link_targets(text: str, here: Path, base: Path) -> list[tuple[tuple[Path, ...], tuple[str, ...]]]:
 	"""Every local link / @import in a doc as (paths to try in order, names for the project-wide lookup): what _existing() resolves.
 	Pure text work, so graph() keeps it per file stamp (CORE-63); which files exist is checked on every call.
-	- [x](a.md), [x](<a b.md>), [x](a%20b.md): relative to the doc, then from the project root (Obsidian's "absolute path in vault").
+	- [x](a.md), [x](<a b.md>), [x](a%20b.md): relative to the doc only, as GitHub reads it (no root, no name lookup: [x](store.py)
+	  naming src/store.py would be an edge GitHub shows as broken; owner: never guess).
 	- [[a]], [[a#h|alias]], ![[a]]: from the project root, then relative to the doc; `a` with no extension is a.md (Obsidian's rule).
+	Links inside fenced code and `code spans` are examples, not links: blanked first, like front matter.
 	- @path (an import line): relative to the doc only, as Claude Code reads it.
-	A link that does not start with ./ or ../ (and is no import) also carries its names: _existing() looks them up project-wide when no path matched."""
+	A wikilink also carries its names: _existing() looks them up project-wide when no path matched."""
 	out = []
 	if m := FRONT_RE.match(text):  # front matter is never a link source (AI-67), not even an Obsidian property's [[link]]
 		text = text[m.end():]
+	text = CODE_RE.sub(" ", text)
 	for m in LINK_RE.finditer(text):
 		imp = m.group(4) is not None
 		got = (m.group(4), False) if imp else link_ref(m)
@@ -467,13 +471,12 @@ def _link_targets(text: str, here: Path, base: Path) -> list[tuple[tuple[Path, .
 		raw, wiki = got[0].replace("\\", "/"), got[1]
 		names = [raw + ".md", raw] if wiki and not raw.lower().endswith(".md") else [raw]  # [[a.b]] may be a.b.md or the file a.b
 		local = [here.parent / n for n in names]
-		top = [] if imp else [base / n.lstrip("/") for n in names]
+		top = [base / n.lstrip("/") for n in names] if wiki else []
 		try:
-			paths = tuple(p.resolve() for p in (top + local if wiki else local + top))
+			paths = tuple(p.resolve() for p in (top + local))
 		except (OSError, ValueError):
 			continue
-		rel = raw.startswith(("./", "../")) or raw in (".", "..")
-		out.append((paths, () if imp or rel else tuple(n.lstrip("/") for n in names)))
+		out.append((paths, tuple(n.lstrip("/") for n in names) if wiki else ()))  # ./x and ../x never match a name: _by_name wants "/" + name
 	return out
 
 
@@ -497,12 +500,12 @@ def _by_name(store, name: str) -> str | None:
 
 def _existing(targets: list, base: Path, store=None) -> list[str]:
 	"""The targets that exist inside the project, repo-relative, first-seen order: the first path of each that exists, else (store
-	given) one of its names found once in the whole project (_by_name). A link to a missing note, or to a name two files share, adds nothing."""
+	given) one of its names found once (wikilinks only) in the whole project (_by_name). A link to a missing note, or to a name two files share, adds nothing."""
 	out = []
 	for paths, names in targets:
-		rel = next((p.relative_to(base).as_posix() for p in paths if base in p.parents and p.exists()), None)
+		rel = next((p.relative_to(base).as_posix() for p in paths if base in p.parents and p.is_file()), None)
 		if rel is None and store is not None:
-			rel = next((h for n in names if (h := _by_name(store, n)) and (base / h).exists()), None)
+			rel = next((h for n in names if (h := _by_name(store, n)) and (base / h).is_file()), None)
 		if rel is not None and rel not in out:
 			out.append(rel)
 	return out

@@ -48,9 +48,25 @@ class WikiLinkTest(unittest.TestCase):
 		self.assertEqual(self.links("[r](../notes/Rate%20limits.md) [s](<../notes/Session tokens.md#Expiry> \"title\")"),
 		                 ["notes/Rate limits.md", "notes/Session tokens.md"])
 
-	def test_markdown_link_by_name_the_way_obsidian_writes_shortest_paths(self):  # an @import stays relative to the doc: no name lookup
+	def test_markdown_links_and_imports_never_look_up_by_name(self):  # owner: never guess; GitHub shows these as broken
+		(self.repo / "src").mkdir()
+		(self.repo / "src" / "store.py").write_text("x", encoding="utf-8")
 		(self.repo / "notes" / "only.md").write_text("o", encoding="utf-8")
-		self.assertEqual(self.links("[r](Rate%20limits.md)\n@only.md\n"), ["notes/Rate limits.md"])
+		self.assertEqual(self.links("[x](store.py) [r](Rate%20limits.md) [n](notes/only.md)\n@only.md\n[[Rate limits]]"), ["notes/Rate limits.md"])
+
+	def test_relative_wikilinks_never_look_up_by_name(self):  # ./ and ../ name a place: the file elsewhere is not it
+		self.assertEqual(self.links("[[./Rate limits]] [[../Rate limits]] [x](./Rate%20limits.md) [[Session tokens]]"), ["notes/Session tokens.md"])
+
+	def test_links_in_code_are_not_links(self):
+		body = ("```md\n[[Rate limits]]\n```\n"
+		        "~~~\n[r](../notes/Rate%20limits.md)\n~~~\n"
+		        "Write `[[Rate limits]]` or ``[s](<../notes/Rate limits.md>)``; see [[Session tokens]].\n")
+		self.assertEqual(self.links(body), ["notes/Session tokens.md"])
+		(self.repo / "docs" / "crlf.md").write_bytes(body.replace("\n", "\r\n").encode())  # a Windows checkout: the fence still closes
+		self.assertEqual(kn.read_doc(self.s, "docs/crlf.md")["links"], ["notes/Session tokens.md"])
+
+	def test_a_wikilink_to_a_folder_is_no_link(self):
+		self.assertEqual(self.links("[[docs]] [[notes]] ![[img]] [[Rate limits]]"), ["notes/Rate limits.md"])
 
 	def test_ambiguous_name_gives_no_link(self):
 		self.assertEqual(self.links("[[store]] and ![[store]] and [s](store.md) but [[Rate limits]]"), ["notes/Rate limits.md"])
