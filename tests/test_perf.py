@@ -45,13 +45,13 @@ BUDGETS = {
 	"/api/b/big/agents": (806, "537 / 533"),
 	"/api/b/big/activity": (53, "35 / 31"),
 	"/api/b/big/digest?since=7d": (815, "543 / -"),  # API-7, measured on its branch (Windows): one board read like tickets
-	"/api/b/big/knowledge": (914, "609 / not measured: CORE-67 board with lib/tool.py"),
+	"/api/b/big/knowledge": (951, "634 / -"),  # AI-116: + one unresolved [[wikilink]] per fixture doc, Windows py3.13 (was 609 / not measured: CORE-67 board with lib/tool.py)
 	"/api/b/big/files": (197, "124 / 131"),
 	"/api/b/big/tools": (50, "33 / 29"),
 	"/api/b/big/roadmap": (812, "541 / 537"),
 	"/api/b/big/overlaps": (50, "33 / -"),  # CORE-91: one runtime doc, no ticket read
 	"/api/b/big/architecture": (924, "577 / 616"),
-	"/api/b/big/doc?path=docs/guide.md": (60, "40 / 39"),
+	"/api/b/big/doc?path=docs/guide.md": (78, "52 / -"),  # AI-116: + one unresolved [[wikilink]] per fixture doc, Windows py3.13 (was 40 / 39)
 	"/api/b/big/docs/docs/guide.md": (56, "37 / -"),  # API-20: a doc to edit (text + sha); measured on Windows only
 	"/api/b/big/tickets": (812, "541 / 537"),
 	"/api/b/big/tickets?status=todo": (812, "541 / 537"),
@@ -59,12 +59,12 @@ BUDGETS = {
 	"/api/b/big/tickets?limit=20": (812, "541 / 537"),
 	"/api/b/big/tickets?touches=src/store/m1.py": (812, "541 / 537"),
 	"/api/b/big/tickets?component=store": (824, "549 / 548"),
-	"/api/b/big/docs?path=docs/guide.md&path=docs/api.md&path=docs/ui.md": (89, "54 / 59"),
+	"/api/b/big/docs?path=docs/guide.md&path=docs/api.md&path=docs/ui.md": (129, "86 / -"),  # AI-116: + one unresolved [[wikilink]] per fixture doc, Windows py3.13 (was 54 / 59)
 	"/api/b/big/tickets/API-7": (1574, "1049 / 1045"),
-	"/api/b/big/tickets/API-7/context": (887, "574 / 591"),
-	"/api/b/big/tickets/API-7/context?content=0": (896, "577 / 597"),
-	"/api/b/big/tickets/API-7/context?ticket=1": (854, "569 / -"),  # FB-7: body + notes from the same store.get (Windows py3.13 only)
-	"/api/b/big/tickets/API-7/context?brief=1": (858, "572 / -"),  # FB-7: no doc text, outlines re-read the sent docs (Windows py3.13 only)
+	"/api/b/big/tickets/API-7/context": (869, "579 / -"),  # AI-116: + one unresolved [[wikilink]] per fixture doc, Windows py3.13 (was 574 / 591)
+	"/api/b/big/tickets/API-7/context?content=0": (873, "582 / -"),  # AI-116: + one unresolved [[wikilink]] per fixture doc, Windows py3.13 (was 577 / 597)
+	"/api/b/big/tickets/API-7/context?ticket=1": (869, "579 / -"),  # AI-116: + one unresolved [[wikilink]] per fixture doc, Windows py3.13 (was 569 / -);  FB-7: body + notes from the same store.get (Windows py3.13 only)
+	"/api/b/big/tickets/API-7/context?brief=1": (873, "582 / -"),  # AI-116: + one unresolved [[wikilink]] per fixture doc, Windows py3.13 (was 572 / -);  FB-7: no doc text, outlines re-read the sent docs (Windows py3.13 only)
 	"/api/b/big/tickets/API-1/files/notes.txt": (51, "34 / 30"),
 	"/api/tickets": (66, "44 / 40"),  # the default board: "other", 5 tickets
 	"/": (2, "0 / 0"),
@@ -166,7 +166,7 @@ def make_project(root: Path) -> Path:
 	}
 	write(tdir / "unblockd.json", json.dumps(cfg))
 	for name in ("guide", "perf", "ui", "api", *(f"topic{i}" for i in range(10))):
-		write(proj / "docs" / f"{name}.md", f"# {name}\n\nSee [the guide](guide.md).\n\n## Part\n\nText.\n")
+		write(proj / "docs" / f"{name}.md", f"# {name}\n\nSee [the guide](guide.md) and [[No such note]].\n\n## Part\n\nText.\n")  # AI-116: a wikilink that resolves nowhere
 	arch = {"store": ("src/store/**", ["web"]), "web": ("src/web/**", ["store", "ui"]), "ui": ("src/ui/**", ["web"]), "cli": ("src/cli/**", ["store"])}
 	for key, (paths, links) in arch.items():
 		conn = "".join(f"- [{t}]({t}.md) — {key} calls {t}\n" for t in links)

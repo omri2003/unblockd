@@ -20,6 +20,7 @@ import re
 import stat
 import string
 import time
+import urllib.parse
 from pathlib import Path
 
 from . import media
@@ -41,7 +42,13 @@ if not REFERENCE.is_file():
 	REFERENCE = Path(__file__).resolve().parent.parent / "docs" / "reference.md"  # a checkout
 
 
-LINK_RE = re.compile(r"\]\(([^)\s#]+)(?:#[^)]*)?\)|^@(\S+)", re.M)
+# Links, the way Obsidian and GitHub write them (AI-116). Groups: 1 = <target with spaces>, 2 = bare target (%20 for a space), both
+# with an optional "title"; 3 = the inside of [[note#heading|alias]] / ![[embed]]. LINK_RE (a doc's links) adds 4 = an @import line.
+_MD_TARGET = r"\(\s*(?:<([^<>\n]*)>|([^()\s]*))(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)"
+_WIKI = r"!?\[\[([^\[\]\n]*)\]\]"
+LINK_RE = re.compile(r"\]" + _MD_TARGET + "|" + _WIKI + r"|^@(\S+)", re.M)
+FRONT_RE = re.compile(r"\A---[ \t]*\r?\n(?:.*\r?\n)*?---[ \t]*(?:\r?\n|\Z)")  # a leading --- block (YAML front matter)
+CODE_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?(?:^[ \t]*\1[`~]*[ \t]*\r?$|\Z)|(`+)(?!`)[^\n]*?(?<!`)\2(?!`)", re.M | re.S)  # a fence | `code`
 
 
 NO_REPO = "this board has no repo linked, so repo paths can't be read (attach the file to the ticket instead)"
@@ -421,32 +428,86 @@ def expand(store, entry: str, base: Path | None = None) -> list[tuple[str, Path 
 	return [(p.relative_to(base).as_posix(), p, None)]
 
 
-def links_of(text: str, here: Path, base: Path) -> list[str]:
-	"""Repo-relative targets of markdown links / @imports in a doc that exist in the project."""
-	return _existing(_link_targets(text, here), base)
+def link_ref(m: re.Match) -> tuple[str, bool] | None:
+	"""(target, wiki) of one LINK_RE / ARCH_LINK match: the path a link names, with #heading, |alias and "title" dropped and %20
+	decoded (markdown links only: Obsidian writes [[names]] as they are). None = nothing local (empty, #heading in the same doc, a URL)."""
+	if m.group(3) is not None:
+		raw, wiki = m.group(3).split("|")[0].rstrip("\\"), True  # [[a\|b]] = a table cell's escaped pipe
+	else:
+		raw, wiki = m.group(1) if m.group(1) is not None else m.group(2), False
+	raw = (raw or "").partition("#")[0]
+	if not wiki:
+		raw = urllib.parse.unquote(raw)
+	raw = raw.strip()
+	if not raw or "://" in raw or raw.lower().startswith("mailto:"):
+		return None
+	return raw, wiki
 
 
-def _link_targets(text: str, here: Path) -> list[Path]:
-	"""Every local markdown link / @import in a doc, resolved: what links_of() checks. graph() keeps it per file stamp (CORE-63)."""
+def links_of(text: str, here: Path, base: Path, store=None) -> list[str]:
+	"""Repo-relative targets of the links / @imports in a doc that exist in the project. store = resolve a bare name the Obsidian way
+	(see _existing); without it only exact paths count."""
+	return _existing(_link_targets(text, here, base), base, store)
+
+
+def _link_targets(text: str, here: Path, base: Path) -> list[tuple[tuple[Path, ...], tuple[str, ...]]]:
+	"""Every local link / @import in a doc as (paths to try in order, names for the project-wide lookup): what _existing() resolves.
+	Pure text work, so graph() keeps it per file stamp (CORE-63); which files exist is checked on every call.
+	- [x](a.md), [x](<a b.md>), [x](a%20b.md): relative to the doc only, as GitHub reads it (no root, no name lookup: [x](store.py)
+	  naming src/store.py would be an edge GitHub shows as broken; owner: never guess).
+	- [[a]], [[a#h|alias]], ![[a]]: from the project root, then relative to the doc; `a` with no extension is a.md (Obsidian's rule).
+	Links inside fenced code and `code spans` are examples, not links: blanked first, like front matter.
+	- @path (an import line): relative to the doc only, as Claude Code reads it.
+	A wikilink also carries its names: _existing() looks them up project-wide when no path matched."""
 	out = []
+	if m := FRONT_RE.match(text):  # front matter is never a link source (AI-67), not even an Obsidian property's [[link]]
+		text = text[m.end():]
+	text = CODE_RE.sub(" ", text)
 	for m in LINK_RE.finditer(text):
-		target = m.group(1) or m.group(2)
-		if not target or "://" in target or target.startswith("mailto:"):
+		imp = m.group(4) is not None
+		got = (m.group(4), False) if imp else link_ref(m)
+		if got is None or "://" in got[0]:
 			continue
+		raw, wiki = got[0].replace("\\", "/"), got[1]
+		names = [raw + ".md", raw] if wiki and not raw.lower().endswith(".md") else [raw]  # [[a.b]] may be a.b.md or the file a.b
+		local = [here.parent / n for n in names]
+		top = [base / n.lstrip("/") for n in names] if wiki else []
 		try:
-			out.append((here.parent / target).resolve())
+			paths = tuple(p.resolve() for p in (top + local))
 		except (OSError, ValueError):
 			continue
+		out.append((paths, tuple(n.lstrip("/") for n in names) if wiki else ()))  # ./x and ../x never match a name: _by_name wants "/" + name
 	return out
 
 
-def _existing(targets: list[Path], base: Path) -> list[str]:
+def _by_name(store, name: str) -> str | None:
+	"""Obsidian's last step: the one project file whose path ends with `name` (`Rate limits.md`, `arch/store.md`), compared without case.
+	Two or more = ambiguous: None, never a guess. Read from repo_index() (one walk per REPO_TTL, never per call); a capped index
+	(LIST_MAX) may miss the second file, so it resolves nothing."""
+	idx = repo_index(store, docs_only=True)
+	if not idx or idx["truncated"]:
+		return None
+	low = idx.get("lower")
+	if low is None:  # built once per index: {lower-case file name: [paths]}
+		low = {}
+		for n, ps in idx["names"].items():
+			low.setdefault(n.lower(), []).extend(ps)
+		idx["lower"] = low
+	want = name.lower()
+	hits = [p for p in low.get(want.rsplit("/", 1)[-1], ()) if p.lower() == want or p.lower().endswith("/" + want)]
+	return hits[0] if len(hits) == 1 else None
+
+
+def _existing(targets: list, base: Path, store=None) -> list[str]:
+	"""The targets that exist inside the project, repo-relative, first-seen order: the first path of each that exists, else (store
+	given) one of its names found once (wikilinks only) in the whole project (_by_name). A link to a missing note, or to a name two files share, adds nothing."""
 	out = []
-	for p in targets:
-		if p.exists() and (base in p.parents):
-			rel = p.relative_to(base).as_posix()
-			if rel not in out:
-				out.append(rel)
+	for paths, names in targets:
+		rel = next((p.relative_to(base).as_posix() for p in paths if base in p.parents and p.is_file()), None)
+		if rel is None and store is not None:
+			rel = next((h for n in names if (h := _by_name(store, n)) and (base / h).is_file()), None)
+		if rel is not None and rel not in out:
+			out.append(rel)
 	return out
 
 
@@ -517,8 +578,8 @@ def read_doc(store, path: str) -> dict:
 	rel = p.relative_to(base).as_posix()
 	if anchor:  # one section + the outline, like context() sends it
 		part, outline = section(text, anchor, rel)
-		return {"path": f"{rel}#{anchor}", "content": part, "outline": outline, "links": links_of(part, p, base), **({"warning": bad} if bad else {})}
-	return {"path": rel, "content": text, "sha": doc_sha(p.read_bytes()), "links": links_of(text, p, base), **({"warning": bad} if bad else {})}  # sha: write_doc's expected
+		return {"path": f"{rel}#{anchor}", "content": part, "outline": outline, "links": links_of(part, p, base, store), **({"warning": bad} if bad else {})}
+	return {"path": rel, "content": text, "sha": doc_sha(p.read_bytes()), "links": links_of(text, p, base, store), **({"warning": bad} if bad else {})}  # sha: write_doc's expected
 
 
 DOC_EXT = {".md", ".txt"}  # what write_doc writes (API-20): docs, never code or config
@@ -1006,7 +1067,7 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True, wit
 					else:
 						spans[len(docs)] = (p, 0, None)
 					if text is not None:
-						item["links"] = links_of(text, p, base)
+						item["links"] = links_of(text, p, base, store)
 					if bad:
 						item["warning"] = bad
 			docs.append(item)
@@ -1162,7 +1223,7 @@ def dedupe_contexts(ctxs: list[dict]) -> list[dict]:
 
 # --- architecture: one markdown note per component, its Connections section = the edges ---
 HEAD_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
-ARCH_LINK = re.compile(r"\[[^\]]*\]\(([^)\s#]*)(?:#[^)]*)?\)|\[\[([^\]|#]*)[^\]]*\]\]")  # [x](file.md) | [[name]]
+ARCH_LINK = re.compile(r"!?\[[^\]\n]*\]" + _MD_TARGET + "|" + _WIKI)  # [x](file.md) | [[name]]: the same link forms as a doc's (link_ref, AI-116)
 ARCH_SUMMARY = 1000  # chars of summary kept (and the most a write accepts)
 KEY_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")  # a component key = the note's file stem
 TITLE_MAX, CONTRACT_MAX, PATHS_MAX = 80, 500, 20
@@ -1211,10 +1272,10 @@ def _scan(text: str, stem: str, resolve) -> dict:
 			continue
 		text_, targets, broken = " ".join(ARCH_LINK.sub("", l).split()).lstrip("-*+–—: \t"), [], []
 		for m in ARCH_LINK.finditer(l):
-			raw = m.group(1) or m.group(2)
-			if not raw or "://" in raw or raw.startswith("mailto:"):
+			if (got := link_ref(m)) is None:
 				continue
-			to = resolve(raw, m.group(1) is None)
+			raw, wiki = got
+			to = resolve(raw, wiki)
 			if to is None:
 				broken.append(raw)
 			elif to != stem and to not in targets:
@@ -1235,7 +1296,7 @@ def _notes(store) -> tuple[Path, dict[str, Path], callable]:
 	d = _inside(root(store), store.config.get("architecture") or None)
 	notes = {p.stem: p for p in sorted(d.glob("*.md"))} if d.is_dir() else {}
 	by_path = {p.resolve(): k for k, p in notes.items()}
-	return d, notes, lambda key: lambda raw, wiki: by_path.get(((d / f"{raw.strip()}.md") if wiki else (notes[key].parent / raw)).resolve())
+	return d, notes, lambda key: lambda raw, wiki: by_path.get(((d / (raw if raw.lower().endswith(".md") else f"{raw}.md")) if wiki else (notes[key].parent / raw)).resolve())
 
 
 def _read(p: Path) -> str:
@@ -1995,8 +2056,8 @@ def graph(store) -> dict:
 					size = len(text)
 				if len(_INFO) > 20000:
 					_INFO.clear()
-				hit = _INFO[key] = (st, size, None if text is None else _link_targets(text, p))
-			finfo[rel] = (hit[1], None if hit[2] is None else _existing(hit[2], base))  # a link target that appears or goes shows at once
+				hit = _INFO[key] = (st, size, None if text is None else _link_targets(text, p, base))
+			finfo[rel] = (hit[1], None if hit[2] is None else _existing(hit[2], base, store))  # a link target that appears or goes shows at once
 		return finfo[rel]
 
 	def note(rel, p, err, via):  # one doc's node: size, error, the broadest way it is read
