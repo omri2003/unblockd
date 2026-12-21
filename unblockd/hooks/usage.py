@@ -24,6 +24,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -120,33 +121,68 @@ def _segments(cmd: str) -> list[str]:
 	return out
 
 
-def _cmd_docs(cmd: str) -> list[str]:
-	"""Doc paths named in the segments of a shell command that print or search a file (READ_CMD: cat, sed -n, head, grep,
-	Get-Content ...), after dropping heredoc / here-string bodies (a script's own text). An edit (`sed -i`), a commit message or
-	an echo is no read. Commands over CMD_MAX chars give nothing."""
+_CD = re.compile(r"""^\s*(?:cd|set-location|sl|pushd)\s+(?:-\w+\s+)?(['"]?)([^'";|&\n]+?)\1\s*$""", re.I)
+
+
+def _cmd_docs(cmd: str, cwd: str | None = None) -> list[tuple[str, str | None]]:
+	"""(doc path, folder it is relative to) for each doc named in the segments of a shell command that print or search a file
+	(READ_CMD: cat, sed -n, head, grep, Get-Content ...), after dropping heredoc / here-string bodies (a script's own text). The
+	folder is `cwd` moved by each `cd` before that segment (None when unknown). An edit (`sed -i`), a commit message or an echo is
+	no read. Commands over CMD_MAX chars give nothing."""
 	if len(cmd) > CMD_MAX:
 		return []
-	cmd = _HEREDOC.sub(" ", cmd)
-	return [x for seg in _segments(cmd) if READ_CMD.match(seg) for x in DOC_IN_CMD.findall(seg)]
+	out, here = [], cwd
+	for seg in _segments(_HEREDOC.sub(" ", cmd)):
+		if m := _CD.match(seg):
+			to = _bash_path(m.group(2).strip())
+			here = to if to.startswith("/") or _DRIVE.match(to) else ((Path(_bash_path(here)) / to).as_posix() if here else None)
+		elif READ_CMD.match(seg):
+			out += [(x, here) for x in DOC_IN_CMD.findall(seg)]
+	return out
 
 
-def _rel(p, root: Path) -> str | None:
-	"""A doc path as the project names it (repo-relative, forward slashes), or None: not .md / .txt, outside root, a network
-	path, or one the store would refuse (store.opened_path: `..`, `:`, a quote the CLI's JSON cannot carry)."""
+def _bash_path(p: str) -> str:
+	"""Git Bash / MSYS spelling of a Windows path (/c/Users/x) as Windows spells it (C:/Users/x); others unchanged."""
+	p = p.replace("\\", "/")
+	return f"{p[1].upper()}:/{p[3:]}" if os.name == "nt" and re.match(r"^/[A-Za-z](?:/|$)", p) else p
+
+
+def _worktrees(root: Path) -> list[Path]:
+	"""root and every other checkout of the same repo (git worktree list), deepest first so a worktree inside the main checkout
+	(.claude/worktrees/x) wins over it. Only root when git is missing or fails."""
+	out = [root]
+	try:
+		r = subprocess.run(["git", "-C", str(root), "worktree", "list", "--porcelain"], capture_output=True, text=True, timeout=5)
+		out += [Path(ln[9:].strip()).resolve() for ln in r.stdout.splitlines() if ln.startswith("worktree ")]
+	except (OSError, subprocess.SubprocessError, ValueError):
+		pass
+	return sorted(dict.fromkeys(out), key=lambda d: -len(d.parts))
+
+
+def _rel(p, roots, base: str | None = None) -> str | None:
+	"""A doc path as the project names it (repo-relative, forward slashes), or None: not .md / .txt, not a file in any of `roots`
+	(the repo's checkouts, or one root), a network path, or one the store would refuse (store.opened_path: `..`, `:`, a quote the
+	CLI's JSON cannot carry). A relative path is taken from `base` (the call's folder) when known, else from the repo root."""
 	from ..store import TicketError, opened_path
+	roots = [Path(roots)] if isinstance(roots, (str, Path)) else roots
 	if not isinstance(p, str) or not p.strip() or len(p) > 1000:
 		return None
-	p = p.strip().replace("\\", "/").partition("#")[0]
+	p = _bash_path(p.strip()).partition("#")[0]
 	if not p.lower().endswith(DOC_EXT) or p.startswith("//") or "'" in p:
 		return None
-	if p.startswith("/") or _DRIVE.match(p):
-		try:
-			p = Path(p).resolve().relative_to(root).as_posix()
-		except (ValueError, OSError):
-			return None
+	if not (p.startswith("/") or _DRIVE.match(p)) and base:
+		p = (Path(_bash_path(base)) / p).as_posix()
 	try:
-		return opened_path(p)
-	except TicketError:
+		if p.startswith("/") or _DRIVE.match(p):
+			full = Path(p).resolve()
+			r = next((r for r in roots if full.is_relative_to(r)), None)
+			if r is None:
+				return None
+			p, found = full.relative_to(r).as_posix(), full.is_file()
+		else:
+			found = any((r / p).is_file() for r in roots)
+		return opened_path(p) if found else None
+	except (TicketError, OSError, ValueError):
 		return None
 
 
@@ -154,15 +190,16 @@ def _covered(p: str, skip) -> bool:
 	return any(p == s or p.startswith(s.rstrip("/") + "/") for s in skip)
 
 
-def opened(path, since: str | None, until: str | None, root, skip=()) -> dict:
+def opened(path, since: str | None, until: str | None, root, skip=(), roots=None) -> dict:
 	"""The docs (.md, .txt) the transcript's tool calls in [since, until] read: {opened: Read / Grep / unblockd read_doc paths,
 	opened_bash: doc paths a Bash or PowerShell command names (lower confidence)}, repo-relative to `root`, first read first, at most
-	OPENED_MAX each and OPENED_CHARS in all (store.py), every path one the store accepts. Left out: paths that are not a file in
-	`root` now, docs the window edits or writes with a tool, and `skip` (the ticket's touches and the complete's files): those are
+	OPENED_MAX each and OPENED_CHARS in all (store.py), every path one the store accepts. A read in any checkout of the repo
+	(`roots`, default: git worktree list from root) counts under its repo-relative path. Left out: paths that are not a file now, docs the window edits or writes with a tool, and `skip` (the ticket's touches and the complete's files): those are
 	the work itself, not something read to do it. Shell commands count only in their reading segments (_cmd_docs). Empty lists are
-	left out."""
+	left out. opened_cut = True when a cap left a doc out."""
 	from ..store import OPENED_CHARS, OPENED_MAX  # here: summarize() needs no store
 	root = Path(root).resolve()
+	roots = _worktrees(root) if roots is None else [Path(r).resolve() for r in roots]
 	lo, hi = (_ts(since) if since else None), (_ts(until) if until else None)
 	got, bash, edited, ids = [], [], set(), set()
 	with open(path, encoding="utf-8", errors="replace") as f:
@@ -185,21 +222,24 @@ def opened(path, since: str | None, until: str | None, root, skip=()) -> dict:
 				if (bid := str(b.get("id"))) in ids:
 					continue
 				ids.add(bid)  # one call is repeated over entries: count it once
-				name, a = str(b.get("name") or ""), b["input"]
+				name, a, here = str(b.get("name") or ""), b["input"], e.get("cwd") if isinstance(e.get("cwd"), str) else None
 				if name in READ_TOOLS:
-					got.append(_rel(a.get("file_path") or a.get("path"), root))
+					got.append(_rel(a.get("file_path") or a.get("path"), roots, here))
 				elif name.endswith("__read_doc") and "unblockd" in name:
 					more = a.get("paths") if isinstance(a.get("paths"), list) else []
-					got += [_rel(x, root) for x in [a.get("path"), *more]]
+					got += [_rel(x, roots) for x in [a.get("path"), *more]]  # read_doc paths are repo-relative already
 				elif name in EDIT_TOOLS:
-					edited.add(_rel(a.get("file_path") or a.get("notebook_path"), root))
+					edited.add(_rel(a.get("file_path") or a.get("notebook_path"), roots, here))
 				elif name in ("Bash", "PowerShell") and isinstance(a.get("command"), str):
-					bash += [_rel(x, root) for x in _cmd_docs(a["command"])]
+					bash += [_rel(x, roots, d) for x, d in _cmd_docs(a["command"], here)]
 	out, chars = {}, 0
 	for key, xs, other in (("opened", got, set()), ("opened_bash", bash, set(got))):
 		keep = []
 		for x in dict.fromkeys(x for x in xs if x):
-			if not (root / x).is_file() or x in edited or x in other or _covered(x, skip) or len(keep) >= OPENED_MAX or chars + len(x) > OPENED_CHARS:
+			if x in edited or x in other or _covered(x, skip):
+				continue
+			if len(keep) >= OPENED_MAX or chars + len(x) > OPENED_CHARS:
+				out["opened_cut"] = True
 				continue
 			keep.append(x)
 			chars += len(x)

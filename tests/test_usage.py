@@ -163,11 +163,12 @@ class Opened(unittest.TestCase):
 	def test_caps(self):
 		with mock.patch("unblockd.store.OPENED_MAX", 1):
 			got = hu.opened(self.path, "2026-11-01T10:00:00Z", None, self.root, ["docs/touched/"])
-		self.assertEqual(got, {"opened": ["docs/reference.md"], "opened_bash": ["README.md"]})
+		self.assertEqual(got, {"opened": ["docs/reference.md"], "opened_bash": ["README.md"], "opened_cut": True})
 		self.assertEqual(hu.opened(self.path, "2026-11-02T00:00:00Z", None, self.root), {})
 
 	def test_shell_counts_only_reading_segments(self):
-		cmd = hu._cmd_docs
+		def cmd(c):
+			return [x for x, _ in hu._cmd_docs(c)]
 		self.assertEqual(cmd('grep -n "a\\|b" docs/x.md | head'), ["docs/x.md"])  # a quoted \| does not split the grep
 		self.assertEqual(cmd("sed -i s/a/b/ docs/x.md && sed -n 1,5p docs/y.md"), ["docs/y.md"])  # an edit is no read
 		for none in ("git -C d add docs/x.md", "git --no-pager commit -m x docs/x.md", "GIT_PAGER= git add docs/x.md",
@@ -181,6 +182,46 @@ class Opened(unittest.TestCase):
 		hu.DOC_IN_CMD.findall("a" * 19_000)
 		self.assertLess(time.perf_counter() - t, 2)
 
+	def test_reads_in_another_checkout_after_cd_or_bash_paths_count(self):
+		"""AI-109: a linked worktree, the entry's cwd, a cd before the read, a Git Bash /c/ path."""
+		other = tempfile.TemporaryDirectory()
+		self.addCleanup(other.cleanup)
+		wt = Path(other.name).resolve()  # another checkout of the same repo, outside this one
+		for d in (self.root, wt):
+			(d / "docs" / "sub").mkdir(parents=True, exist_ok=True)
+		(wt / "docs" / "branch-only.md").write_text("x", encoding="utf-8")
+		(self.root / "docs" / "sub" / "deep.md").write_text("x", encoding="utf-8")
+		roots = sorted([self.root, wt], key=lambda d: -len(d.parts))
+		self.assertEqual(hu._rel(str(wt / "docs" / "branch-only.md"), roots), "docs/branch-only.md")
+		self.assertEqual(hu._rel("deep.md", roots, str(self.root / "docs" / "sub")), "docs/sub/deep.md")
+		self.assertIsNone(hu._rel("docs/branch-only.md", roots, str(self.root.parent)))  # cwd outside every checkout
+		got = hu._cmd_docs("cd docs && cd sub && cat deep.md; cd /tmp && cat x.md", str(self.root))
+		self.assertEqual(hu._rel(*got[0][:1], roots, got[0][1]), "docs/sub/deep.md")
+		self.assertEqual(got[1], ("x.md", "/tmp"))
+		if os.name == "nt":
+			drive, rest = str(self.root.as_posix()).split(":", 1)
+			self.assertEqual(hu._rel(f"/{drive.lower()}{rest}/docs/sub/deep.md", roots), "docs/sub/deep.md")
+		line = tool("2026-11-01T10:05:00Z", "w1", "Bash", {"command": "cat docs/branch-only.md"})
+		line["cwd"] = str(wt)
+		self.path.write_text(json.dumps(line) + "\n", encoding="utf-8")
+		self.assertEqual(hu.opened(self.path, None, None, self.root, roots=roots), {"opened_bash": ["docs/branch-only.md"]})
+		with mock.patch("unblockd.store.OPENED_MAX", 0):  # the caps cut: said, so a short list is not read as "needed few"
+			self.assertEqual(hu.opened(self.path, None, None, self.root, roots=roots), {"opened_cut": True})
+		self.assertEqual(hu.opened(self.path, None, None, self.root, roots=[self.root]), {})  # one root only: not seen
+
+	def test_worktrees_from_git(self):
+		import subprocess
+		r = self.root / "repo"
+		r.mkdir()
+		if subprocess.run(["git", "init", "-q", str(r)], capture_output=True).returncode:
+			self.skipTest("no git")
+		subprocess.run(["git", "-C", str(r), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+		subprocess.run(["git", "-C", str(r), "worktree", "add", "-q", str(r / ".claude" / "worktrees" / "w")], check=True, capture_output=True)
+		got = hu._worktrees(r.resolve())
+		self.assertEqual(got[0], (r / ".claude" / "worktrees" / "w").resolve())  # the deeper one first
+		self.assertIn(r.resolve(), got)
+		self.assertEqual(hu._worktrees(self.root / "nowhere"), [self.root / "nowhere"])
+
 	def test_never_a_path_the_store_refuses(self):
 		for bad in ("C:docs/a.md", "HEAD:docs/a.md", "docs/it's.md", "//server/share/a.md", "../a.md"):
 			self.assertIsNone(hu._rel(bad, self.root), bad)
@@ -190,7 +231,7 @@ class Opened(unittest.TestCase):
 	def test_chars_cap_holds_across_both_lists(self):
 		with mock.patch("unblockd.store.OPENED_CHARS", len("docs/reference.md") + len("README.md")):
 			got = hu.opened(self.path, "2026-11-01T10:00:00Z", None, self.root, ["docs/touched/"])
-		self.assertEqual(got, {"opened": ["docs/reference.md", "AGENTS.md"]})  # docs/arch/web.md is too long; the shorter one after it fits
+		self.assertEqual(got, {"opened": ["docs/reference.md", "AGENTS.md"], "opened_cut": True})  # docs/arch/web.md is too long; the shorter one after it fits
 
 	def test_root_falls_back_to_cwd(self):
 		self.assertEqual(hu._root(str(self.root / "docs")), self.root / "docs")  # no .git anywhere up to the temp root
@@ -215,6 +256,8 @@ class Opened(unittest.TestCase):
 		s = Store(self.root / "tickets")
 		tid = s.create({"title": "x"}, prefix="A")["id"]
 		s.claim("w-1", tid=tid)
+		with self.assertRaisesRegex(TicketError, "opened_cut must be true or false"):
+			s.complete(tid, "w-1", "done", usage={**U, "opened_cut": "yes"})
 		for bad, msg in ((["/etc/x.md"], "repo-relative"), (["C:/x.md"], "repo-relative"), (["a/../b.md"], "repo-relative"),
 		                 ("a.md", "list of up to"), ([1], "list of up to"), (["a.md"] * 31, "list of up to"),
 		                 ({"opened": ["x" * 2000 + ".md"], "opened_bash": ["y" * 1500 + ".md"]}, "3000")):

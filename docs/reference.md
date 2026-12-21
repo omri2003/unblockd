@@ -224,7 +224,7 @@ complete(id, agent, summary)   or   release(id, agent, reason)
   orphaned, or work on a branch) whose touches meet one of them. Never refused. `files` alone is not checked. A claim reply carries
   `overlapping` [{id, title, agent (live claim's, or null), files, branch}] = the other doing tickets whose touches meet the claimed
   one's (with no live claim in the way, or on another branch, the claim is allowed; this says who else is in those files).
-- **Token usage** (AI-65): `complete(..., usage={input, output, cache_read?, cache_write?, model?, source, from?, to?, opened?, opened_bash?})` (MCP arg, CLI
+- **Token usage** (AI-65): `complete(..., usage={input, output, cache_read?, cache_write?, model?, source, from?, to?, opened?, opened_bash?, opened_cut?})` (MCP arg, CLI
   `--usage '<json>'`, REST body key, `Remote.complete(usage=)`) stores token counters as `result.usage`, written only by that
   complete (heartbeats never touch the ticket file). Counters are whole numbers >= 0 (`input` and `output` required; `cache_read` /
   `cache_write` = prompt-cache reads and writes, kept apart because a cache read costs about a tenth of fresh input), `source` says who
@@ -258,8 +258,10 @@ complete(id, agent, summary)   or   release(id, agent, reason)
   one file, unblockd `read_doc`), and `opened_bash`, doc paths in the parts of a Bash or PowerShell command that print or search a
   file (`cat`, `sed -n`, `head`, `tail`, `grep`, `rg`, `diff`, `Get-Content`, `Select-String` ...; heredoc bodies, `sed -i`, `echo`
   and git commands are not reads; a command over 20,000 chars is not scanned): lower confidence, kept apart. Both are repo-relative
-  to the project holding the hook's `cwd` (the nearest folder with `.git`, else the `cwd` itself), first read
-  first, at most 30 each and 3,000 chars together. Left out: paths that are not a file in the project, docs outside it, paths
+  to the project holding the hook's `cwd` (the nearest folder with `.git`, else the `cwd` itself; a read in any other worktree of
+  that repo counts under the same repo-relative path, and a relative path is taken from the call's own folder and any `cd`
+  before it; Git Bash `/c/...` paths work), first read
+  first, at most 30 each and 3,000 chars together (`opened_cut: true` when the caps left a doc out). Left out: paths that are not a file in the project, docs outside it, paths
   complete would refuse (a colon, a quote, `..`), docs the claim edits or writes with a tool, and docs under
   the ticket's `touches` or in the complete's `files`: those are the work, not what was read to do it. `GET /knowledge` (MCP
   `knowledge_graph`) then reports `opened` = {tickets: how many tickets carry `usage.opened`, docs: {path: how many of them opened

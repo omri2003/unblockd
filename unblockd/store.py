@@ -193,7 +193,7 @@ FIELDS = {
 
 RESULT_KEYS = {"summary", "files", "refs", "handoff", "by", "at", "principal", "approved_by", "approved_at", "unread", "followup", "closes", "under", "touched", "outside", "usage", "tests", "images", "not_verified", "evidence"}  # evidence = before / after image pairs (AI-72)  # closes / under: complete(closes=) (AI-57); touched / outside: complete(touched=) (CORE-47); usage = token counters measured outside the model (AI-65); tests / images / not_verified = evidence (CORE-23)  # unread = note numbers the worker had not seen when it completed (AI-50); followup = id complete(followup=) created (AI-60)
 CLOSES_MAX = 20  # tickets one complete(closes=) may close (AI-57)
-USAGE_KEYS = {"input", "output", "cache_read", "cache_write", "model", "source", "from", "to", "opened", "opened_bash"}  # complete(usage=) (AI-65, AI-107)
+USAGE_KEYS = {"input", "output", "cache_read", "cache_write", "model", "source", "from", "to", "opened", "opened_bash", "opened_cut"}  # complete(usage=) (AI-65, AI-107)
 OPENED_MAX, OPENED_CHARS = 30, 3000  # usage.opened / opened_bash: docs read during the claim (AI-107), each list and all paths together
 USAGE_COUNTERS = ("input", "output", "cache_read", "cache_write")
 EVIDENCE_EXEMPT = "no-evidence"  # the tag that exempts a ticket when require_evidence is true (CORE-23)
@@ -3985,6 +3985,11 @@ def _check_usage(u) -> dict:
 		chars += sum(map(len, clean))
 		if clean:
 			out[k] = clean
+	if (cut := u.get("opened_cut")) is not None:
+		if not isinstance(cut, bool):
+			raise TicketError("usage.opened_cut must be true or false: true when the caps left a doc out")
+		if cut:
+			out["opened_cut"] = True
 	if chars > OPENED_CHARS:
 		raise TicketError(f"usage.opened and opened_bash are {chars} chars together, the limit is {OPENED_CHARS}: keep the first ones")
 	if "from" in out and "to" in out and _ts(out["from"]) > _ts(out["to"]):
