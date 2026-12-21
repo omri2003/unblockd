@@ -68,8 +68,11 @@ PUT    architecture/edges                {"from", "to", "text"?, "by"?}  create 
 DELETE architecture/edges?from=&to=&by=  remove that line     (by defaults to human; each write logs one `arch` activity event)
 GET    docs?path=&path=[&budget=]        several docs in ONE reply within context_budget {docs, budget, used, note?}
 GET    docs/<path>                       a repo doc to edit: {path, content, sha} (.md / .txt inside the project, not tickets/ or .git)
-PUT    docs/<path>                       {"text", "by"?} + If-Match: <sha> (required for an existing doc; none = create, folder must exist) -> {path, sha, size, created}
-                                         201 when created; 409 + {content, sha} = it changed since; line endings kept; logs a `doc` event
+PUT    docs/<path>                       {"text", "by"?, "ticket"?, "reason"?} + If-Match: <sha> (required for an existing doc; none = create, folder must exist) -> {path, sha, size, created}
+                                         201 when created; 409 + {content, sha} = it changed since; line endings kept; logs a `doc` event (with ticket)
+                                         by = a worker (a profile's name): nothing is written, 202 {proposal, path, base_sha, note} (needs ticket = one it holds)
+GET    doc-edits                         workers' doc edits waiting for a person {edits: [Needs you doc_edit items, diff against the doc now]}
+POST   doc-edits/<id>/accept|reject      {"by", "reason"?}  accept writes the proposed text (409 if the doc changed since); reject drops it
 GET    doc?path=                         one text file from the project repo (+ its links)
 GET    tickets/<id>/files/<name>         an attached file  {"name", "content"}
 POST   tickets/<id>/files                {"name", "content"}  attach a text file
@@ -166,7 +169,7 @@ def _needs_body(board: str | None = None) -> tuple[bytes, str]:
 			s = BOARDS.open(path)
 			sig, _ = s.board_sig()
 			prs = s.backend.get_doc("prs")
-			key.append(None if sig is None else (bid, sig, s.backend.events_after(None)[1], prs))
+			key.append(None if sig is None else (bid, sig, s.backend.events_after(None)[1], prs, kn.edit_stamp(s)))  # edit_stamp: a doc a waiting edit targets changed (AI-84)
 		except st.TicketError:
 			key.append((bid, "broken"))
 			continue
@@ -457,14 +460,22 @@ class Handler(BaseHTTPRequestHandler):
 				return self._send(*self._arch(store, method, rest, q))
 			if method == "GET" and rest == ["docs"]:  # several docs in one reply (AI-45): docs?path=a&path=b[&budget=]
 				return self._send(200, kn.read_docs(store, parse_qs(url.query).get("path", []), budget=int(q["budget"]) if q.get("budget", "").isdigit() else None))
+			if rest[:1] == ["doc-edits"]:  # a worker's doc edits waiting for a person (AI-84): GET = the Needs you items; POST <id>/accept|reject {by, reason?}
+				if method == "GET" and len(rest) == 1:
+					return self._send(200, {"edits": kn.edit_items(store)})
+				if method == "POST" and len(rest) == 3 and rest[2] in ("accept", "reject"):
+					b = self._body()
+					by = str(b.get("by") or "human")
+					return self._send(200, kn.accept_doc_edit(store, rest[1], by) if rest[2] == "accept" else kn.reject_doc_edit(store, rest[1], by, b.get("reason") or ""))
+				return self._send(405, {"error": "method not allowed"})
 			if rest[:1] == ["docs"] and len(rest) > 1:  # edit a repo doc (API-20): GET = {path, content, sha}; PUT {text, by?} + If-Match: <sha>
 				path = "/".join(unquote(x) for x in rest[1:])
 				if method == "GET":
 					return self._send(200, kn.get_doc(store, path))
 				if method == "PUT":
 					b = self._body()
-					out = kn.write_doc(store, path, b.get("text"), expected=self.headers.get("If-Match"), by=str(b.get("by") or "human"))
-					return self._send(201 if out["created"] else 200, out)
+					out = kn.write_doc(store, path, b.get("text"), expected=self.headers.get("If-Match"), by=str(b.get("by") or "human"), ticket=b.get("ticket"), reason=b.get("reason") or "")
+					return self._send(202 if "proposal" in out else 201 if out.get("created") else 200, out)  # 202: a worker's edit, waiting for a person
 				return self._send(405, {"error": "method not allowed"})
 			if method == "GET" and rest == ["doc"]:
 				return self._send(200, kn.read_doc(store, q.get("path", "")))

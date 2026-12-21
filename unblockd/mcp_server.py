@@ -11,7 +11,7 @@ Resource `unblockd://reference`: the user reference (docs/reference.md), shipped
 Prompt `plan_from_spec(board, path)`: read a spec doc, propose at most 10 linked tickets (challenged first: steelman, premortem, overlap), create them after the human approves.
 Tools: list_boards, create_board, board_info, work_plan, next_ready, list_tickets, get_ticket,
 create_ticket, create_tickets, needs_you, accept_ticket, approve_ticket, report_ticket, update_ticket, update_tickets, split_ticket, delete_ticket, for workers claim_next, claim_ticket, heartbeat,
-release, ask_human, add_note, answer, reject, complete, agents_now, roadmap, and for knowledge get_context, knowledge_graph, architecture_map, arch_add_component, arch_update_component, arch_delete_component, arch_set_edge, arch_remove_edge, read_doc, attach_file, detach_file, and for images attach_image, list_images, get_image, detach_image. Every ticket tool takes board= (default: the first board).
+release, ask_human, add_note, answer, reject, complete, agents_now, roadmap, and for knowledge get_context, knowledge_graph, architecture_map, arch_add_component, arch_update_component, arch_delete_component, arch_set_edge, arch_remove_edge, read_doc, write_doc (a worker's edit waits for a person: accept_doc_edit / reject_doc_edit), attach_file, detach_file, and for images attach_image, list_images, get_image, detach_image. Every ticket tool takes board= (default: the first board).
 Errors come back as tool errors with a plain message (bad id, bad field, unknown board...).
 """
 from __future__ import annotations
@@ -413,11 +413,12 @@ def roadmap(board: str | None = None) -> dict:
 @tool
 def needs_you(board: str | None = None) -> list[dict]:
 	"""What waits on a person (the web board's Needs you panel, same items as GET /api/needs): per board [{id, title, items, gated?}], boards
-	with items (or gated tickets) only; gated = {claim_gate, tag, count, ids}: ready tickets claim_next holds back until a human adds the tag; board= one board, omitted = every board. Each item: id, kind (late_note | review | proposal | question | stuck), title, priority,
+	with items (or gated tickets) only; gated = {claim_gate, tag, count, ids}: ready tickets claim_next holds back until a human adds the tag; board= one board, omitted = every board. Each item: id, kind (late_note | review | proposal | question | stuck | doc_edit), title, priority,
 	score, unblocks, since, waiting_on (the question), done_when, guidelines, result (a review's summary, files, refs, handoff), body (the end of it),
 	notes (the newest 10), late (notes written after the work finished: on review and late_note items), pr (GitHub PR state of a review), and for stuck: open_blockers, missing_blockers, needs (a missing tool),
 	stale_days, claim_note, attempts / failed. Act on them with answer, approve_ticket, reject, accept_ticket (get_ticket for more);
-	a late_note: reopen with update_ticket(status todo) or leave it for the person to dismiss on the board."""
+	a late_note: reopen with update_ticket(status todo) or leave it for the person to dismiss on the board. A doc_edit (a worker's doc edit, id = its
+	ticket) has edit, path, by, reason, diff (against the doc now; diff_cut), created, stale (changed since: reject it), already (written): accept_doc_edit / reject_doc_edit(edit)."""
 	return BOARDS.needs(board)
 
 
@@ -728,6 +729,28 @@ def read_doc(path: str | None = None, paths: list[str] | None = None, board: str
 	if not path:
 		raise st.TicketError("read_doc needs path (one doc) or paths (a list, one reply)")
 	return kn.read_doc(store, path)
+
+
+@tool
+def write_doc(path: str, text: str, ticket: str, agent: str | None = None, sha: str | None = None, reason: str = "", board: str | None = None, by: str | None = None) -> dict:
+	"""Change or create a repo doc (.md / .txt) for the ticket you hold: text = the doc's WHOLE new content; sha = the `sha` read_doc
+	gave you (an existing doc), none = a new doc. A worker never writes docs directly: the edit waits in Needs you for a person to
+	accept (reply {proposal, path, base_sha, note}); a doc changed since your read is an error with its current text: merge and retry.
+	reason = one line for the reviewer. Your own repo checkout? Edit files there as usual; this is for docs the board keeps (a database
+	board) and edits a person should see before they become context."""
+	return kn.write_doc(BOARDS.get(board), path, text, expected=sha, by=_who(agent, by), ticket=ticket, reason=reason)
+
+
+@tool
+def accept_doc_edit(edit: str, by: str | None = None, board: str | None = None, agent: str | None = None) -> dict:
+	"""Human: apply a worker's doc edit from needs_you (kind doc_edit, `edit` = its id). Refused when the doc changed since it was proposed."""
+	return kn.accept_doc_edit(BOARDS.get(board), edit, _who(agent, by))
+
+
+@tool
+def reject_doc_edit(edit: str, by: str | None = None, reason: str = "", board: str | None = None, agent: str | None = None) -> dict:
+	"""Human: drop a worker's doc edit from needs_you (nothing is written)."""
+	return kn.reject_doc_edit(BOARDS.get(board), edit, _who(agent, by), reason)
 
 
 @tool

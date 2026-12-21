@@ -38,14 +38,17 @@ class WriteDocStore(unittest.TestCase):
 	def tearDown(self):
 		self.tmp.cleanup()
 
-	def test_a_worker_may_not_write_a_repo_doc(self):
+	def test_a_worker_never_writes_a_repo_doc_directly(self):  # AI-84: it proposes; a person still writes
 		(self.proj / "tickets" / "unblockd.json").write_text(json.dumps({"id": "p", "agents": [{"name": "backend"}]}), encoding="utf-8")
 		s = Store(self.proj / "tickets")
+		t = s.create({"title": "guide"}, prefix="T")
+		s.claim("backend-1", t["id"])
 		d = kn.get_doc(s, "docs/guide.md")
-		with self.assertRaisesRegex(TicketError, "owner's to change here.*backend-1' is a worker"):
-			kn.write_doc(s, "docs/guide.md", "# Hijacked\n", expected=d["sha"], by="backend-1")
+		got = kn.write_doc(s, "docs/guide.md", "# Hijacked\n", expected=d["sha"], by="backend-1", ticket=t["id"])
+		self.assertIn("proposal", got)
 		self.assertEqual((self.proj / "docs" / "guide.md").read_bytes(), b"# Guide\n\nOne.\n")
-		kn.write_doc(s, "docs/guide.md", "# Guide\n\nTwo.\n", expected=d["sha"], by="omri")  # a person still may
+		kn.write_doc(s, "docs/guide.md", "# Guide\n\nTwo.\n", expected=d["sha"], by="omri", ticket=t["id"])  # a person still may
+		self.assertEqual(s.activity(limit=1)[0]["ticket"], t["id"])  # the doc event names the ticket
 
 	def test_edit_with_the_sha_you_read_and_one_event(self):
 		d = kn.get_doc(self.s, "docs/guide.md")
@@ -151,6 +154,90 @@ class WriteDocStore(unittest.TestCase):
 		self.assertEqual([kn.get_doc(s, "docs/guide.md")[k] for k in ("content", "stored")], ["x", "database"])
 
 
+class DocEdits(unittest.TestCase):
+	"""AI-84: a worker's doc edit is a proposal kept where only unblockd writes it; a person accepts (the stored text is written,
+	only over the doc the worker read) or rejects it; Needs you shows it with a diff against the doc now."""
+	def setUp(self):
+		self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+		self.root = Path(self.tmp.name)
+		d = project(self.root)
+		(d / "unblockd.json").write_text(json.dumps({"id": "p", "agents": [{"name": "backend"}]}), encoding="utf-8")
+		self.s = Store(d)
+		self.guide = self.root / "p" / "docs" / "guide.md"
+		self.t = self.s.create({"title": "guide"}, prefix="T")["id"]
+		self.s.claim("backend-1", self.t)
+
+	def tearDown(self):
+		self.tmp.cleanup()
+
+	def propose(self, text="# Guide\n\nTwo.\n", path="docs/guide.md", by="backend-1", **kw):
+		return kn.write_doc(self.s, path, text, by=by, ticket=self.t, reason="say two", **kw)
+
+	def test_needs_you_shows_it_and_accept_writes_it(self):
+		got = self.propose(expected=kn.get_doc(self.s, "docs/guide.md")["sha"])
+		self.assertEqual(got["base_sha"], kn.doc_sha(b"# Guide\n\nOne.\n"))
+		item = [i for i in self.s.needs() if i["kind"] == "doc_edit"][0]
+		self.assertEqual((item["id"], item["edit"], item["path"], item["by"], item["reason"]), (self.t, got["proposal"], "docs/guide.md", "backend-1", "say two"))
+		self.assertIn("-One.\n+Two.", item["diff"])
+		self.assertEqual(self.s.activity(limit=1)[0]["event"], "doc_proposed")
+		with self.assertRaisesRegex(TicketError, "human action"):
+			kn.accept_doc_edit(self.s, got["proposal"], "backend-2")
+		out = kn.accept_doc_edit(self.s, got["proposal"], "omri")
+		self.assertEqual((out["ticket"], self.guide.read_bytes()), (self.t, b"# Guide\n\nTwo.\n"))
+		self.assertEqual([e["event"] for e in self.s.activity(limit=2)], ["doc_accepted", "doc"])
+		self.assertEqual([i for i in self.s.needs() if i["kind"] == "doc_edit"], [])
+
+	def test_a_doc_changed_since_is_never_overwritten(self):
+		eid = self.propose()["proposal"]
+		self.guide.write_bytes(b"# Guide\n\nSomeone else.\n")
+		self.assertTrue([i for i in self.s.needs() if i["kind"] == "doc_edit"][0]["stale"])
+		with self.assertRaisesRegex(Conflict, "changed since backend-1 proposed"):
+			kn.accept_doc_edit(self.s, eid, "omri")
+		self.assertEqual(self.guide.read_bytes(), b"# Guide\n\nSomeone else.\n")
+		kn.reject_doc_edit(self.s, eid, "omri", "redo it")
+		self.assertEqual(kn.edit_items(self.s), [])
+		self.assertIn("redo it", self.s.activity(limit=1)[0]["note"])
+
+	def test_accept_again_after_the_doc_was_written(self):  # a failure between the doc and the record: the retry finds it written
+		eid = self.propose()["proposal"]
+		self.guide.write_bytes(b"# Guide\n\nTwo.\n")
+		self.assertTrue(kn.edit_items(self.s)[0]["already"])
+		self.assertTrue(kn.accept_doc_edit(self.s, eid, "omri")["unchanged"])
+
+	def test_needs_survives_an_unreadable_doc_and_big_docs_skip_the_diff(self):  # review: one bad read must not take Needs you down
+		eid = self.propose()["proposal"]
+		from unittest import mock
+		with mock.patch.object(Path, "read_bytes", side_effect=PermissionError("locked")):
+			self.assertEqual([i["edit"] for i in kn.edit_items(self.s)], [eid])
+		self.propose("x" * (kn.DIFF_DOC_MAX + 10) + "\n")  # replaces the first: same worker, same doc
+		big = kn.edit_items(self.s)[0]
+		self.assertEqual((big["diff"], big["diff_cut"]), ("", True))
+		stamp = kn.edit_stamp(self.s)
+		self.guide.write_bytes(b"# Guide\n\nSomeone else, longer.\n")
+		self.assertNotEqual(kn.edit_stamp(self.s), stamp)  # the Needs you cache sees the doc change
+		with self.assertRaisesRegex(TicketError, "replaced by a newer edit"):
+			kn.accept_doc_edit(self.s, eid, "omri")
+
+	def test_stale_read_holder_ticket_caps_and_replace(self):
+		with self.assertRaises(Conflict):
+			self.propose(expected="0" * 64)
+		with self.assertRaisesRegex(TicketError, "pass the ticket .*CLI --ticket"):
+			kn.write_doc(self.s, "docs/guide.md", "x", by="backend-1")
+		with self.assertRaisesRegex(TicketError, "doesn't hold"):
+			self.propose(by="backend-2")
+		self.propose("# A\n")
+		self.propose("# B\n")  # same worker, same doc: replaces its own
+		self.assertEqual([i["diff"].count("+# B") for i in kn.edit_items(self.s)], [1])
+		for n in range(kn.EDITS_PER_AGENT - 1):
+			self.propose("x\n", path=f"docs/n{n}.md")
+		with self.assertRaisesRegex(TicketError, "too many doc edits"):
+			self.propose("x\n", path="docs/one-more.md")
+		new = [i for i in kn.edit_items(self.s) if i["path"] == "docs/n0.md"][0]
+		self.assertTrue(new["created"])
+		kn.accept_doc_edit(self.s, new["edit"], "omri")
+		self.assertEqual((self.root / "p" / "docs" / "n0.md").read_text(), "x\n")
+
+
 class WriteDocRest(unittest.TestCase):
 	def setUp(self):
 		self.tmp = tempfile.TemporaryDirectory()
@@ -186,6 +273,24 @@ class WriteDocRest(unittest.TestCase):
 		self.assertTrue((self.root / "p" / "docs" / "new doc.md").exists())
 		with self.assertRaisesRegex(TicketError, "tickets folder"):
 			self.r.write_doc("tickets/x.md", "x")
+
+	def test_a_worker_proposes_and_a_person_accepts_over_rest(self):  # AI-84
+		cfg = self.root / "p" / "tickets" / "unblockd.json"
+		cfg.write_text(json.dumps({"id": "p", "agents": [{"name": "backend"}]}), encoding="utf-8")
+		s = Store(self.root / "p" / "tickets")
+		t = s.create({"title": "guide"}, prefix="T")["id"]
+		s.claim("backend-1", t)
+		d = self.r.get_doc("docs/guide.md")
+		req = urllib.request.Request(f"{self.base}/api/docs/docs/guide.md", method="PUT", headers={"Content-Type": "application/json", "If-Match": d["sha"]},
+		                             data=json.dumps({"text": "# Guide\n\nW.\n", "by": "backend-1", "ticket": t}).encode())
+		with urllib.request.urlopen(req) as r:
+			self.assertEqual(r.status, 202)
+			eid = json.loads(r.read())["proposal"]
+		self.assertEqual([e["edit"] for e in self.r.doc_edits()["edits"]], [eid])
+		self.assertEqual(self.r.accept_doc_edit(eid, "dana")["ticket"], t)
+		self.assertEqual((self.root / "p" / "docs" / "guide.md").read_bytes(), b"# Guide\n\nW.\n")
+		with self.assertRaises(Exception):
+			self.r.reject_doc_edit(eid, "dana")  # gone
 
 	def test_csrf_and_status_codes(self):
 		e = self.put("docs/guide.md", b'{"text": "x"}', {"Content-Type": "text/plain"})

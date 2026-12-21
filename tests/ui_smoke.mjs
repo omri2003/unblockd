@@ -1676,6 +1676,23 @@ try {
 		await page.waitForFunction(() => document.getElementById('needsBadge').hidden);
 		ok((await page.evaluate((i) => fetch('/api/b/zsecond/tickets/' + i).then((r) => r.json()), pid)).proposed_by === '', `[${tag}] Accept should clear proposed_by`);
 		await page.keyboard.press('Escape');
+		{ // AI-84: a worker's doc edit waits in Needs you with its diff; Accept writes the proposed text
+			const tid = JSON.parse(cliB('create', '--prefix', 'ZQ', '--title', 'doc work ' + tag, '--json', '{"priority":"P3","done_when":["ok"]}')).id;
+			cliB('claim', '--agent', 'backend-1', '--id', tid);
+			const f = join(root, `de-${tag.replace(/\W/g, '')}.md`); await writeFile(f, `# Guide\n\nEdited by ${tag}\n`);
+			const sha = JSON.parse(cliB('doc', 'docs/guide.md')).sha;
+			const eid = JSON.parse(cliB('put-doc', 'docs/guide.md', '--file', f, '--sha', sha, '--by', 'backend-1', '--ticket', tid, '--reason', 'smoke')).proposal;
+			await page.reload(); await page.waitForSelector('.card', { state: 'attached' }); await page.keyboard.press('i');
+			const er = `#npList .nr[data-key="zsecond/e:${eid}"]`; await visible(er, 'doc edit row');
+			await page.click(`${er} [data-ntoggle]`); await page.waitForSelector(`${er}.open .ddiff`);
+			ok((await page.locator(`${er} .ddiff`).innerText()).includes(`+Edited by ${tag}`), `[${tag}] a doc edit row shows the diff`);
+			await noOverflow('doc edit row');
+			await page.click(`${er} [data-acceptedit]`);
+			await page.waitForFunction(() => /Written: docs\/guide\.md/.test(document.getElementById('toasts').innerText));
+			ok((await readFile(join(root, 'zsecond/docs/guide.md'), 'utf8')).includes(`Edited by ${tag}`), `[${tag}] Accept writes the doc`);
+			cliB('delete', tid); // keep the board as the later checks expect it
+			await page.keyboard.press('Escape');
+		}
 		{ // UI-27: the drawer's Accept, and a title-only quick add on a schema board (created, with a toast that names what is missing in form words + Open)
 			const did = JSON.parse(cliB('create', '--prefix', 'ZP', '--title', 'drawer idea', '--agent', 'backend-1', '--json', '{"priority":"P3","done_when":["ok"],"body":"## Why: because"}')).id;
 			await page.goto(base + '?board=zsecond#' + did); await page.reload(); await visible('#drawer [data-accept]', 'Accept in a proposal drawer');

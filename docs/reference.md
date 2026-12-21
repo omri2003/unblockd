@@ -466,12 +466,25 @@ open Edit again (**Discard it** drops it). A save that lost a race keeps your te
 replaces it. On a folder board the doc is a file in the repo, left uncommitted; on a database board it is stored in the database.
 `GET docs/<path>` returns the doc's text, `sha` (sha256 of its bytes) and `stored` (`repo` | `database`); `PUT docs/<path> {"text", "by"?}` with `If-Match: <sha>` writes it under the board lock, so of two saves from the same sha one
 wins and the other gets 409 with the current `content` and `sha` to merge into. No If-Match = create: the file must not exist and its
-folder must. Only `.md` and `.txt` inside the project (after symlinks; no `..`), never under the tickets folder or `.git`, never by a worker (a name like `backend-1`), at most
+folder must. Only `.md` and `.txt` inside the project (after symlinks; no `..`), never under the tickets folder or `.git`, at most
 300000 bytes, valid UTF-8. A file that used CRLF keeps CRLF and a final newline it had stays (a browser sends LF); unchanged text is not
 written. Each write logs one `doc` activity event; the edit stays uncommitted in the repo. An architecture note written this way shows on
 the Map at once. On a database board the doc is stored in its database, and a new one may name any folder (CORE-94). CLI
 `put-doc PATH --file F|- [--sha SHA]`; `cli.Remote.get_doc` / `write_doc` call them. Any `.md` /
 `.txt` in the project can be written, not only docs a ticket or rule reads.
+
+**A worker's doc edit waits for a person** (AI-84). A worker (a name like `backend-1`) never writes a doc: the same write becomes a
+proposal. It needs `ticket` = a ticket the worker holds (the edit's home) and the `sha` it read (`read_doc` returns `sha` for a whole
+file); a doc changed since that read is a 409 with the current text, as for a person. Nothing is written yet: REST answers 202
+`{proposal, path, base_sha, note}`. The proposed text is kept in the board's runtime state (any connector, never in a ticket, so a worker
+cannot change it after a person read it). **Needs you** lists it as **Doc edit** under its ticket's id: who, the one-line `reason`, and
+the diff against the doc as it is now. **Accept** writes the stored text, only over the doc the worker read: changed since = refused
+("reject it and ask the worker to redo it"), and an edit already written counts as done. **Reject** drops it. One newer edit of the same
+doc by the same worker replaces its older one; at most 5 wait per worker and 50 per board. Events: `doc_proposed`, `doc_accepted`,
+`doc_rejected` (the webhook announces them) and `doc` with the ticket. MCP `write_doc(path, text, ticket, agent, sha?, reason?)` (a worker
+tool), `accept_doc_edit` / `reject_doc_edit` (human tools); REST `GET doc-edits`, `POST doc-edits/<id>/accept|reject {by, reason?}`;
+CLI `put-doc PATH --file F --by NAME --ticket ID [--reason R]`, `doc-edits [--accept ID | --reject ID]`. A worker with its own checkout
+still edits repo files there as usual: this is for docs the board keeps (a database board) and edits a person should see first.
 
 ## Architecture: one note per component
 
@@ -1000,7 +1013,9 @@ DELETE architecture/edges?from=&to=&by=   remove it   (by defaults to human; eac
 GET    files                          project file paths for the form's Docs / Touches suggestions (skips dot-folders, node_modules, tickets/; max 3000, `truncated`: the form then says it shows only the first files)
 GET    doc?path=                      a text file from the project repo, with its links
 GET    docs/<path>                    a doc to edit: {path, content, sha} (sha256 of its bytes)
-PUT    docs/<path>                    {"text", "by"?} + If-Match: <sha>  write it (see Editing docs); none = create -> {path, sha, size, created} (201 when created); 409 + {content, sha} when it changed since
+PUT    docs/<path>                    {"text", "by"?, "ticket"?, "reason"?} + If-Match: <sha>  write it (see Editing docs); none = create -> {path, sha, size, created} (201 when created); 409 + {content, sha} when it changed since; by = a worker: 202 {proposal, path, base_sha, note}, nothing written
+GET    doc-edits                      workers' doc edits waiting for a person: {edits: [Needs you doc_edit items]}
+POST   doc-edits/<id>/accept|reject   {"by", "reason"?}  accept writes the proposed text (409 when the doc changed since); reject drops it
 GET    docs?path=a&path=b[&budget=]   several in ONE reply, within the board's context_budget: {docs, budget, used, note?}; each entry is a doc, {path, error} or {path, skipped: "budget", chars}
 POST   tickets/<id>/files             {"name", "content"}     GET / DELETE tickets/<id>/files/<name>
 GET    tickets/<id>/media             the ticket's images {ticket, images: [{name, label, type, bytes, path}], bytes, limit_bytes}

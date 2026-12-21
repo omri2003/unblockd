@@ -371,15 +371,15 @@ AGENT_COLORS = ("blue", "violet", "teal", "orange", "rose", "olive")
 # what a `--tools worker` server keeps: every tool WORK_LOOP.md tells a worker to call (tests/test_tools.py checks it, AI-41)
 WORKER_TOOLS = ("claim_next", "claim_ticket", "heartbeat", "add_note", "complete", "release", "ask_human", "read_doc", "get_ticket",
                 "create_ticket", "create_tickets", "split_ticket", "update_ticket", "arch_set_edge", "arch_remove_edge", "agents_now",
-                "attach_image", "list_images")
-HUMAN_TOOLS = ("answer", "reject", "accept_ticket", "approve_ticket")  # WORK_LOOP names them only to say a worker can't use them
+                "attach_image", "list_images", "write_doc")
+HUMAN_TOOLS = ("answer", "reject", "accept_ticket", "approve_ticket", "accept_doc_edit", "reject_doc_edit")  # WORK_LOOP names them only to say a worker can't use them
 TOOL_RE = re.compile(r"^[a-z][a-z_]{0,39}$")
 # every tool the MCP server has (test_mcp checks this matches it): what the Agents panel offers and set_tools accepts
-MCP_TOOLS = ("accept_ticket", "add_note", "agents_now", "answer", "approve_ticket", "arch_add_component", "arch_delete_component",
+MCP_TOOLS = ("accept_doc_edit", "accept_ticket", "add_note", "agents_now", "answer", "approve_ticket", "arch_add_component", "arch_delete_component",
              "arch_remove_edge", "arch_set_edge", "arch_update_component", "architecture_map", "ask_human", "attach_file", "attach_image", "board_info",
              "claim_next", "claim_ticket", "complete", "create_board", "create_ticket", "create_tickets", "delete_ticket", "detach_file", "detach_image", "get_context",
-             "get_image", "get_ticket", "heartbeat", "knowledge_graph", "list_boards", "list_images", "list_tickets", "needs_you", "next_ready", "read_doc", "reject", "release",
-             "report_ticket", "roadmap", "split_ticket", "update_board", "update_ticket", "update_tickets", "work_plan")
+             "get_image", "get_ticket", "heartbeat", "knowledge_graph", "list_boards", "list_images", "list_tickets", "needs_you", "next_ready", "read_doc", "reject", "reject_doc_edit", "release",
+             "report_ticket", "roadmap", "split_ticket", "update_board", "update_ticket", "update_tickets", "work_plan", "write_doc")
 BATCH_MAX = 50  # tickets per create_many
 UPDATE_MAX = 200  # tickets per update_many (the UI's bulk bar sends its whole selection in one request)
 NEEDS_BODY = 6000  # Store.needs: chars of body (the description) sent per item
@@ -3079,7 +3079,8 @@ class Store:
 			                  "claim_note": ({"by": c["agent"], "at": c["heartbeat_at"], "text": c["note"]} if (c := t.get("claim")) and c.get("note") else None),
 			                  "attempts": tries, "failed": f"Failed {len(tries)} times ({', '.join(f'{k} ×{v}' for k, v in outcomes.items())})" if tries else ""} if stuck else {})})
 		items.sort(key=lambda i: (-i["score"], i["since"]))
-		return items
+		from . import knowledge  # noqa: PLC0415  (lazy: knowledge imports store)
+		return items + knowledge.edit_items(self)  # a worker's doc edits waiting for a person (AI-84), after the tickets
 
 	def _keepalive(self, tid: str, agent: str | None) -> None:
 		"""Any write that names the live holder of tid counts as a heartbeat (agents can't ping during a long test run). Caller holds the lock."""
