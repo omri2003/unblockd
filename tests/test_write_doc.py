@@ -404,9 +404,8 @@ class _DocEditsCli:
 
 	def propose(self, reason="say two"):
 		sha = kn.doc_sha(self.guide.read_bytes())
-		if not self.url:  # a worker reads first: the read carries the sha it sends back (the local read; remote mode sends the same sha)
-			code, got = self.cli("doc", "docs/guide.md")
-			self.assertEqual((code, got["sha"]), (0, sha))
+		code, got = self.cli("doc", "docs/guide.md")  # a worker reads first: the read carries the sha it sends back (remote too: `doc PATH` crashed over UNBLOCKD_URL)
+		self.assertEqual((code, got["sha"]), (0, sha))
 		return self.cli("put-doc", "docs/guide.md", "--file", str(self.new), "--sha", sha, "--by", "backend-1", "--ticket", self.t, "--reason", reason)
 
 	def test_propose_list_accept(self):

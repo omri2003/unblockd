@@ -242,7 +242,7 @@ class Remote:
 	def context(self, tid, brief=False, ticket=True):  # ticket=False = what a claim gets (its reply already holds body and notes)
 		return self._call("GET", f"/tickets/{tid}/context", ticket="1" if ticket else None, brief="1" if brief else None)
 	def knowledge(self): return self._call("GET", "/knowledge")
-	def read_doc(self, path): return self._call("GET", "/doc", path=path)
+	def read_doc(self, path): return self._call("GET", "/doc?" + urllib.parse.urlencode({"path": path}))  # not path=: _call's own 2nd argument is named path
 	def get_doc(self, path): return self._call("GET", "/docs/" + urllib.parse.quote(path))
 	def write_doc(self, path, text, expected=None, by="human", ticket=None, reason=""):
 		return self._call("PUT", "/docs/" + urllib.parse.quote(path), {"text": text, "by": by, "ticket": ticket, "reason": reason}, headers={"If-Match": expected} if expected else None)
