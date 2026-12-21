@@ -283,8 +283,8 @@ class Hook(unittest.TestCase):
 	def tearDown(self):
 		self.tmp.cleanup()
 
-	def hook(self, tool, args, **extra):
-		return hu.hook_reply({"tool_name": tool, "tool_input": args, "transcript_path": str(self.path), "session_id": "s1", **extra}, str(self.dir))
+	def hook(self, tool, args, docs=False, **extra):
+		return hu.hook_reply({"tool_name": tool, "tool_input": args, "transcript_path": str(self.path), "session_id": "s1", **extra}, str(self.dir), docs)
 
 	def test_mcp_complete_gets_usage(self):
 		out = self.hook("mcp__unblockd__complete", {"id": self.t, "agent": "w-1", "summary": "done"})
@@ -311,21 +311,47 @@ class Hook(unittest.TestCase):
 				(root / rel).write_text("# x\n", encoding="utf-8")
 			f.write("\n" + json.dumps(tool("2026-11-01T10:01:05Z", "r1", "Read", {"file_path": str(root / "docs" / "a.md")})) + "\n")
 			f.write(json.dumps(tool("2026-11-01T10:01:06Z", "r2", "Read", {"file_path": str(root / "docs" / "b.md")})) + "\n")
-		out = self.hook("mcp__unblockd__complete", {"id": self.t, "agent": "w-1", "summary": "done", "files": ["docs/b.md"]}, cwd=str(root / "tickets"))
+		out = self.hook("mcp__unblockd__complete", {"id": self.t, "agent": "w-1", "summary": "done", "files": ["docs/b.md"]}, docs=True, cwd=str(root / "tickets"))
 		self.assertEqual(out["hookSpecificOutput"]["updatedInput"]["usage"]["opened"], ["docs/a.md"])
 		cmd = f"python -m unblockd.cli --dir {self.dir.as_posix()} complete {self.t} --agent w-1 --summary done --file docs/a.md"
-		new = self.hook("Bash", {"command": cmd}, cwd=str(root))["hookSpecificOutput"]["updatedInput"]["command"]
+		with mock.patch.object(hu, "_cli_takes_docs", return_value=True):  # a CLI that accepts it: no flag needed
+			new = self.hook("Bash", {"command": cmd}, cwd=str(root))["hookSpecificOutput"]["updatedInput"]["command"]
 		self.assertIn('"opened":["docs/b.md"]', new)
+		with mock.patch.object(hu, "_cli_takes_docs", return_value=False):  # AI-110: an older CLI gets token counts only
+			new = self.hook("Bash", {"command": cmd}, cwd=str(root))["hookSpecificOutput"]["updatedInput"]["command"]
+		self.assertNotIn("opened", new)
+		self.assertIn('"output":', new)
+		out = self.hook("mcp__unblockd__complete", {"id": self.t, "agent": "w-1", "summary": "done"}, cwd=str(root))  # MCP without --opened
+		self.assertNotIn("opened", out["hookSpecificOutput"]["updatedInput"]["usage"])
+
+	def test_cli_probe_asks_the_unblockd_the_command_runs(self):
+		"""AI-110, found live: main's CLI refused the keys a newer hook added, and the complete failed."""
+		import sys
+		for keys, want in (("{'input'}", False), ("{'input', 'opened'}", True)):
+			with tempfile.TemporaryDirectory() as d:  # a fake unblockd in the folder the command runs in: python -c imports it first
+				(Path(d) / "unblockd").mkdir()
+				(Path(d) / "unblockd" / "__init__.py").write_text("", encoding="utf-8")
+				(Path(d) / "unblockd" / "store.py").write_text(f"USAGE_KEYS = {keys}\n", encoding="utf-8")
+				cmd = f'"{Path(sys.executable).as_posix()}" -m unblockd.cli --dir x complete A-1 --agent w --summary s'
+				self.assertIs(hu._cli_takes_docs(cmd, d), want, keys)
+			with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as elsewhere:  # PYTHONPATH= before the command
+				(Path(d) / "unblockd").mkdir()
+				(Path(d) / "unblockd" / "__init__.py").write_text("", encoding="utf-8")
+				(Path(d) / "unblockd" / "store.py").write_text(f"USAGE_KEYS = {keys}\n", encoding="utf-8")
+				self.assertIs(hu._cli_takes_docs(f'PYTHONPATH="{Path(d).as_posix()}" ' + cmd, elsewhere), want, keys)
+		self.assertFalse(hu._cli_takes_docs("unblockd complete A-1", None))  # no python -m: cannot ask
+		with mock.patch.dict(os.environ, {"UNBLOCKD_URL": "http://x"}):
+			self.assertFalse(hu._cli_takes_docs(cmd, None))  # the server decides: unknown
 
 	def test_no_board_and_broken_input_never_raise(self):
 		os.environ.pop("TICKETS_DIR", None)
 		self.assertIsNone(hu.hook_reply({"tool_name": "mcp__unblockd__complete", "tool_input": {"id": self.t}, "transcript_path": str(self.path)}))
 		with self.path.open("a", encoding="utf-8") as f:  # odd tool calls: an unhashable id, read_doc paths that is no list
 			f.write("\n" + json.dumps(tool("2026-11-01T10:01:07Z", ["x"], "mcp__unblockd__read_doc", {"paths": 5})) + "\n")
-		out = self.hook("mcp__unblockd__complete", {"id": self.t, "agent": "w-1", "summary": "done", "files": 5}, cwd=5)
+		out = self.hook("mcp__unblockd__complete", {"id": self.t, "agent": "w-1", "summary": "done", "files": 5}, docs=True, cwd=5)
 		self.assertEqual(out["hookSpecificOutput"]["updatedInput"]["usage"]["output"], 151)  # the token counts still go (+1: the odd entry's reply)
 		with mock.patch.object(hu, "opened", side_effect=RuntimeError("boom")):
-			out = self.hook("mcp__unblockd__complete", {"id": self.t, "agent": "w-1", "summary": "done"}, cwd=self.tmp.name)
+			out = self.hook("mcp__unblockd__complete", {"id": self.t, "agent": "w-1", "summary": "done"}, docs=True, cwd=self.tmp.name)
 		self.assertNotIn("opened", out["hookSpecificOutput"]["updatedInput"]["usage"])
 		with mock.patch.object(hu, "hook_reply", side_effect=RuntimeError("boom")), mock.patch("sys.stdin", io.StringIO("{}")):
 			self.assertEqual(hu.main([]), 0)

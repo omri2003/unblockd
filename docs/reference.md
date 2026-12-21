@@ -251,10 +251,16 @@ complete(id, agent, summary)   or   release(id, agent, reason)
   The window is approximate when one transcript works several tickets at once (subagents in the same file, two claims open): that is
   why `source` and `from` / `to` are stored. Other harnesses: `python -m unblockd.cli usage-from-transcript --ticket ID
   --transcript SESSION.jsonl [--since ISO] [--until ISO]` prints the same JSON for any Claude Code-shaped transcript; otherwise pass
-  `--usage` with your own measured counters and your own `source`. Not verified against a live Claude Code session: whether
-  `updatedInput` is applied when the hook sets no `permissionDecision` (the hook leaves permissions to your normal flow).
+  `--usage` with your own measured counters and your own `source`. Checked in a live Claude Code session (2026-12-21): the
+  rewritten call is applied with no `permissionDecision` set (the hook leaves permissions to your normal flow), and a hook entry
+  added to `settings.local.json` mid-session took effect at once.
 
-  **Docs the worker read** (AI-107): the hook also adds `opened`, the `.md` / `.txt` files the claim's tool calls read (Read, Grep on
+  **Docs the worker read** (AI-107): only where the unblockd receiving the complete accepts them (AI-110: an older store refuses
+  unknown `usage` keys, and the complete would fail): for a local `python -m unblockd.cli ... complete` the hook asks that same
+  `python` (same flags, same leading `VAR=value`, the same folder) whether its store takes them; for the MCP tool or a board
+  behind `UNBLOCKD_URL` it cannot ask, so add `--opened` to the hook command once that server is this version or newer. Without
+  either, the hook adds token counts only. Note `python -m` puts the current folder first on the import path, ahead of
+  `PYTHONPATH`; `python -P -m` does not. The hook adds `opened`, the `.md` / `.txt` files the claim's tool calls read (Read, Grep on
   one file, unblockd `read_doc`), and `opened_bash`, doc paths in the parts of a Bash or PowerShell command that print or search a
   file (`cat`, `sed -n`, `head`, `tail`, `grep`, `rg`, `diff`, `Get-Content`, `Select-String` ...; heredoc bodies, `sed -i`, `echo`
   and git commands are not reads; a command over 20,000 chars is not scanned): lower confidence, kept apart. Both are repo-relative

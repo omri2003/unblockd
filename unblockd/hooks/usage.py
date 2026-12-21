@@ -10,7 +10,7 @@ repeat the same message.id and usage, so each id is counted once (the last entry
 
 As a Claude Code PreToolUse hook (wiring: docs/reference.md "Token usage"):
 
-    python -m unblockd.hooks.usage [--dir TICKETS]
+    python -m unblockd.hooks.usage [--dir TICKETS] [--opened]
 
 reads the hook's JSON on stdin; when the call is unblockd's complete (the MCP tool, or `unblockd.cli ... complete ID` in a shell) and
 has no usage yet, it sums the transcript from the ticket's claim (claimed_at of the live claim, read through the board: --dir,
@@ -314,8 +314,34 @@ def _flag_values(cmd: str, flag: str) -> list[str]:
 	return [w[i + 1] for i in range(len(w) - 1) if w[i] == flag]
 
 
-def hook_reply(hook: dict, board: str | None = None) -> dict | None:
-	"""What the PreToolUse hook prints for this stdin object, or None (print nothing: the call runs unchanged)."""
+_PROBE = "from unblockd import store; print(int('opened' in getattr(store, 'USAGE_KEYS', ())))"
+
+
+def _cli_takes_docs(cmd: str, cwd) -> bool:
+	"""Does the unblockd this CLI command will run accept usage.opened (AI-110)? Asked of the command's own python, in the hook's
+	cwd (where the command runs), so a newer hook never sends keys an older store refuses. Remote CLI (UNBLOCKD_URL): the server
+	decides, unknown here: False. Any failure: False."""
+	if os.environ.get("UNBLOCKD_URL"):
+		return False
+	try:
+		words = shlex.split(cmd, posix=True)
+		env = dict(os.environ)
+		while words and re.match(r"^[A-Za-z_]\w*=", words[0]):  # PYTHONPATH=... python -m unblockd.cli: the same env for the probe
+			k, _, v = words.pop(0).partition("=")
+			env[k] = v
+		exe = words[: words.index("-m")] if "-m" in words else []
+		if not exe or words[words.index("-m") + 1] != "unblockd.cli":
+			return False
+		r = subprocess.run([*exe, "-c", _PROBE], cwd=cwd if isinstance(cwd, str) and cwd else None, env=env, capture_output=True, text=True, timeout=10)
+		return r.returncode == 0 and r.stdout.strip() == "1"
+	except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+		return False
+
+
+def hook_reply(hook: dict, board: str | None = None, docs: bool = False) -> dict | None:
+	"""What the PreToolUse hook prints for this stdin object, or None (print nothing: the call runs unchanged). The docs read
+	(opened) go in only when the receiver accepts them: `docs` (--opened: you know your MCP server / remote board is new enough),
+	or a local CLI command whose unblockd says so (_cli_takes_docs). Else token counts only, which every version takes."""
 	args = hook.get("tool_input") if isinstance(hook.get("tool_input"), dict) else {}
 	call = _complete_call(str(hook.get("tool_name") or ""), args)
 	if not call:
@@ -333,6 +359,8 @@ def hook_reply(hook: dict, board: str | None = None) -> dict | None:
 	if not usage:
 		return None
 	try:
+		if not (docs or (kind == "cli" and _cli_takes_docs(args["command"], hook.get("cwd")))):
+			raise LookupError("receiver may refuse opened")  # token counts only
 		files = args.get("files") if kind == "mcp" else _flag_values(args["command"], "--file")
 		root = _root(hook.get("cwd"))
 		usage.update(opened(path, since, until, root, [*touches, *(f for f in files if isinstance(f, str))] if isinstance(files, list) else touches) if root else {})
@@ -353,7 +381,7 @@ def main(argv: list[str] | None = None) -> int:
 	except ValueError:
 		return 0
 	try:
-		out = hook_reply(hook, board) if isinstance(hook, dict) else None
+		out = hook_reply(hook, board, "--opened" in argv) if isinstance(hook, dict) else None
 	except Exception:  # never a traceback, never exit 1: the complete runs unchanged
 		out = None
 	if out:
