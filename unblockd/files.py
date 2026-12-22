@@ -281,9 +281,16 @@ class FileBackend:
 		return [int(m.group(1)) for tid in self.tickets() if (m := pat.match(tid))]
 
 	# ---------- the board lock ----------
+	def gone(self) -> None:
+		"""Refuse to go on when the board's folder is no longer there (moved to the trash while this process had it open):
+		creating it again would put the write in an orphan folder nobody lists."""
+		if not self.dir.is_dir():
+			raise TicketError(f"this board's folder is gone: {self.dir.as_posix()} (deleted boards move to the trash); nothing was written")
+
 	def runtime(self) -> Path:
 		d = self.rt
 		if not (d / ".gitignore").is_file():  # also when something else made the folder first: it holds a git mirror too, which must never show in git status
+			self.gone()
 			d.mkdir(parents=True, exist_ok=True)  # parallel first calls race here
 			(d / ".gitignore").write_text("*\n", encoding="utf-8")
 		return d
@@ -315,6 +322,7 @@ class FileBackend:
 				time.sleep(0.05)
 		self._held, self._lraw = True, None
 		try:
+			self.gone()  # it may have been moved away while this process waited (a linked worktree keeps its lock elsewhere)
 			yield
 		finally:
 			self._held, self._lraw = False, None

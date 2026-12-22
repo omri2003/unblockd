@@ -11,6 +11,51 @@ One server, many boards. A board is a `tickets/` folder with an
 board…** creates `<root>/<id>/tickets/unblockd.json`. The first board is the
 default; the board you last opened is remembered.
 
+**Archive and delete.** A board admin (or a server admin; with sign-in off, anyone using the board) can archive a board or
+delete it. Both need the system database.
+- **Archived**: still listed (`state: "archived"`) and readable, but read-only: every write (web, MCP, the CLI local or
+  remote) is refused with `board <id> is archived: an admin of <id> can unarchive it ...`. It has no Needs you items and PR
+  sync skips it. Unarchive any time; nothing on disk changes.
+- **Deleted**: hidden at once from everyone; every route answers like a board that does not exist. Its admins still see it
+  in the board list (`state: "deleting"`, `purge_after`) and can restore it until then (24 hours); its members come back
+  with it. A deleted board can't be archived: restore it first. After the 24 hours the web server (and the HTTP MCP
+  server) moves it out of unblockd, without deleting anything: they check at start (a server that was down at the
+  deadline does it then) and every 5 minutes, never while answering a request. Without a running server, run
+  `python -m unblockd.cli system purge` from cron. A board under an `UNBLOCKD_ROOT` has its `tickets/` folder (with its git
+  history, when it is its own repo) renamed, while holding the board's lock, to
+  `<root>/.unblockd-trash/<id>-<YYYYMMDDTHHMMSSZ>/tickets`. A registered folder elsewhere is only unregistered (the folder
+  stays). A registered database board is exported to `<trash>/<id>-<stamp>/`: `tickets/` as a files board (settings,
+  tickets, attachments, images), its whole history in `tickets/.unblockd/activity.jsonl`, its runtime documents in
+  `tickets/.unblockd/<name>.json`, and its docs and architecture notes at their paths beside `tickets/` (`docs/...`).
+  Everything is read back and compared before anything is dropped from the database, and the board must not have changed
+  meanwhile. Only one process moves a board, and it checks right before the move that the board was not restored meanwhile.
+  A program that still had the board open when it moved gets `this board's folder is gone` on its next write; nothing is
+  created again at the old place. `<trash>` is `UNBLOCKD_TRASH`, else the `trash` folder next to a SQLite system database. A move that fails
+  (a file in use on Windows, an export that differs) keeps the board deleted and restorable and is tried again a minute
+  later. Its members are removed once it is moved out (members belong to a board id: a board that then takes the id, e.g.
+  `proj-2` becoming `proj`, does not get the purged board's members; set its members again).
+- A delete that could never be carried out is refused at once, with what to do instead:
+  - a board listed by `TICKETS_DIR` / `UNBLOCKD_BOARDS` (it would come back at the next start: take it out of that list);
+  - a `tickets/` folder that is a link, or sits on another disk or mount than its root (archive it instead);
+  - a database board with nowhere safe for its export (a Postgres system database without `UNBLOCKD_TRASH`, or, in a
+    container, a trash folder that is not on a mounted volume);
+  - a SQLite database board stored in the system database's own file (move it with `migrate` first, or archive it).
+- Archived and deleted boards are remembered by location, so a rescan does not bring them back. A new board created or
+  registered at a location starts active, whatever an earlier board there was (while a board there is being moved to the
+  trash, creating or registering one is refused for that minute). A CLI in a linked git worktree reads the
+  main checkout's state. The CLI and the server must see a board at the same path for its state to apply to both: with
+  Docker, the CLI on the host sees host paths while the server sees `/data/...`, so archive and delete through the server
+  (`UNBLOCKD_URL`) there.
+- When the system database can't be read, every board is read-only (writes say `can't read board states from the system
+  database ...`) until it can be read again; boards are never treated as active by mistake, and deleted boards stay hidden.
+  The local CLI reads the states without creating or upgrading the system database (a 3 s timeout on Postgres); a SQLite
+  system database in a folder the CLI's user can't write is read as it is, unless changes still wait in its `-wal` file
+  (then writes are refused, with how to fix it).
+- `<root>/.unblockd-trash` holds a `.gitignore` of `*`, so a root inside a git working tree never commits it; `git clean -x`
+  there would delete it.
+- Workers can't archive, delete or restore (a worker-shaped `by` is refused, on the web, MCP and the CLI's `--by` /
+  `--agent`); every change is in the audit list (`users audit`).
+
 | Env var | Meaning |
 |---|---|
 | `HOST`, `PORT` | Address the web server binds (default `127.0.0.1`, `8787`). A non-loopback `HOST` without `UNBLOCKD_TOKEN` refuses to start (also the HTTP MCP server) unless `UNBLOCKD_ALLOW_OPEN=1`. |
@@ -18,6 +63,7 @@ default; the board you last opened is remembered.
 | `UNBLOCKD_URL`, `UNBLOCKD_BOARD` | CLI only: send commands to a running server (with `UNBLOCKD_TOKEN`) instead of opening the folder. |
 | `UNBLOCKD_ROOT` | Folder(s) of projects to scan (`:`-separated, `;` on Windows). Needed to create boards. |
 | `TICKETS_DIR`, `UNBLOCKD_BOARDS` | Explicit tickets folders, config optional, or database boards (`sqlite:///x.db#payments`, see Storage connectors). |
+| `UNBLOCKD_TRASH` | Folder for the exports of deleted database boards (see Boards: Archive and delete). Default: the `trash` folder next to a SQLite system database; required to delete a database board when the system database is on Postgres. In a container it must be on a mounted volume. |
 | `UNBLOCKD_SYSTEM_DB` (or `UNBLOCKD_SYSTEM_DB_FILE`) | Where unblockd keeps its own data (registered boards, connectors; see The system database): a SQLite file path, `sqlite:///path.db` or `postgres://user:pass@host/db`. Default `~/.unblockd/system.db` (Docker image: `/data/system.db`), created on first start. `_FILE` = a file holding the value (Docker / Kubernetes secrets); setting both is refused. |
 | `UNBLOCKD_TOKEN` | Optional shared token. Set: `/api/*` needs `Authorization: Bearer <token>` or the cookie that opening `/?token=<token>` once sets. Unset: no auth, so keep it on localhost. Refused once sign-in is on (see Users and roles). |
 | `UNBLOCKD_USERS` | Sign-in with users and per-board roles (see Users and roles). `1` = on, `0` = off. Unset = on when the system database has a user or sign-in was on before. Set `1` on any server several people use. Either way the start is refused when the users can't be read (tried for about 10 s), except with it unset and no system database file yet. |
@@ -749,7 +795,7 @@ Build the image once first (`docker compose build`), or use `ghcr.io/omri2003/un
 
 Workers: the protocol is the file `unblockd/WORK_LOOP.md` (shipped in the package, same for every board, not configurable). The `work_loop` prompt (`board`, `profile`) and the `unblockd://work-loop` resource carry the claim, heartbeat, complete / release / `ask_human` protocol, so any MCP client can run it without the orchestrator skill. The file ends with two rules: *Never go silent* (stop a claimed ticket only through `ask_human` or `release`, never by just stopping) and *Your board's policy* (board / profile docs such as `AGENT_POLICY.md` say how to do the work; if they conflict with the protocol, the protocol wins and the worker says so in its summary). The Docs view lists the protocol as a **built-in** doc (`unblockd://work-loop`, `builtin: true` in `GET /knowledge`, openable with View file / `read_doc`, shown with generic values: workers get their board, profile and name filled in) that every open ticket reads; it is not inlined into `context()`, which carries `protocol: "unblockd://work-loop"` instead.
 
-Tools: `list_boards`, `create_board`, `board_info` (owners, pillars, agent
+Tools: `list_boards` (each with `state`: active, or archived = read-only; a deleted board only for its admins), `create_board`, `board_info` (owners, pillars, agent
 profiles, unblockd's `version`; the server's initialize reply carries it too), `work_plan` (orchestrators start here), `next_ready` (single agents
 start here for a read-only queue; `agent=`, `tag=`), `list_tickets` (`fields=`, `limit=`, `touches=`, `component=`: see Tickets), `get_ticket`, `create_ticket` (needs `agent`), `create_tickets` (a plan in one call, see Tickets), `needs_you` (what waits on a person: the Needs you panel's items, same as `GET /api/needs`), `accept_ticket`, `approve_ticket` (the human side of review: done + who approved),
 `update_ticket`, `update_tickets` (several in one all-or-nothing call, see Tickets), `split_ticket`, `delete_ticket`; for workers `claim_next`, `claim_ticket`,
@@ -793,6 +839,8 @@ python -m unblockd.cli --dir <repo>/tickets list   # open tickets (every status 
 python -m unblockd.cli --dir <repo>/tickets list --status todo
 python -m unblockd.cli --dir <repo>/tickets knowledge   # open tickets with no doc of their own (+ the docs suggested for each) and broken doc references
 python -m unblockd.cli system info|boards|connectors   # the system database (registered boards, connectors): see The system database
+python -m unblockd.cli boards archive|unarchive|delete|restore alpha [--by NAME]   # see Boards: Archive and delete (with UNBLOCKD_URL: on that server, as your key's person); a worker's name is refused
+python -m unblockd.cli system purge [--now alpha --yes]   # move deleted boards past their 24 h to the trash (for cron); --now: this one without waiting (on the server), only with --yes
 python -m unblockd.cli --dir <repo>/tickets agents-md [--write CLAUDE.md]   # the short block for CLAUDE.md / AGENTS.md (see Connect the MCP server)
 python -m unblockd.cli --dir <repo>/tickets list --fields touches,parent,done_when --limit 50   # extra keys per row; body / notes only when named
 python -m unblockd.cli --dir <repo>/tickets list --touches unblockd/store.py   # tickets whose touches overlap it (the claim rule), with touches + holder
@@ -838,7 +886,13 @@ so keep the host awake while agents work, or run it on a machine that stays on.
 
 ```
 GET    /healthz                       (no /api, no auth) {"status": "ok", "version": "0.2.0"}: container health check / k8s probes
-GET    /api/boards                    every board with ticket counts
+GET    /api/boards                    every board with ticket counts and "state": "active" | "archived"; a deleted board ({id, title, state: "deleting",
+                                      purge_after}) only for who may restore it
+PATCH  /api/boards/<id>               {"state": "archived" | "active" | "deleting"} -> {id, state, purge_after?, trash? | unregister?}: archive,
+                                      unarchive, delete, restore (see Boards: Archive and delete). A board admin or a server admin; not a worker;
+                                      the same state again = no change; 400 without the system database, for a delete that could never be carried out
+                                      (see there), deleting -> archived (restore first), while the board is being moved to the trash, or when the
+                                      state changed meanwhile
 GET    /api/needs                     every board's tickets waiting on a person, for the UI's Needs you panel (read-only):
                                       [{"id", "title", "items": [{"id", "kind": "question"|"review"|"proposal"|"stuck", "title", "priority", "score", "unblocks",
                                       "since", "waiting_on", "missing_blockers", "stale_days" (only when stale), "done_when", "guidelines", "result",
@@ -943,8 +997,9 @@ Off by default: a solo install behaves exactly as without it. Turn it on with `U
 - **What roles do not cover**: the local CLI (`--dir`), the MCP server over stdio and editing ticket files directly use the
   board without signing in, so they are trusted as whoever runs them. Roles apply to the web server, the HTTP MCP server and
   the CLI against `UNBLOCKD_URL`.
-- Every users, keys and members change is kept in an audit list (`users audit`). Unregistering a board
-  (`system remove-board`) drops its members. Replies carry `Cache-Control: private, no-cache` and `Vary: Cookie, Authorization`.
+- Every users, keys, members and board archive / delete / restore / purge change is kept in an audit list (`users audit`).
+  Unregistering a board (`system remove-board`) drops its members; archiving or deleting keeps them (a restore brings them
+  back), moving a deleted board to the trash drops them. `board.archive` and `board.delete` are admin actions. Replies carry `Cache-Control: private, no-cache` and `Vary: Cookie, Authorization`.
 - The HTTP MCP server reads the key of every call again (a revoked key stops within seconds) and keeps each session with
   the key that opened it (another key on that session = 403).
 
@@ -1067,7 +1122,7 @@ python -m unblockd.cli system add-board ops --location /srv/ops/tickets --title 
 python -m unblockd.cli system add-connector main "sqlite:////srv/unblockd/boards.db"
 python -m unblockd.cli system add-board payments --connector main            # board "payments" in that database
 python -m unblockd.cli system boards
-python -m unblockd.cli system remove-board ops                                # the registration only: tickets stay
+python -m unblockd.cli system remove-board ops                                # the registration only: tickets stay (an archived or deleted state of its location goes too)
 ```
 
 `--location` is a folder (must exist) or a database URL + `#board`; with `--connector` it is the board's key in that

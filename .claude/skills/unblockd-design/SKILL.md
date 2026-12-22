@@ -49,7 +49,7 @@ Ties go to the simplest thing that works.
 
 ### 2.2 Do not re-propose what exists
 
-Check AGENTS.md, UI-REFERENCE.md and the `?` sheet first. Already built: Board, Graph, Docs, Map and Roadmap views; the `Ctrl/Cmd+K` command palette; the Board's List layout (`l`); `j`/`k` card focus; `p` then `0`-`3` priority; `b` / the drawer's one-pick Blocked by and Blocks pickers; keyboard verbs `e` `1`-`4` `x` `o` (UI-7); bulk bar; Needs you panel (`i`); digest; split; Undo toasts; settings (theme, density, digest); free pickers; Component and Milestone filters and Group by; agent stats panel. Improve them. Do not add a second one.
+Check AGENTS.md, UI-REFERENCE.md and the `?` sheet first. Already built: Board, Graph, Docs, Map and Roadmap views; the `Ctrl/Cmd+K` command palette; the Board's List layout (`l`); `j`/`k` card focus; `p` then `0`-`3` priority; `b` / the drawer's one-pick Blocked by and Blocks pickers; keyboard verbs `e` `1`-`4` `x` `o` (UI-7); bulk bar; Needs you panel (`i`); digest; split; Undo toasts; settings (theme, density, digest); free pickers; board overview with Archive / Delete / Restore boards; Component and Milestone filters and Group by; agent stats panel. Improve them. Do not add a second one.
 
 ## 3. Hard rules (from UI-REFERENCE.md "Conventions (UI)")
 
@@ -73,6 +73,7 @@ Check AGENTS.md, UI-REFERENCE.md and the `?` sheet first. Already built: Board, 
 
 ### 4.1 Undo, not confirm
 - Reversible actions use a toast with Undo (`toast(msg,{err,undo})`). Undo is one PATCH back. Do not add `window.confirm`. The Map delete uses an inline confirm sentence instead.
+- Archive and Delete of a whole board ask first in a drawer form (they change the board for everyone), then still toast with Undo; Delete uses `.btn.danger` (UI-REFERENCE "Archive, delete, restore", "Danger styling").
 - A refusal from the store shows in the place of the action (inline text or a toast with the server's message). Never drop it silently.
 
 ### 4.2 Drafts survive the poll

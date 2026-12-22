@@ -54,7 +54,8 @@ class SystemDbTest(unittest.TestCase):
 		db = sqlite3.connect(home / ".unblockd" / "system.db")
 		self.addCleanup(db.close)
 		self.assertEqual({r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}, {"us_meta", "us_orgs", "us_connectors", "us_boards",
-		                                                                                                 "us_users", "us_members", "us_keys", "us_sessions", "us_audit"})  # step 2: local users (users.py)
+		                                                                                                 "us_users", "us_members", "us_keys", "us_sessions", "us_audit",  # step 2: local users (users.py)
+		                                                                                                 "us_board_state"})  # step 3: archived and deleted boards
 		self.assertEqual(db.execute("SELECT id FROM us_orgs").fetchall(), [("default",)])  # every row names its org (CORE-69 adds users to it)
 
 	def test_env_and_file_forms(self):
