@@ -735,7 +735,7 @@ def read_doc(path: str | None = None, paths: list[str] | None = None, board: str
 def write_doc(path: str, text: str, ticket: str, agent: str | None = None, sha: str | None = None, reason: str = "", board: str | None = None, by: str | None = None) -> dict:
 	"""Change or create a repo doc (.md / .txt) for the ticket you hold: text = the doc's WHOLE new content; sha = the `sha` read_doc
 	gave you (an existing doc), none = a new doc. A worker never writes docs directly: the edit waits in Needs you for a person to
-	accept (reply {proposal, path, base_sha, note}); a doc changed since your read is an error with its current text: merge and retry.
+	accept (reply {proposal, path, base_sha, note}); a doc changed since your read is an error: read_doc it again, redo your edit on that text, retry.
 	reason = one line for the reviewer. Your own repo checkout? Edit files there as usual; this is for docs the board keeps (a database
 	board) and edits a person should see before they become context."""
 	return kn.write_doc(BOARDS.get(board), path, text, expected=sha, by=_who(agent, by), ticket=ticket, reason=reason)

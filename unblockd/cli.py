@@ -479,7 +479,7 @@ def main(argv: list[str] | None = None) -> int:
 	pd = sub.add_parser("put-doc", help="write a doc (.md / .txt): into the repo on a folder board, into the database on a database board")
 	pd.add_argument("path")
 	pd.add_argument("--file", required=True, help="the doc's whole new text: a local file, or - for stdin")
-	pd.add_argument("--sha", help="the sha you last read (GET docs/<path>, or the conflict error of an earlier put-doc): needed to change an existing doc; none = create")
+	pd.add_argument("--sha", help="the sha you last read (`doc PATH` prints it): needed to change an existing doc; none = create")
 	pd.add_argument("--by", default="human", help="a worker's name (a profile's) proposes the edit instead: a person accepts it in Needs you")
 	pd.add_argument("--ticket", help="the ticket the edit is for (a worker: one it holds); named in the doc event")
 	pd.add_argument("--reason", default="", help="one line for the person reviewing a worker's edit")
