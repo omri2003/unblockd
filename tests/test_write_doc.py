@@ -187,7 +187,7 @@ class DocEdits(unittest.TestCase):
 			kn.accept_doc_edit(self.s, got["proposal"], "backend-2")
 		out = kn.accept_doc_edit(self.s, got["proposal"], "omri")
 		self.assertEqual((out["ticket"], self.guide.read_bytes()), (self.t, b"# Guide\n\nTwo.\n"))
-		self.assertEqual([e["event"] for e in self.s.activity(limit=2)], ["doc_accepted", "doc"])
+		self.assertEqual([(e["event"], e["ticket"]) for e in self.s.activity(limit=2)], [("doc_accepted", self.t), ("doc", self.t)])  # docs: "doc with the ticket"
 		self.assertEqual([i for i in self.s.needs() if i["kind"] == "doc_edit"], [])
 
 	def test_a_doc_changed_since_is_never_overwritten(self):
@@ -262,6 +262,36 @@ class DocEdits(unittest.TestCase):
 		self.assertEqual(self.s.activity(limit=1)[0]["note"], "edit docs/guide.md: " + "a" * 300)
 		kn.reject_doc_edit(self.s, eid, "omri", "c" * 300 + "d" * 50)
 		self.assertEqual(self.s.activity(limit=1)[0]["note"], "docs/guide.md proposed by backend-1: " + "c" * 300)
+
+	def test_reason_is_one_line(self):  # docs: "the one-line `reason`": every whitespace run (newlines too) = one space, then the 300 cap
+		eid = kn.write_doc(self.s, "docs/guide.md", "# Guide\n\nTwo.\n", by="backend-1", ticket=self.t, reason="  say\ntwo\r\n\n\tnow  ")["proposal"]
+		self.assertEqual(kn.edit_items(self.s)[0]["reason"], "say two now")
+		self.assertEqual(self.s.activity(limit=1)[0]["note"], "edit docs/guide.md: say two now")
+		long = kn.write_doc(self.s, "docs/guide.md", "# Guide\n\nThree.\n", by="backend-1", ticket=self.t, reason="a\n" * 200)["proposal"]  # 400 chars as one line
+		self.assertNotEqual(long, eid)
+		self.assertEqual(kn.edit_items(self.s)[0]["reason"], ("a " * 150)[:300])
+		kn.reject_doc_edit(self.s, long, "omri", "not\n\nnow\n")
+		self.assertEqual(self.s.activity(limit=1)[0]["note"], "docs/guide.md proposed by backend-1: not now")
+
+	def test_a_damaged_edit_is_never_written(self):  # the stored text no longer matches its sha: accept refuses, the doc stays
+		eid = self.propose()["proposal"]
+		doc = self.s.backend.get_doc(kn.EDITS)
+		doc["items"][0]["text"] = "# Guide\n\nTampered.\n"
+		self.s.backend.put_doc(kn.EDITS, doc)
+		with self.assertRaisesRegex(TicketError, rf"^doc edit {eid} is damaged \(its text no longer matches its sha\): reject it$"):
+			kn.accept_doc_edit(self.s, eid, "omri")
+		self.assertEqual(self.guide.read_bytes(), b"# Guide\n\nOne.\n")
+		self.assertEqual([i["edit"] for i in kn.edit_items(self.s)], [eid])
+
+	def test_a_proposer_whose_profile_was_removed_still_cannot_accept_its_own(self):  # no longer worker-shaped, still not its own judge
+		eid = self.propose()["proposal"]
+		(self.s.dir / "unblockd.json").write_text(json.dumps({"id": "p"}), encoding="utf-8")
+		s = Store(self.s.dir)
+		self.assertIsNone(s.profile_of("backend-1"))
+		with self.assertRaisesRegex(TicketError, r"^backend-1 proposed this edit and can't accept it: someone else decides$"):
+			kn.accept_doc_edit(s, eid, "backend-1")
+		self.assertEqual(self.guide.read_bytes(), b"# Guide\n\nOne.\n")
+		self.assertEqual([i["edit"] for i in kn.edit_items(s)], [eid])
 
 	def test_needs_you_diff_is_cut_at_6000_chars(self):
 		self.propose("".join(f"line {n}\n" for n in range(2000)))  # its diff is ~16,000 chars
@@ -446,11 +476,29 @@ class _DocEditsCli:
 		self.assertEqual((code, got["code"]), (1, "refused"))
 		self.assertRegex(got["error"], r"^accept is a human action, and 'backend-2' is a worker")
 		self.assertEqual(self.guide.read_bytes(), b"# Guide\n\nOne.\n")
+		code, got = self.cli("doc-edits", "--reject", eid, "--by", "backend-2", "--reason", "mine now")  # a worker never rejects either
+		self.assertEqual((code, got.get("code")), (1, "refused"))
+		self.assertRegex(got["error"], r"^reject is a human action, and 'backend-2' is a worker")
+		self.assertEqual([i["edit"] for i in kn.edit_items(self.s)], [eid])  # still waiting for a person
+		self.assertEqual(self.s.activity(limit=1)[0]["event"], "doc_proposed")  # no doc_rejected logged after it
 		code, got = self.cli("put-doc", "docs/guide.md", "--file", str(self.new), "--by", "backend-1")  # no --ticket
 		self.assertEqual((code, got["code"]), (1, "refused"))
 		self.assertIn("CLI --ticket ID", got["error"])
 		code, got = self.cli("put-doc", "docs/guide.md", "--file", str(self.new), "--sha", "0" * 64, "--by", "backend-1", "--ticket", self.t)
 		self.assertEqual((code, got["code"]), (1, "conflict"))
+
+	def test_doc_reads_awkward_paths(self):  # CORE-171: the remote read sends the path encoded; each answer equals the local read
+		docs = self.root / "p" / "docs"
+		for name in ("with space.md", "\u05e9\u05dc\u05d5\u05dd.md", "plus+amp&eq=.md", "100%.md", "50%20off.md"):
+			(docs / name).write_text(f"# {name}\n\nBody of {name}.\n", encoding="utf-8")
+		(docs / "two.md").write_text("# Two\n\n## First\n\nfirst part\n\n## Second\n\nsecond part\n", encoding="utf-8")
+		for path in ("docs/with space.md", "docs/\u05e9\u05dc\u05d5\u05dd.md", "docs/plus+amp&eq=.md", "docs/100%.md", "docs/50%20off.md", "docs/two.md#Second"):  # 100%: unquote keeps a bad escape; %20 is a real one
+			with self.subTest(path=path):
+				want = json.loads(json.dumps(kn.read_doc(self.s, path)))
+				self.assertEqual(self.cli("doc", path), (0, want))
+		section = kn.read_doc(self.s, "docs/two.md#Second")["content"]
+		self.assertIn("second part", section)
+		self.assertNotIn("first part", section)  # a section, not the whole doc: a dropped #fragment reads all of it
 
 	def test_a_person_writes_at_once_from_stdin(self):  # --by a non-worker: put-doc writes, no proposal
 		sha = kn.doc_sha(self.guide.read_bytes())
