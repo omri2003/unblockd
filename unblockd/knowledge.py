@@ -574,12 +574,13 @@ def read_doc(store, path: str) -> dict:
 	if p.stat().st_size > (SECTION_FILE_MAX if anchor else MAX_FILE):  # a section is cut first, so a huge doc can still be read in parts
 		raise TicketError(f"{path} is too big to read here ({p.stat().st_size} bytes)"
 		                  + ("" if anchor else ": read one section with path#heading (the headings are in the doc's outline)"))
-	text, bad = _decode(p)
+	data = p.read_bytes()  # one read for text and sha: a write in between two would pair old text with a newer sha (AI-117)
+	text, bad = _decode(data)
 	rel = p.relative_to(base).as_posix()
 	if anchor:  # one section + the outline, like context() sends it
 		part, outline = section(text, anchor, rel)
 		return {"path": f"{rel}#{anchor}", "content": part, "outline": outline, "links": links_of(part, p, base, store), **({"warning": bad} if bad else {})}
-	return {"path": rel, "content": text, "sha": doc_sha(p.read_bytes()), "links": links_of(text, p, base, store), **({"warning": bad} if bad else {})}  # sha: write_doc's expected
+	return {"path": rel, "content": text, "sha": doc_sha(data), "links": links_of(text, p, base, store), **({"warning": bad} if bad else {})}  # sha: write_doc's expected
 
 
 DOC_EXT = {".md", ".txt"}  # what write_doc writes (API-20): docs, never code or config
@@ -721,8 +722,8 @@ def _edits(store) -> list[dict]:
 def propose_doc(store, path: str, text: str, by: str, ticket: str | None = None, reason: str = "", expected: str | None = None) -> dict:
 	"""A worker's doc edit as a proposal (AI-84): stored with the doc's sha now (base) and the new text's sha, shown in Needs you as
 	kind doc_edit; accept_doc_edit writes it, reject_doc_edit drops it. The worker must hold a live claim on `ticket` (the edit's home
-	in Needs you). A newer proposal for the same doc by the same worker replaces its older one. `expected` (the sha the worker read)
-	must still be current: a stale read is a Conflict with the current text, like write_doc. Returns {proposal, path, base_sha, note}."""
+	in Needs you). A newer proposal for the same doc by the same worker replaces its older one. An existing doc needs `expected` (the
+	sha the worker read), still current: a stale read is a Conflict with the current text, like write_doc. Returns {proposal, path, base_sha, note}."""
 	p, rel = _doc_path(store, path)
 	if not ticket:
 		raise TicketError(f"{by} is a worker: its doc edits are proposals for a person, filed under the ticket it holds: pass the ticket (MCP ticket=<id>, CLI --ticket ID, REST \"ticket\" in the body)")
@@ -738,6 +739,8 @@ def propose_doc(store, path: str, text: str, by: str, ticket: str | None = None,
 			old = p.read_bytes() if p.is_file() else None
 		except OSError as e:  # a replace racing the read (Windows), or a folder
 			raise TicketError(f"cannot read {rel} now ({e.__class__.__name__}): try again")
+		if old is not None and (bad := _decode(old)[1]):  # the worker read U+FFFD for each bad byte: Accept would write them
+			raise TicketError(f"{rel} is {bad} before editing it here")
 		data = _same_endings(text, old or b"").encode("utf-8")
 		if len(data) > MAX_FILE:
 			raise TicketError(f"{rel} would be {len(data)} bytes; docs up to {MAX_FILE} can be written here")
@@ -749,6 +752,8 @@ def propose_doc(store, path: str, text: str, by: str, ticket: str | None = None,
 			               extra={"path": rel, "content": old.decode("utf-8", errors="replace") if old is not None else None, "sha": base})
 		if old is not None and data == old:
 			return {"path": rel, "sha": base, "unchanged": True}
+		if old is not None and not expected:  # AI-117: the text may come from an old copy; base = now would let Accept undo what it missed
+			raise TicketError(f"{rel} exists: read it again, redo your edit on that text and pass its sha (MCP read_doc -> sha=, CLI doc -> --sha, REST GET docs/{rel} -> If-Match), so a change your copy misses is not undone")
 		items = [e for e in _edits(store) if not (e["path"] == rel and e["by"] == by)]
 		if sum(e["by"] == by for e in items) >= EDITS_PER_AGENT or len(items) >= EDITS_MAX:
 			raise TicketError(f"too many doc edits waiting for a person ({EDITS_PER_AGENT} per worker, {EDITS_MAX} per board): put the change in a note (add_note) or ask_human")

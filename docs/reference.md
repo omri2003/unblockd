@@ -476,7 +476,7 @@ the Map at once. On a database board the doc is stored in its database, and a ne
 
 **A worker's doc edit waits for a person** (AI-84). A worker (a name like `backend-1`) never writes a doc: the same write becomes a
 proposal. It needs `ticket` = a ticket the worker holds (the edit's home) and the `sha` it read (`read_doc` returns `sha` for a whole
-file); a doc changed since that read is a 409 with the current text, as for a person. Nothing is written yet: REST answers 202
+file; an existing doc without it is refused, a new doc has none); a doc changed since that read is a 409 with the current text, as for a person. Nothing is written yet: REST answers 202
 `{proposal, path, base_sha, note}`. The proposed text is kept in the board's runtime state (any connector, never in a ticket, so a worker
 cannot change it after a person read it). **Needs you** lists it as **Doc edit** under its ticket's id: who, the one-line `reason` (every run of
 spaces and newlines becomes one space; cut at 300 chars), and the diff against the doc as it is now (none when either side is over
@@ -485,7 +485,7 @@ spaces and newlines becomes one space; cut at 300 chars), and the diff against t
 doc by the same worker replaces its older one; at most 5 wait per worker and 50 per board. Events: `doc_proposed`, `doc_accepted`,
 `doc_rejected` (the webhook announces them) and `doc` with the ticket. MCP `write_doc(path, text, ticket, agent, sha?, reason?)` (a worker
 tool), `accept_doc_edit` / `reject_doc_edit` (human tools); REST `GET doc-edits`, `POST doc-edits/<id>/accept|reject {by, reason?}`;
-CLI `put-doc PATH --file F --by NAME --ticket ID [--reason R]`, `doc-edits [--accept ID | --reject ID]`. A worker with its own checkout
+CLI `put-doc PATH --file F --by NAME --ticket ID [--sha SHA] [--reason R]`, `doc-edits [--accept ID | --reject ID]`. A worker with its own checkout
 still edits repo files there as usual: this is for docs the board keeps (a database board) and edits a person should see first.
 
 ## Architecture: one note per component
