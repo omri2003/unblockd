@@ -66,6 +66,8 @@ def key(system, create: bool = False) -> str:
 			k = _generate(p)
 		except OSError as e:
 			raise TicketError(f"can't read the secret key {p.as_posix()} ({e.strerror or e}): fix its permissions, or set {ENV}") from None
+		except UnicodeDecodeError:
+			raise TicketError(f"the secret key {p.as_posix()} is not UTF-8 text: put the backed-up key file back, or set {ENV}") from None
 		where = p.as_posix()
 	else:
 		where = ENV

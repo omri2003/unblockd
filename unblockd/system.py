@@ -59,6 +59,8 @@ def env(name: str, default: str | None = None) -> str | None:
 			return Path(path).read_text(encoding="utf-8").strip()
 		except OSError as e:
 			raise TicketError(f"{name}_FILE={path}: can't read it ({e.strerror or e})") from None
+		except UnicodeDecodeError:  # PowerShell 5.1's `>` writes UTF-16
+			raise TicketError(f"{name}_FILE={path}: not UTF-8 text (the wrong file, or saved as UTF-16): save it as UTF-8") from None
 	return val if val is not None else default
 
 

@@ -172,6 +172,15 @@ class SecretTest(_Base):
 				self.assertFalse(fp in k or k in fp)
 				self.assertFalse(hashlib.sha256(k.encode()).hexdigest().startswith(fp))  # that hash is the Fernet key
 
+	def test_a_key_file_that_is_not_utf8_is_a_clear_message(self):
+		"""What PowerShell 5.1's `>` writes, given as the backup or lying in the key's own place: said, never a traceback."""
+		bad = self.tmp / "utf16.key"
+		bad.write_text("k" * 40, encoding="utf-16")
+		self.assertRegex(self.key_cmd(UNBLOCKD_SECRET_KEY_FILE=str(bad))["error"], "UNBLOCKD_SECRET_KEY_FILE=.*not UTF-8 text")
+		self.sys.add_connector("pg", self.pg)
+		(self.tmp / "sys" / "secret.key").write_text("k" * 40, encoding="utf-16")
+		self.assertRegex(self.key_cmd()["error"], "secret.key is not UTF-8 text")
+
 	def test_the_start_line(self):
 		from unblockd import web
 		self.assertEqual(web._key_line({"key": "K", "passwords": 2, "fingerprint": "abc123abc123"}), "secret key: K, fingerprint abc123abc123 (2 stored passwords)")

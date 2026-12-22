@@ -928,7 +928,7 @@ python -m unblockd.cli --dir <repo>/tickets list   # open tickets (every status 
 python -m unblockd.cli --dir <repo>/tickets list --status todo
 python -m unblockd.cli --dir <repo>/tickets context BUG-10 BUG-11 [--brief]   # docs + body + notes to read before working them; a shared board doc is sent once
 python -m unblockd.cli --dir <repo>/tickets knowledge   # open tickets with no doc of their own (+ the docs suggested for each) and broken doc references
-python -m unblockd.cli system info|boards|connectors   # the system database (registered boards, connectors): see The system database
+python -m unblockd.cli system info|key|boards|connectors   # the system database (registered boards, connectors): see The system database
 python -m unblockd.cli --dir <repo>/tickets agents-md [--write CLAUDE.md]   # the short block for CLAUDE.md / AGENTS.md (see Connect the MCP server)
 python -m unblockd.cli --dir <repo>/tickets list --fields touches,parent,done_when --limit 50   # extra keys per row; body / notes only when named
 python -m unblockd.cli --dir <repo>/tickets list --touches unblockd/store.py   # tickets whose touches overlap it (the claim rule), with touches + holder
