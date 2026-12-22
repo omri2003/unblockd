@@ -103,6 +103,19 @@ class WikiLinkTest(unittest.TestCase):
 		finally:
 			kn.LIST_MAX = old
 
+	def test_the_viewer_gets_each_wikilinks_file(self):  # UI-132: the server resolves, so the viewer never guesses
+		(self.repo / "docs" / "hub.md").write_text(
+			"---\nup: '[[b/store]]'\n---\n[[Rate limits]] [[rate limits|x]] ![[Session tokens#Expiry]] [[a/store]] [t](../b/store.md)\n"
+			"| [[Session tokens\\|tok]] |\n[[store]] [[gone]] [[diagram.png]] [[#here]] `[[b/store.md]]`\n", encoding="utf-8")
+		d = kn.read_doc(self.s, "docs/hub.md", wiki=True)
+		self.assertEqual(d["wiki"], {"Rate limits": "notes/Rate limits.md", "rate limits": "notes/Rate limits.md",  # keys as written, heading and label off
+		                             "Session tokens": "notes/Session tokens.md", "a/store": "a/store.md"})  # not: a shared name, a missing note, an image, code, front matter
+		self.assertNotIn("wiki", kn.read_doc(self.s, "docs/hub.md"))  # an agent's reply doesn't pay for it
+
+	def test_a_section_resolves_its_own_wikilinks(self):  # UI-132
+		(self.repo / "docs" / "hub.md").write_text("# A\n\n[[a/store]]\n\n# B\n\n[[Rate limits]]\n", encoding="utf-8")
+		self.assertEqual(kn.read_doc(self.s, "docs/hub.md#B", wiki=True)["wiki"], {"Rate limits": "notes/Rate limits.md"})
+
 	def test_escaped_pipe_in_a_table_cell(self):
 		self.assertEqual(self.links("| x | [[Rate limits\\|limits]] |\n"), ["notes/Rate limits.md"])
 

@@ -73,7 +73,7 @@ PUT    docs/<path>                       {"text", "by"?, "ticket"?, "reason"?} +
                                          by = a worker (a profile's name): nothing is written, 202 {proposal, path, base_sha, note} (needs ticket = one it holds)
 GET    doc-edits                         workers' doc edits waiting for a person {edits: [Needs you doc_edit items, diff against the doc now]}
 POST   doc-edits/<id>/accept|reject      {"by", "reason"?}  accept writes the proposed text (409 if the doc changed since); reject drops it
-GET    doc?path=                         one text file from the project repo (+ its links)
+GET    doc?path=[&wiki=1]                one text file from the project repo (+ its links; wiki=1 adds {[[name]]: file}, for the doc viewer)
 GET    tickets/<id>/files/<name>         an attached file  {"name", "content"}
 POST   tickets/<id>/files                {"name", "content"}  attach a text file
 DELETE tickets/<id>/files/<name>
@@ -478,7 +478,7 @@ class Handler(BaseHTTPRequestHandler):
 					return self._send(202 if "proposal" in out else 201 if out.get("created") else 200, out)  # 202: a worker's edit, waiting for a person
 				return self._send(405, {"error": "method not allowed"})
 			if method == "GET" and rest == ["doc"]:
-				return self._send(200, kn.read_doc(store, q.get("path", "")))
+				return self._send(200, kn.read_doc(store, q.get("path", ""), wiki=q.get("wiki") == "1"))
 			if rest[:1] == ["tickets"] and len(rest) == 3 and rest[2] == "context" and method == "GET":
 				# ?ticket=1 adds title, body and lean notes (CLI / Remote ask for it; the UI never does, so its replies are unchanged)
 				c = kn.context(store, rest[1], inline=q.get("inline") != "0", with_ticket=q.get("ticket") == "1")

@@ -109,7 +109,10 @@ try {
 	cli('update', 'HND-1', '--json', '{"status":"done"}'); // CORE-68: done by hand, no summary: the digest counts it, its Done card / List row is marked
 	// UI-112: one markdown renderer. A 12-column table in the Details, in a note and in a linked doc; a code block, a quote, HTML that must stay text, false tables
 	const NL = String.fromCharCode(10), BS = String.fromCharCode(92), wide = (w) => ['| ' + Array.from({ length: 12 }, (_, i) => w + ' column ' + (i + 1)).join(' | ') + ' |', '|' + '---|'.repeat(12), '| ' + Array.from({ length: 12 }, (_, i) => 'value_' + (i + 1) + ' longish-cell-text').join(' | ') + ' |'].join(NL);
-	await writeFile(join(root, 'example/docs/wide.md'), ['# Wide doc', wide('doc'), '> a quote in a doc'].join(NL));
+	await writeFile(join(root, 'example/docs/wide.md'), ['# Wide doc', wide('doc'), '> a quote in a doc', '', // UI-132: the viewer's links
+		'[[Link target]] [[link target#Part|by label]] [[no such note]] `[[Link target]]` [`code`](Link%20target.md) [angle](<Link target.md> "t")',
+		'[out](https://example.com/[[wide]]) [in](https://example.com/`x`)', '', '## Part', '', 'See [[Link target]].'].join(NL));
+	await writeFile(join(root, 'example/docs/Link target.md'), '# The target');
 	const mdBody = ['Intro with *italics*, snake_case and __init__.py.', wide('body'), '', '> a quoted line', '', '```js', 'const t = "| a | b |";', '|---|---|', '```', '',
 		'<script>window.MDX=1</script> <img src=x onerror="window.MDX=2">', '', 'false | table', 'no separator | here', '', '`x | y`', '`---|---`', '', 'esc ' + BS + '| a', '--- | ---', '',
 		'- one', '  - nested', '#### Level four'].join(NL);
@@ -195,6 +198,12 @@ try {
 			ok(dv.cols === 12 && dv.quote === 'a quote in a doc' && (w > 600 || dv.scrolls), `[${tag}] UI-112: the doc viewer renders the same tables: ${JSON.stringify(dv)}`);
 			await noOverflow('UI-112 doc with a wide table');
 			if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/ui112-doc-${w}-${theme}.png` });
+			const wl = await page.evaluate(() => { const b = document.querySelector('#docv .body'); return { links: [...b.querySelectorAll('.kdoc')].map(x => [x.textContent, x.dataset.doc]), hrefs: [...b.querySelectorAll('a')].map(x => x.getAttribute('href')), text: b.innerText }; });
+			ok(JSON.stringify(wl.links) === JSON.stringify(['Link target', 'by label', 'code', 'angle', 'Link target'].map(x => [x, 'docs/Link target.md'])), `[${tag}] UI-132: [[links]], %20, <> and code-label links open their doc: ${JSON.stringify(wl)}`);
+			ok(wl.hrefs.every(h => !/[<"\0]/.test(h)), `[${tag}] UI-132: no HTML inside an address: ${JSON.stringify(wl)}`);
+			ok(wl.text.includes('[[no such note]]') && wl.text.includes('[[Link target]]'), `[${tag}] UI-132: a missing note and a link in code stay text: ${wl.text}`);
+			await page.locator('#docv .body .kdoc', { hasText: 'by label' }).click();
+			await page.waitForFunction(() => document.querySelector('#docT')?.textContent === 'docs/Link target.md' && document.querySelector('#docv .body').innerText.includes('The target'));
 			await page.keyboard.press('Escape'); await page.locator('#docv').waitFor({ state: 'hidden' });
 			await page.keyboard.press('Escape'); await page.locator('#drawer').waitFor({ state: 'hidden' });
 		};
