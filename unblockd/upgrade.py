@@ -12,6 +12,11 @@ A database NEWER than this unblockd is always refused (with what to do). `UNBLOC
 upgrade off: an older database is then refused until an admin runs `python -m unblockd.cli db upgrade`. A brand-new
 (empty) database is set up either way: there is nothing to upgrade.
 
+What an SQL step may hold (tests/test_upgrade.py checks every step, CORE-137): all missing steps share one transaction, so
+nothing Postgres refuses or can't use there (CREATE / DROP INDEX CONCURRENTLY, ALTER TYPE ... ADD VALUE, VACUUM) and no BEGIN /
+COMMIT of its own; statements are cut at every ';', so none inside a quoted string, a comment or a trigger body; and no '?',
+which the Postgres connection turns into a parameter.
+
 mode: "auto" (on connect: upgrade unless turned off), "upgrade" (db upgrade: always), "status" (db status: report only).
 A current SQL database is only read (meta table looked up first: an app user without CREATE rights connects); a server
 that waits past the lock timeout while another upgrades gets "another unblockd is upgrading X; try again in a minute".

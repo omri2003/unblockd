@@ -7,6 +7,7 @@ import inspect
 import io
 import json
 import os
+import re
 import sqlite3
 import stat
 import tempfile
@@ -182,6 +183,53 @@ RELEASED = {
 	"system": ["f35c5c7dc7e3e01ad0b31610de3781460ba0ddab8f2365de412d5f1ac8fb3c3a"],
 	"mongo": ["e9eda0e739591f20826ef69d7e3159fae62d050ce597f4ff39f6d4d7e68c719b"],
 }
+
+
+def unsafe(step) -> list[str]:
+	"""Why this SQL step can't run in upgrade.sql: one transaction for all steps, statements cut at every ';'. A step that is a
+	function sends its own statements (nothing is cut, '?' is its parameter): only what no transaction takes is looked for."""
+	quoted = re.compile(r"'(?:[^']|'')*'|\"[^\"]*\"|\$(\w*)\$.*?\$\1\$|--[^\n]*|/\*.*?\*/", re.S)
+	bare = quoted.sub(" ", step) if isinstance(step, str) else ""
+	rules = (("CONCURRENTLY", r"\bCONCURRENTLY\b"), ("ALTER TYPE ... ADD VALUE", r"\bALTER\s+TYPE\b[^;]*\bADD\s+VALUE\b"), ("VACUUM", r"\bVACUUM\b"),
+	         ("its own transaction", r"(?:^|;)\s*(?:BEGIN|COMMIT|ROLLBACK|END)\b"))
+	if not isinstance(step, str):
+		return [why for why, rx in rules[:3] if re.search(rx, inspect.getsource(step), re.I)]
+	return (["';' inside quotes or a comment"] if any(";" in m.group() for m in quoted.finditer(step)) else []) + \
+		(["'?' (read as a parameter on Postgres)"] if "?" in step else []) + [why for why, rx in rules if re.search(rx, bare, re.I)]
+
+
+def _good_step(c, now):
+	for name in ("a", "b"):
+		c.q("INSERT INTO t VALUES (?); ", (name,))
+
+
+def _bad_step(c, now):
+	c.q("CREATE INDEX CONCURRENTLY i ON t (a)")
+
+
+class SafeStepsTest(unittest.TestCase):
+	def test_a_step_that_is_a_function(self):
+		self.assertEqual((unsafe(_good_step), unsafe(_bad_step)), ([], ["CONCURRENTLY"]))
+
+	def test_every_step_runs_in_one_transaction(self):
+		for name, steps in (("sql", sql.STEPS), ("system", sy.STEPS)):
+			for n, step in enumerate(steps):
+				self.assertEqual(unsafe(step), [], f"{name}.py STEPS[{n}]: see the rule in upgrade.py's docstring")
+
+	def test_what_is_refused(self):
+		for step, why in (("CREATE INDEX concurrently i ON t (a)", ["CONCURRENTLY"]),
+		                  ("ALTER TYPE mood\n\tADD VALUE 'ok'", ["ALTER TYPE ... ADD VALUE"]),
+		                  ("INSERT INTO t VALUES ('a;b')", ["';' inside quotes or a comment"]),
+		                  ("INSERT INTO t VALUES ('it''s; b')", ["';' inside quotes or a comment"]),
+		                  ("CREATE FUNCTION f() AS $$ BEGIN; END $$", ["';' inside quotes or a comment"]),
+		                  ("CREATE TABLE t (a TEXT) -- first; then", ["';' inside quotes or a comment"]),
+		                  ("VACUUM t", ["VACUUM"]),
+		                  ("CREATE TABLE t (a TEXT); COMMIT", ["its own transaction"]),
+		                  ("CREATE TRIGGER g AFTER INSERT ON t BEGIN DELETE FROM u; END", ["its own transaction"]),
+		                  ("DELETE FROM t WHERE a ? 'k'", ["'?' (read as a parameter on Postgres)"]),
+		                  ("UPDATE t SET a = 'why?'", ["'?' (read as a parameter on Postgres)"]),
+		                  ("CREATE TABLE t (a TEXT); INSERT INTO t VALUES ('CONCURRENTLY'); ALTER TYPE x RENAME TO y; ALTER TABLE t ADD value TEXT", [])):
+			self.assertEqual(unsafe(step), why, step)
 
 
 class ReleasedStepsTest(unittest.TestCase):
