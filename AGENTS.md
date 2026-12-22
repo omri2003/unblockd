@@ -19,6 +19,7 @@ One line per file; detail in docs/internals.md "Files".
 unblockd/__init__.py    `__version__` = THE version (CORE-84); bump it only in a release PR (CONTRIBUTING.md).
 scripts/release_notes.py  Drafts release notes from merged PRs joined to tickets (DOCS-21); steps: docs/releasing.md. Release PRs need merge commits, not squash.
 scripts/check_version.py  CI: a v* tag must equal `__version__`, else exit 1 and no image.
+scripts/check_test_bites.py  Do a commit's changed tests fail without its source change (red/green; `--mutate` local only)? DOCS-41; CI job `bites`.
 scripts/arch_drift.py   CI, PRs, warn-only: new cross-module imports / `self.backend` calls no docs/arch Connections line names.
 unblockd/store.py       THE rules: ticket CRUD, validation (`FIELDS`), config, derived fields (`_decorate`), routing, claims, activity. Never touches storage: every read/write goes through `self.backend` (CORE-29).
 unblockd/files.py       Files connector (default): one JSON file per ticket, lock file, claims.json, activity.jsonl, attachments, runtime docs, caches. Its public methods ARE the connector API; tests/contract.py is the bar.
@@ -63,7 +64,7 @@ docs/internals.md       How each part works and why: the long reference moved ou
 docs/reference.md       Everything long for users: env vars, boards, profiles, claims, config, ticket format, UI, MCP, CLI, REST API.
 docs/screenshots/       README images; how to regenerate: docs/internals.md "Files".
 example/tickets/        Demo board + config; what `docker compose up` shows with no .env.
-.github/workflows/ci.yml  Jobs `test`, `py311`, `ui`, `image-db`, `image` (detail: docs/internals.md "Files").
+.github/workflows/ci.yml  Jobs `test`, `py311`, `ui`, `bites` (not required), `image-db`, `image` (detail: docs/internals.md "Files").
 ```
 
 ## Decisions
@@ -103,7 +104,7 @@ Owner decisions: do not re-argue them. Date, ticket, decision, one-line reason; 
 
 ## How to verify a change
 
-1. `python -m unittest` (all green).
+1. `python -m unittest` (all green; say how many skipped).
 2. `NODE_PATH=$(npm root -g) node tests/ui_smoke.mjs` (CI runs it; ~5 s; `PW_CHANNEL=msedge|chrome` = installed browser, `PW_BROWSER=firefox|webkit` = other engine after `npx playwright install firefox webkit`). Fix what it reports before going on.
 3. UI: run `UNBLOCKD_ROOT=<a temp folder with a copy of example/ or real tickets> PORT=8822
    python -m unblockd.web`, then headless Chromium via Playwright (preinstalled in Claude's
@@ -112,6 +113,15 @@ Owner decisions: do not re-argue them. Date, ticket, decision, one-line reason; 
 4. Chat without key: point `ANTHROPIC_BASE_URL` at tiny fake server (pattern in tests/test_chat.py) and set `ANTHROPIC_API_KEY=x`.
 5. Say what you did NOT verify (real Docker, real API key, real MCP client, touch devices).
 6. A measured gain (hints, ranking, eval) needs a dumb control beside it, e.g. "always the most common answer": AI-101's co-change hints tied "always the 2 most-changed docs" (AI-106).
+
+## Tests that bite
+
+DOCS-41; check: `python scripts/check_test_bites.py [COMMIT]` (`--mutate` local only).
+1. Fail without the fix: run the script, or revert the source and rerun. Why: 7 of 9 AI-84 tests failed only on a missing keyword.
+2. Expected values from `done_when`, the ticket or docs; documented numbers as literals. Why: AI-84's unpinned caps survived mutation.
+3. Assert results, not calls: exact values or `assertRaisesRegex`; never bare `assertTrue` / `assertIsNotNone` / `assertRaises(Exception)`. Why: AI-114's argv-only tests passed red/green.
+4. Never edit or skip a test to get green; `add_note` why. Why: ImpossibleBench: agents gamed tests on 39-76% of impossible tasks.
+5. A new Store write: a test through each front door it adds (API-31). Why: AI-113's `Remote` claim shipped untested.
 
 ## Traps that already bit
 
@@ -168,7 +178,7 @@ Work on this repo is tracked as tickets. Follow the worker protocol (MCP prompt 
 1. Claim before you start: `claim_next(agent=<profile>-<n>)` or `claim_ticket(id, agent)`. Never build on a ticket you did not claim.
 2. Read the ticket, ALL its notes and its `context` first; `done_when` is the bar for done.
 3. `heartbeat(id, agent, note)` at least every 5 minutes: a silent claim expires and the ticket goes back to todo.
-4. Finish with `complete(id, agent, summary, files, refs)`: cause -> fix -> tests; NOT verified: ... Never move a ticket to done with update.
+4. Finish with `complete(id, agent, summary, files, refs)`: cause -> fix -> tests (tests: <name> failed without the fix); NOT verified: ... Never move a ticket to done with update.
 5. A decision only a human can make: `ask_human(id, agent, question)`. Can't finish: `release(id, agent, reason)`.
 Without MCP: `python -m unblockd.cli --dir tickets claim --agent NAME [--id ID]`, `heartbeat ID --agent NAME --note ...`,
 `complete ID --agent NAME --summary ... --file PATH --ref PR`, `ask ID --agent NAME --question ...` (other machine: set UNBLOCKD_URL).

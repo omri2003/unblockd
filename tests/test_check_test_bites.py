@@ -1,0 +1,171 @@
+"""DOCS-41: scripts/check_test_bites.py on tiny throwaway git repos: each fixture commit gets its exact verdict.
+
+The tool exists so tests can't lie; these tests pin that the tool can't either: no "bites" for a test that passes
+without the change, no "killed" when nothing ran green, no "survived" when no test ran, temp worktrees always removed.
+"""
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts" / "check_test_bites.py"
+HAS_GIT = bool(shutil.which("git"))
+ENV = {**os.environ, "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "T",
+       "GIT_COMMITTER_EMAIL": "t@example.com", "GIT_TERMINAL_PROMPT": "0"}
+
+BASE_TEST = '''import unittest
+from pkg import mod
+
+
+class ModTest(unittest.TestCase):
+	def test_name(self):
+		self.assertEqual(mod.NAME, "x")
+'''
+
+
+def git(cwd, *args):
+	return subprocess.run(["git", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", *args],
+	                      cwd=cwd, env=ENV, check=True, capture_output=True, text=True).stdout
+
+
+def _load():
+	spec = importlib.util.spec_from_file_location("check_test_bites", SCRIPT)
+	mod = importlib.util.module_from_spec(spec)
+	spec.loader.exec_module(mod)
+	return mod
+
+
+@unittest.skipUnless(HAS_GIT, "needs git")
+class BitesTest(unittest.TestCase):
+	def setUp(self):
+		self.cb = _load()
+		self.tmp = Path(tempfile.mkdtemp())
+		self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+		self.repo = self.tmp / "repo"
+		self.repo.mkdir()
+		git(self.repo, "init", "-q")
+		self.commit("base", {"pkg/__init__.py": "", "pkg/mod.py": 'NAME = "x"\nLIMIT = 1\n', "tests/__init__.py": "",
+		                     "tests/test_mod.py": BASE_TEST})
+
+	def commit(self, msg, files):
+		for path, text in files.items():
+			p = self.repo / path
+			p.parent.mkdir(parents=True, exist_ok=True)
+			p.write_text(text, encoding="utf-8", newline="\n")
+		git(self.repo, "add", "-A")
+		git(self.repo, "commit", "-qm", msg)
+
+	def run_check(self, **kw):
+		lines = []
+		code = self.cb.check(self.repo, "HEAD", say=lines.append, **kw)
+		return code, lines
+
+	def test_a_real_bite(self):
+		self.commit("limit 3", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n',
+		                        "tests/test_mod.py": BASE_TEST + "\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.LIMIT, 3)\n"})
+		code, lines = self.run_check()
+		self.assertIn("  tests added/changed: 1", lines)
+		self.assertIn("    test_mod.ModTest.test_limit: bites (fail: AssertionError: 1 != 3)", lines)
+		self.assertEqual((code, lines[-1]), (0, "result: OK, 1 of 1 changed tests bite"))
+
+	def test_a_test_that_passes_on_the_parent_does_not_bite(self):
+		self.commit("limit 3, test checks the name", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n',
+		                                              "tests/test_mod.py": BASE_TEST + '\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.NAME, "x")\n'})
+		code, lines = self.run_check()
+		self.assertIn("    test_mod.ModTest.test_limit: DOES NOT BITE: passes without the source change", lines)
+		self.assertEqual((code, lines[-1]), (1, "result: DOES NOT BITE: 0 of 1 bite, 1 do not, 0 could not be judged"))
+
+	def test_no_tests_says_so_and_runs_no_mutant(self):
+		self.commit("limit 3, no test", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n'})
+		for mutate in (False, True):
+			code, lines = self.run_check(mutate=mutate)
+			self.assertIn("  tests added/changed: 0", lines)
+			self.assertEqual((code, lines[-1]), (0, "result: OK, no tests: the commit added or changed no test, so nothing was checked"))
+			self.assertFalse([ln for ln in lines if "mutant" in ln or "survived" in ln or "killed" in ln], lines)
+
+	def test_an_import_error_is_an_error_never_killed(self):
+		self.commit("limit 3, test imports a name that does not exist", {
+			"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n',
+			"tests/test_new.py": "import unittest\nfrom pkg.mod import missing\n\n\nclass NewTest(unittest.TestCase):\n\tdef test_it(self):\n\t\tself.assertEqual(missing, 3)\n"})
+		for mutate in (False, True):
+			code, lines = self.run_check(mutate=mutate)
+			verdict = [ln for ln in lines if ln.startswith("    test_new.NewTest.test_it: ")]
+			self.assertEqual(len(verdict), 1, lines)
+			self.assertRegex(verdict[0], r"^    test_new\.NewTest\.test_it: ERROR: not green on the commit \(error: ImportError: cannot import name 'missing'")
+			self.assertEqual(code, 2)
+			self.assertFalse([ln for ln in lines if "killed" in ln or "survived" in ln], lines)
+		self.assertEqual(lines[-1], "mutants: not run, no green changed test to run them against")
+
+	def test_a_commit_with_no_source_change(self):
+		self.commit("only a test", {"tests/test_mod.py": BASE_TEST + "\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.LIMIT, 1)\n"})
+		code, lines = self.run_check()
+		self.assertEqual(lines[1:], ["  source changed: -", "  tests added/changed: 1", "result: OK, no source changed (nothing to check)"])
+		self.assertEqual(code, 0)
+
+	def test_a_stateful_test_is_an_error_not_a_bite(self):
+		# The second-run guard: this test passes only once per worktree, so it "fails" without the change for the wrong reason.
+		once = ("\n\tdef test_once(self):\n\t\tfrom pathlib import Path\n\t\tmark = Path(__file__).resolve().parents[2] / 'ran'\n"
+		        "\t\tself.assertEqual(mark.exists(), False)\n\t\tmark.write_text('x')\n\t\tself.assertEqual(mod.LIMIT, 3)\n")
+		self.commit("limit 3, stateful test", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n', "tests/test_mod.py": BASE_TEST + once})
+		code, lines = self.run_check()
+		self.assertIn("    test_mod.ModTest.test_once: ERROR: green once, not on the second run (fail: AssertionError: True != False): "
+		              "flaky or stateful, red means nothing", lines)
+		self.assertEqual((code, lines[-1]), (2, "result: ERROR: 0 of 1 bite, 0 do not, 1 could not be judged"))
+
+	def test_a_changed_helper_counts_only_for_the_tests_that_use_it(self):
+		# CORE-171's shape: the fix's only test change was in a helper; the test method's own text never changed.
+		helper = BASE_TEST + "\n\tdef limit(self):\n\t\treturn {}\n\n\tdef test_limit(self):\n\t\tself.assertEqual(self.limit(), 3)\n"
+		self.commit("helper", {"tests/test_mod.py": helper.format("3")})
+		self.commit("limit 3, the helper reads it", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n', "tests/test_mod.py": helper.format("mod.LIMIT")})
+		code, lines = self.run_check()
+		self.assertIn("  tests added/changed: 1", lines)  # test_limit through its helper; never test_name
+		self.assertIn("    test_mod.ModTest.test_limit: bites (fail: AssertionError: 1 != 3)", lines)
+		self.assertEqual(code, 0)
+
+	def test_mutation_one_killed_one_survived(self):
+		self.commit("a and b", {"pkg/mod.py": 'NAME = "x"\nA = 3\nB = 5\n',
+		                        "tests/test_mod.py": BASE_TEST + "\n\tdef test_a(self):\n\t\tself.assertEqual(mod.A, 3)\n"})
+		code, lines = self.run_check(mutate=True)
+		self.assertIn("    test_mod.ModTest.test_a: bites (weak: only a missing name: AttributeError: module 'pkg.mod' has no attribute 'A')", lines)
+		self.assertIn("    SURVIVED pkg/mod.py:3 5 -> 6 | B = 5", lines)
+		self.assertRegex(lines[-1], r"^mutants: 2 run, 1 survived, 1 killed \(\d+\.\ds\)$")
+		self.assertEqual(code, 3)
+		code, lines = self.run_check(mutate=True, max_mutants=1)
+		self.assertRegex(lines[-1], r"^mutants: 1 run, 0 survived, 1 killed, stopped at --max 1 \(\d+\.\ds\)$")
+		self.assertEqual(code, 0)
+		code, lines = self.run_check(mutate=True, time_limit=0)
+		self.assertRegex(lines[-1], r"^mutants: 0 run, stopped at --time-limit 0s \(\d+\.\ds\)$")
+		self.assertEqual(code, 2)
+
+	def test_the_temp_worktree_is_removed_and_never_inside_the_repo(self):
+		self.commit("limit 3", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n',
+		                        "tests/test_mod.py": BASE_TEST + "\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.LIMIT, 3)\n"})
+		before = sorted(p.name for p in self.repo.iterdir())
+		seen = []
+		real = self.cb.run_tests
+		self.cb.run_tests = lambda wt, ids, **kw: (seen.append(Path(wt)), real(wt, ids, **kw))[1]
+		self.addCleanup(setattr, self.cb, "run_tests", real)
+		code, _ = self.run_check()
+		self.assertEqual(code, 0)
+		self.assertEqual(len(seen), 3)  # green, red, green again
+		self.assertEqual(seen[0].parent.parent, Path(tempfile.gettempdir()))
+		self.assertEqual((seen[0].exists(), seen[0].parent.exists()), (False, False))  # the worktree and its temp dir
+		self.assertEqual(git(self.repo, "worktree", "list", "--porcelain").count("worktree "), 1)
+		self.assertEqual(sorted(p.name for p in self.repo.iterdir()), before)
+
+	def test_cli_exit_code_and_a_bad_commit(self):
+		self.commit("only a test", {"tests/test_mod.py": BASE_TEST + "\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.LIMIT, 1)\n"})
+		r = subprocess.run([sys.executable, str(SCRIPT), "HEAD", "--repo", str(self.repo)], capture_output=True, text=True, encoding="utf-8")
+		self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "result: OK, no source changed (nothing to check)"))
+		r = subprocess.run([sys.executable, str(SCRIPT), "nosuchref", "--repo", str(self.repo)], capture_output=True, text=True, encoding="utf-8")
+		self.assertEqual(r.returncode, 2)
+		self.assertRegex(r.stdout, r"^ERROR: git rev-parse")
+
+
+if __name__ == "__main__":
+	unittest.main()

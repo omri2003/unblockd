@@ -87,6 +87,35 @@ jobs:
       - run: npx playwright install chromium  # no --with-deps: the ubuntu runner already has Chrome's system libraries (apt took ~11 min)
       - run: node tests/ui_smoke.mjs
 
+  bites:
+    # DOCS-41: does each commit's changed test fail without that commit's source change (AGENTS.md "Tests that bite")?
+    # Red/green only, cheap: the changed tests, 3 runs per commit. Mutation (--mutate) never runs in CI: minutes per commit,
+    # and survivors include equivalent mutants a person has to read. NOT a required check: a red run here is a report, it
+    # blocks no merge. Making it required needs the owner's ruleset change (CONTRIBUTING.md, "Protect main").
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # every commit of the PR and its parents
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -r requirements.txt -r requirements-db.txt  # as py311: MCP tests run instead of skipping (a skip = "could not judge")
+      - name: Red/green on each of the PR's commits (the newest 30, merges left out)
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}  # through env, not inlined into the script (GitHub's security hardening guide)
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          code=0
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          for c in $(git rev-list --no-merges --reverse -n 30 "$BASE..$HEAD"); do
+            if ! python scripts/check_test_bites.py "$c" | tee -a "$GITHUB_STEP_SUMMARY"; then code=1; fi
+          done
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          exit $code
+
   image-db:
     # The image as built (no rebuild, no pip at run time) serves a board on Postgres and one on MongoDB, configured only by
     # UNBLOCKD_BOARDS (CORE-39). The shared suite itself runs on every connector in the test job.
