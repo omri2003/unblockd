@@ -185,17 +185,32 @@ RELEASED = {
 }
 
 
-def unsafe(step: str) -> list[str]:
-	"""Why this SQL step can't run in upgrade.sql: one transaction for all steps, statements cut at every ';'."""
+def unsafe(step) -> list[str]:
+	"""Why this SQL step can't run in upgrade.sql: one transaction for all steps, statements cut at every ';'. A step that is a
+	function sends its own statements (nothing is cut, '?' is its parameter): only what no transaction takes is looked for."""
 	quoted = re.compile(r"'(?:[^']|'')*'|\"[^\"]*\"|\$(\w*)\$.*?\$\1\$|--[^\n]*|/\*.*?\*/", re.S)
-	bare = quoted.sub(" ", step)
+	bare = quoted.sub(" ", step) if isinstance(step, str) else ""
 	rules = (("CONCURRENTLY", r"\bCONCURRENTLY\b"), ("ALTER TYPE ... ADD VALUE", r"\bALTER\s+TYPE\b[^;]*\bADD\s+VALUE\b"), ("VACUUM", r"\bVACUUM\b"),
 	         ("its own transaction", r"(?:^|;)\s*(?:BEGIN|COMMIT|ROLLBACK|END)\b"))
+	if not isinstance(step, str):
+		return [why for why, rx in rules[:3] if re.search(rx, inspect.getsource(step), re.I)]
 	return (["';' inside quotes or a comment"] if any(";" in m.group() for m in quoted.finditer(step)) else []) + \
 		(["'?' (read as a parameter on Postgres)"] if "?" in step else []) + [why for why, rx in rules if re.search(rx, bare, re.I)]
 
 
+def _good_step(c, now):
+	for name in ("a", "b"):
+		c.q("INSERT INTO t VALUES (?); ", (name,))
+
+
+def _bad_step(c, now):
+	c.q("CREATE INDEX CONCURRENTLY i ON t (a)")
+
+
 class SafeStepsTest(unittest.TestCase):
+	def test_a_step_that_is_a_function(self):
+		self.assertEqual((unsafe(_good_step), unsafe(_bad_step)), ([], ["CONCURRENTLY"]))
+
 	def test_every_step_runs_in_one_transaction(self):
 		for name, steps in (("sql", sql.STEPS), ("system", sy.STEPS)):
 			for n, step in enumerate(steps):
