@@ -321,6 +321,8 @@ def _system(a) -> dict | list:
 	sysdb = b.system
 	if a.scmd == "info":
 		return sysdb.info()
+	if a.scmd == "key":
+		return sysdb.key_status()
 	if a.scmd == "boards":
 		return sysdb.boards()
 	if a.scmd == "add-board":
@@ -549,6 +551,7 @@ def main(argv: list[str] | None = None) -> int:
 	sysp = sub.add_parser("system", help="the system database (UNBLOCKD_SYSTEM_DB, default ~/.unblockd/system.db): registered boards and connectors")
 	ss = sysp.add_subparsers(dest="scmd", required=True)
 	ss.add_parser("info", help="where it is, its schema version, how many boards and connectors")
+	ss.add_parser("key", help="where the secret key comes from, its fingerprint (never the key) and whether it reads the stored passwords")
 	ss.add_parser("boards", help="the registered boards")
 	ab = ss.add_parser("add-board", help="register a board: it appears in the board list next to the scanned ones")
 	ab.add_argument("id")

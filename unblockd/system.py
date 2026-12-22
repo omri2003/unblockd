@@ -59,6 +59,8 @@ def env(name: str, default: str | None = None) -> str | None:
 			return Path(path).read_text(encoding="utf-8").strip()
 		except OSError as e:
 			raise TicketError(f"{name}_FILE={path}: can't read it ({e.strerror or e})") from None
+		except UnicodeDecodeError:  # PowerShell 5.1's `>` writes UTF-16
+			raise TicketError(f"{name}_FILE={path}: not UTF-8 text (the wrong file, or saved as UTF-16): save it as UTF-8") from None
 	return val if val is not None else default
 
 
@@ -212,10 +214,16 @@ class System:
 		return out
 
 	def key_status(self) -> dict:
-		"""For the start-up line: where the key comes from, how many passwords are stored, and whether the key reads them."""
+		"""For the start-up line and `system key`: where the key comes from, its fingerprint (none before the first key), how many
+		passwords are stored, and `error` when the key can't be used or does not read them. Never the key."""
 		from . import secret as sk  # noqa: PLC0415
 		n = self.c.q("SELECT COUNT(*) FROM us_connectors WHERE secret IS NOT NULL")[0][0]
 		out = {"key": sk.source(self), "passwords": n}
+		try:
+			if (fp := sk.fingerprint(self)):
+				out["fingerprint"] = fp
+		except TicketError as e:
+			out["error"] = str(e)
 		row = self.c.q("SELECT v FROM us_meta WHERE k = 'key_check'")
 		if row and n:
 			try:

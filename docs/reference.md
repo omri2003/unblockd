@@ -29,7 +29,7 @@ default; the board you last opened is remembered.
 | `GITLAB_TOKEN` (or `UNBLOCKD_GITLAB_TOKEN`), `UNBLOCKD_GITLAB_URL` | Optional GitLab token: the same for merge requests (see PR sync). `UNBLOCKD_GITLAB_URL` = your GitLab's base URL, default `https://gitlab.com`; the token is only sent there. Unset: off. |
 | `UNBLOCKD_LEGACY` | Extra old-backlog files for numbering (see `legacy_files`). |
 | `UNBLOCKD_AUTO_UPGRADE` | `0` = don't upgrade an older database on start: it is refused until you run `python -m unblockd.cli db upgrade` (see Database upgrades). Default: upgrade automatically. |
-| `UNBLOCKD_SECRET_KEY` (or `UNBLOCKD_SECRET_KEY_FILE`) | At least 32 random characters; encrypts the connector passwords kept in the system database. Unset, with a SQLite system database: generated when the first password is stored, saved as `secret.key` next to it (the server says so once), then reused. **Back it up separately from the system database** (one backup holding both defeats the encryption), or set `UNBLOCKD_SECRET_KEY_FILE` from a secrets manager; losing it means re-entering every connector password. A Postgres system database never generates one: set the same key on every server before storing a password. |
+| `UNBLOCKD_SECRET_KEY` (or `UNBLOCKD_SECRET_KEY_FILE`) | At least 32 random characters; encrypts the connector passwords kept in the system database. Unset, with a SQLite system database: generated when the first password is stored, saved as `secret.key` next to it (the server says so once), then reused. **Back it up separately from the system database** (one backup holding both defeats the encryption), or set `UNBLOCKD_SECRET_KEY_FILE` from a secrets manager; losing it means re-entering every connector password. The server's start line and `system key` show its fingerprint (see The secret key's fingerprint). A Postgres system database never generates one: set the same key on every server before storing a password. |
 
 Every secret-shaped variable also has a `_FILE` form holding the value in a file (Docker / Kubernetes secrets): `UNBLOCKD_TOKEN`, `UNBLOCKD_WEBHOOK`, `GITHUB_TOKEN`, `UNBLOCKD_GITHUB_TOKEN`, `GITLAB_TOKEN`, `UNBLOCKD_GITLAB_TOKEN`, `UNBLOCKD_GIT_TOKEN`, `ANTHROPIC_API_KEY`, `TICKETS_DIR`, `UNBLOCKD_BOARDS` (they may hold database passwords), `UNBLOCKD_SYSTEM_DB`, `UNBLOCKD_SECRET_KEY`. Setting both `NAME` and `NAME_FILE` is refused. With `docker compose`, put them in `.env`: compose.yaml passes `GITHUB_TOKEN`, `GITLAB_TOKEN`, `UNBLOCKD_GITLAB_URL`, `UNBLOCKD_GIT_TOKEN` and `UNBLOCKD_SECRET_KEY` into both containers (a variable compose.yaml does not name never reaches them; add it under `environment:` in your `compose.override.yaml`).
 
@@ -928,7 +928,7 @@ python -m unblockd.cli --dir <repo>/tickets list   # open tickets (every status 
 python -m unblockd.cli --dir <repo>/tickets list --status todo
 python -m unblockd.cli --dir <repo>/tickets context BUG-10 BUG-11 [--brief]   # docs + body + notes to read before working them; a shared board doc is sent once
 python -m unblockd.cli --dir <repo>/tickets knowledge   # open tickets with no doc of their own (+ the docs suggested for each) and broken doc references
-python -m unblockd.cli system info|boards|connectors   # the system database (registered boards, connectors): see The system database
+python -m unblockd.cli system info|key|boards|connectors   # the system database (registered boards, connectors): see The system database
 python -m unblockd.cli --dir <repo>/tickets agents-md [--write CLAUDE.md]   # the short block for CLAUDE.md / AGENTS.md (see Connect the MCP server)
 python -m unblockd.cli --dir <repo>/tickets list --fields touches,parent,done_when --limit 50   # extra keys per row; body / notes only when named
 python -m unblockd.cli --dir <repo>/tickets list --touches unblockd/store.py   # tickets whose touches overlap it (the claim rule), with touches + holder
@@ -1178,7 +1178,22 @@ keeps its attachments there; a board can't live in one.
 A wrong or lost secret key does not crash anything: the boards in that connector show "the secret key ... is not the
 one the stored connector passwords were encrypted with", every other board works, and the web server says so at start.
 Put the old key back, or re-enter each password with `set-password`; adding a new password under a different key is
-refused until then (it would mix two keys). Tables are prefixed `us_`
+refused until then (it would mix two keys).
+
+**The secret key's fingerprint** is 12 characters that tell one key from another without showing it (a hash of the key).
+The server prints it at start, and `system key` shows where the key comes from, the fingerprint and how many passwords are
+stored. Write it down next to your backup of the key. To check a backup, point `UNBLOCKD_SECRET_KEY_FILE` at the copy (with
+`UNBLOCKD_SECRET_KEY` unset) for one command:
+
+```bash
+python -m unblockd.cli system key                                               # the key in use
+UNBLOCKD_SECRET_KEY_FILE=/backup/secret.key python -m unblockd.cli system key   # the backup
+```
+
+Same fingerprint = the same key. A different one also answers `error` when passwords are stored: that copy can't read them.
+Several servers on one system database must all show the same fingerprint.
+
+Tables are prefixed `us_`
 (boards use `ub_`), so the system database may share a database with boards. Every row names its organisation
 (`default` for now), so organisations, users and roles come as new tables, not a rewrite.
 
