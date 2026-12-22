@@ -375,6 +375,7 @@ def create_ticket(title: str, agent: str | None = None, board: str | None = None
 	create for them (by= is accepted too). Pass prefix (e.g. "BUG") to get
 	the next free number, or an explicit id. tags route it to an agent profile (see board_info). touches = paths/globs the work edits (claims
 	never overlap), docs = repo paths to read, done_when = the acceptance criteria (one short line each),
+	milestone = a roadmap key (left out: the reply's `warnings` name the next one; leave it out for the backlog),
 	guidelines = limits on HOW to work it that are neither background (body) nor the bar for done: "work in branch feat/x", "run
 	`helm lint charts/x` before each push" (max 10 lines of 200 chars; board-wide rules belong in profile instructions or board docs),
 	components = keys of the architecture components (board_info / architecture_map) the work changes: set them, they link the ticket to its notes and the Map (refused when the board has no architecture or the key is unknown); left empty with touches on no component, the reply warns and lists suggested_components to pick from (never set for you).
@@ -405,7 +406,7 @@ def create_tickets(tickets: list[dict], agent: str | None = None, board: str | N
 @tool
 def roadmap(board: str | None = None) -> dict:
 	"""The board's milestones (versions) in roadmap order, each with progress counts (total, done, review, doing, ready, waiting_on_human,
-	blocked), its goal and exit_criteria, `next` = the current one (first not closed), plus the counts of unscheduled tickets.
+	blocked), its goal and exit_criteria, `next` = the current one (first not closed that still has open tickets), plus the counts of unscheduled tickets.
 	claim_next prefers the next milestone's tickets when scores tie."""
 	return BOARDS.get(board).roadmap()
 

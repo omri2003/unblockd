@@ -1891,8 +1891,9 @@ async function acceptTicket(bd,id){
   catch(er){ toast(er.message,{err:1}); }
 }
 function createdToast(t){ // a human's ticket that breaks the board's schema, or that no agent profile takes (CORE-82), is still created: say what is missing, one click to fix it
-  if(!t.warnings?.length) return toast(`Created ${t.id}`);
-  const rt=t.warnings.filter(w=>/^no agent profile takes /.test(w)),um=t.warnings.filter(w=>/ is on no Map component: /.test(w)),sc=t.warnings.filter(w=>!rt.includes(w)&&!um.includes(w)); // um: CORE-93
+  const ws=(t.warnings||[]).filter(w=>!/ has no milestone: /.test(w)); // CORE-117: said to agents; a person's quick ticket goes to the backlog without a remark
+  if(!ws.length) return toast(`Created ${t.id}`);
+  const rt=ws.filter(w=>/^no agent profile takes /.test(w)),um=ws.filter(w=>/ is on no Map component: /.test(w)),sc=ws.filter(w=>!rt.includes(w)&&!um.includes(w)); // um: CORE-93
   const req=sc.map(w=>/^(\w+) is required$/.exec(w)?.[1]).filter(Boolean), other=sc.filter(w=>!/^\w+ is required$/.test(w)); // UI-27: required fields by their form label, never the field name (done_when)
   const lab={done_when:'Done when',priority:'Priority',touches:'Touches',docs:'Docs',pillar:CFG.pillar_label||'Pillar',owner:'Owner',parent:'Parent',body:'Details'}, wants=[req.length?`${req.map(f=>lab[f]||f).join(', ')} filled in`:'',...other].filter(Boolean);
   const n=document.createElement('span'); n.append(`Created ${t.id}.${wants.length?` The board's schema wants ${wants.join('; ')}.`:''}${rt.length?` No agent profile takes it: set its ${CFG.pillar_label.toLowerCase()} or a tag a profile works.`:''}${um.length?` It is on no Map component: set its Components${t.suggested_components?.length?` (likely ${t.suggested_components.map(ctitle).join(', ')})`:''}.`:''} `);
@@ -4038,7 +4039,7 @@ function renderRoad(){
   {"key": "v0.1", "title": "Foundations", "goal": "one line", "exit_criteria": ["..."], "target": "2026-11-15"},
   {"key": "v0.2", "title": "Sync"}
 ]</pre>`;if(el.innerHTML!==h)el.innerHTML=h;return;}
-  const nxt=ms.find(m=>!m.closed)?.key,un=T.filter(t=>!msOf(t));
+  const live=ms.filter(m=>!m.closed),nxt=(live.find(m=>T.some(t=>t.milestone===m.key&&t.status!=='done'))||live.find(m=>!T.some(t=>t.milestone===m.key)))?.key,un=T.filter(t=>!msOf(t));
   const leg=`<div class="rmleg" aria-hidden="true">${RMS.map(([k,l])=>`<span><i class="c-${k}"></i>${l}</span>`).join('')}</div>`;
   const h=leg+`<ol class="rm">${ms.map(m=>rmRow(m.key,m.title,T.filter(t=>t.milestone===m.key),{next:m.key===nxt,closed:!!m.closed,target:m.target,goal:m.goal,exit:m.exit_criteria})).join('')}${un.length?rmRow('','Unscheduled',un):''}</ol>`;
   if(el.innerHTML!==h) el.innerHTML=h; // the 4 s poll re-renders only when something changed
