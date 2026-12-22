@@ -3,11 +3,12 @@
 python scripts/check_test_bites.py [COMMIT] [--repo .] [--mutate [--max 40] [--time-limit 600]]
 
 Red/green (default), in a temp git worktree at COMMIT (under the system temp dir, removed when done):
-1. green: run each test the commit added or changed (tests/*.py, compared method by method with COMMIT^): must pass.
+1. green: run each test the commit added or changed (tests/*.py, compared method by method with COMMIT^;
+   a changed class helper counts for the tests that use it): must pass.
 2. red: put every file the commit changed outside tests/ back as it was in COMMIT^ (files it added go away), run again:
    each test must fail or error. One that still passes never tested the change (DOES NOT BITE).
-   An error from a missing name only (ImportError, AttributeError, NameError, unexpected keyword) is "bites (weak ...)":
-   it proves the name is new, not that the asserts check its behaviour (AI-84: 7 of 9 tests bit only that way).
+   An error from a missing name or file only (ImportError, AttributeError, NameError, unexpected keyword, FileNotFoundError)
+   is "bites (weak ...)": it proves the name or file is new, not that the asserts check its behaviour (AI-84: 7 of 9 tests bit only that way).
 3. green again on the restored commit: must pass, else the test is flaky or stateful and its red result means nothing.
 --mutate (opt-in, local; never in CI): on the .py source lines the commit changed, flip one comparison / and-or / `not`
 / condition / int / bool / return value at a time (spliced into the file text, comments kept) and run the green changed
@@ -42,7 +43,7 @@ from pathlib import Path
 
 TESTS = "tests/"
 RUN_TIMEOUT = 300  # s per run of the changed tests
-WEAK = re.compile(r"ImportError|ModuleNotFoundError|AttributeError|has no attribute|cannot import|unexpected keyword|NameError")
+WEAK = re.compile(r"ImportError|ModuleNotFoundError|AttributeError|has no attribute|cannot import|unexpected keyword|NameError|FileNotFoundError")
 
 # Runs in the worktree: {test id: [state, last line]}, state = pass | fail | error | skip.
 RUNNER = r'''

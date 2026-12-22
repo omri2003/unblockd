@@ -73,6 +73,16 @@ class BitesTest(unittest.TestCase):
 		self.assertIn("    test_mod.ModTest.test_limit: bites (fail: AssertionError: 1 != 3)", lines)
 		self.assertEqual((code, lines[-1]), (0, "result: OK, 1 of 1 changed tests bite"))
 
+	def test_a_missing_file_or_name_is_only_a_weak_bite(self):
+		# It proves the file is new, not that the asserts check it (this PR's own tests bit that way: the script is new).
+		self.commit("a data file", {"pkg/data.txt": "3", "tests/test_mod.py": BASE_TEST + "\n\tdef test_data(self):\n"
+		                            "\t\tfrom pathlib import Path\n\t\tself.assertEqual(Path('pkg/data.txt').read_text(), '3')\n"})
+		code, lines = self.run_check()
+		got = [ln for ln in lines if ln.startswith("    test_mod.ModTest.test_data: ")]
+		self.assertEqual(len(got), 1, lines)
+		self.assertRegex(got[0], r"^    test_mod\.ModTest\.test_data: bites \(weak: only a missing name: FileNotFoundError: ")
+		self.assertEqual(code, 0)
+
 	def test_a_test_that_passes_on_the_parent_does_not_bite(self):
 		self.commit("limit 3, test checks the name", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n',
 		                                              "tests/test_mod.py": BASE_TEST + '\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.NAME, "x")\n'})
