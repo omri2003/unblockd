@@ -785,10 +785,12 @@ class ReviewFixTest(unittest.TestCase):
 	def test_a_tickets_folder_on_another_mount_is_refused(self):
 		e = self.e
 		real = os.stat
+		# resolved once, outside the fake: resolve() calls os.stat itself (Python 3.11)
+		target = (e.root / "alpha" / "tickets").resolve()
 
 		def stat(p, *a, **k):
 			r = real(p, *a, **k)
-			if Path(p) == (e.root / "alpha" / "tickets").resolve():
+			if Path(p) == target:
 				return os.stat_result((r.st_mode, r.st_ino, r.st_dev + 1, *tuple(r)[3:]))
 			return r
 		with mock.patch.object(bd.os, "stat", stat):
