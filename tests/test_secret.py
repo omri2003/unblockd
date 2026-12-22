@@ -1,6 +1,7 @@
 """The secret key and encrypted connector passwords (CORE-41). Needs the optional cryptography package (skipped without it,
 except the cases about it being missing)."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -95,7 +96,7 @@ class SecretTest(_Base):
 	def test_no_key_set_one_is_generated_and_reused(self):
 		kf = self.tmp / "sys" / "secret.key"
 		self.sys.add_connector("nopw", "postgres://app@127.0.0.1:1/db")  # no password, no key (2026-11-27: never on start either)
-		self.assertEqual(self.sys.key_status()["passwords"], 0)
+		self.assertEqual(self.sys.key_status(), {"key": kf.as_posix(), "passwords": 0})  # no key yet: no fingerprint, no error
 		self.assertFalse(kf.exists())
 		err = io.StringIO()
 		with contextlib.redirect_stderr(err):
@@ -107,7 +108,9 @@ class SecretTest(_Base):
 		again = sy.System(self.sys.url)  # a restart: same key file, the password still reads
 		self.addCleanup(again.close)
 		self.assertIn("127.0.0.1:1/db", again.connector_url("pg"))
-		self.assertEqual(again.key_status(), {"key": kf.as_posix(), "passwords": 1})
+		st = again.key_status()
+		self.assertRegex(st.pop("fingerprint"), r"^[0-9a-f]{12}$")
+		self.assertEqual(st, {"key": kf.as_posix(), "passwords": 1})
 
 	def test_a_postgres_system_database_never_generates_a_key(self):
 		pg_sys = types.SimpleNamespace(url="postgres://u@db/unblockd")  # each server / redeployed container would make its own
@@ -135,6 +138,46 @@ class SecretTest(_Base):
 		with mock.patch.dict(os.environ, {"UNBLOCKD_SECRET_KEY": "short"}):
 			with self.assertRaisesRegex(TicketError, "5 characters; use at least 32"):
 				self.sys.connector_url("pg")
+
+	def key_cmd(self, **env):
+		out = io.StringIO()
+		with mock.patch.dict(os.environ, {"UNBLOCKD_SYSTEM_DB": self.sys.url, **env}), contextlib.redirect_stdout(out):
+			self.assertEqual(cli.main(["system", "key"]), 0)
+		return json.loads(out.getvalue())
+
+	def test_fingerprint_tells_a_backup_from_another_key(self):
+		"""CORE-126: the documented check: UNBLOCKD_SECRET_KEY_FILE=<backup> system key."""
+		self.sys.add_connector("pg", self.pg)
+		kf = self.tmp / "sys" / "secret.key"
+		k = kf.read_text(encoding="utf-8").strip()
+		used = self.key_cmd()
+		want = hashlib.sha256(b"unblockd key fingerprint\0" + k.encode()).hexdigest()[:12]
+		self.assertEqual(used, {"key": kf.as_posix(), "passwords": 1, "fingerprint": want})
+		good, bad = self.tmp / "good.key", self.tmp / "bad.key"
+		good.write_text(k + "\n", encoding="utf-8")
+		bad.write_text("x" * 40, encoding="utf-8")
+		got = self.key_cmd(UNBLOCKD_SECRET_KEY_FILE=str(good))
+		self.assertEqual((got["fingerprint"], "error" in got), (want, False))
+		got = self.key_cmd(UNBLOCKD_SECRET_KEY_FILE=str(bad))
+		self.assertNotEqual(got["fingerprint"], want)
+		self.assertIn("is not the one", got["error"])
+
+	def test_the_fingerprint_never_shows_the_key(self):
+		from unblockd import web
+		for k in ("0123456789ab" * 4, "k" * 40, "deadbeefcafe" + "0" * 30):  # keys made of the fingerprint's own characters too
+			with mock.patch.dict(os.environ, {"UNBLOCKD_SECRET_KEY": k}):
+				fp, line = sk.fingerprint(self.sys), json.dumps(self.key_cmd()) + web._key_line(self.sys.key_status())
+				self.assertEqual(line.count(fp), 2)
+				self.assertNotIn(k, line)
+				self.assertFalse(fp in k or k in fp)
+				self.assertFalse(hashlib.sha256(k.encode()).hexdigest().startswith(fp))  # that hash is the Fernet key
+
+	def test_the_start_line(self):
+		from unblockd import web
+		self.assertEqual(web._key_line({"key": "K", "passwords": 2, "fingerprint": "abc123abc123"}), "secret key: K, fingerprint abc123abc123 (2 stored passwords)")
+		self.assertEqual(web._key_line({"key": "K", "passwords": 0}), "secret key: K (0 stored passwords)")
+		with mock.patch.dict(os.environ, {"UNBLOCKD_SECRET_KEY": "short"}):
+			self.assertRegex(web._key_line(self.sys.key_status()), r"^secret key: UNBLOCKD_SECRET_KEY \(0 stored passwords\): .*5 characters; use at least 32")
 
 	def test_a_wrong_or_lost_key_is_a_clear_message(self):
 		self.sys.add_connector("pg", self.pg)

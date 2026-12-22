@@ -2,7 +2,7 @@
 paths: unblockd/system.py, unblockd/secret.py
 ---
 # System database
-unblockd's own data, separate from every board: organisations, named connectors (database addresses and S3 buckets, passwords encrypted) and registered boards, in a SQLite file by default (`UNBLOCKD_SYSTEM_DB`), tables prefixed `us_`. `env(NAME)` reads every secret setting (NAME or NAME_FILE, both set = refused). secret.py holds the secret key and Fernet encryption of stored passwords (optional `cryptography`); a wrong or lost key is told apart from a broken password by `key_check`.
+unblockd's own data, separate from every board: organisations, named connectors (database addresses and S3 buckets, passwords encrypted) and registered boards, in a SQLite file by default (`UNBLOCKD_SYSTEM_DB`), tables prefixed `us_`. `env(NAME)` reads every secret setting (NAME or NAME_FILE, both set = refused). secret.py holds the secret key and Fernet encryption of stored passwords (optional `cryptography`); a wrong or lost key is told apart from a broken password by `key_check`; `fingerprint` (CORE-126) names a key without showing it.
 
 ## Connections
 - [boards](boards.md) — Boards lists registered boards after the scanned ones from `system.locations()`; a system database that fails is warned once and its boards are left out, never a crash (boards.py:67-72); a location that can't be read comes back as `sy.Broken` and is shown with its error (boards.py:139, 167)

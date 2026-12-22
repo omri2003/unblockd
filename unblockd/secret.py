@@ -75,6 +75,14 @@ def key(system, create: bool = False) -> str:
 	return k
 
 
+def fingerprint(system) -> str | None:
+	"""12 hex characters that tell one key from another (CORE-126), safe to print: a hash of a fixed label + the key, so it is
+	neither the key nor the Fernet key (which is the key's own hash). None = no key yet; a key that can't be used raises."""
+	if not (os.environ.get(ENV) or os.environ.get(ENV + "_FILE") or key_file(system).exists()):
+		return None
+	return hashlib.sha256(b"unblockd key fingerprint\0" + key(system).encode("utf-8")).hexdigest()[:12]
+
+
 def _generate(p: Path) -> str:
 	p.parent.mkdir(parents=True, exist_ok=True)
 	k = secrets.token_urlsafe(48)
