@@ -29,7 +29,7 @@ EXEMPT = {
 	"Store.overlaps": ({"MCP"}, "refusal counts a person reads and resets to tune touches"),
 	"knowledge.propose_doc": (set(DOORS), "write_doc calls it when the writer is a worker"),
 	"knowledge.detach": ({"Remote", "CLI"}, "attachments are removed in the drawer or over MCP"),
-	**{f"knowledge.{x}": ({"Remote", "CLI"}, "the Map and MCP edit it; from a shell, edit the note in docs/arch")
+	**{f"knowledge.{x}": ({"Remote", "CLI"}, "the Map and MCP edit it; from a shell, edit the note in docs/arch (a folder board)")
 	   for x in ("add_component", "update_component", "delete_component", "set_edge", "remove_edge")},
 }
 
@@ -46,8 +46,9 @@ def cls(tree: ast.Module, name: str) -> ast.ClassDef:
 	return next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == name)
 
 
-def writes(fns: dict) -> set[str]:
-	"""The public functions that reach the lock or a storage write, themselves or through others of the same group."""
+def writes(fns: dict, store: set[str] = frozenset()) -> set[str]:
+	"""The public functions that reach the lock or a storage write, themselves, through others of the same group, or (knowledge,
+	media) through one of the `store` writes (`store.update(...)`)."""
 	calls, direct = {}, set()
 	for name, fn in fns.items():
 		calls[name] = set()
@@ -57,7 +58,7 @@ def writes(fns: dict) -> set[str]:
 			f = n.func
 			attr = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
 			on = ast.unparse(f.value) if isinstance(f, ast.Attribute) else ""
-			if attr in LOCKS or attr in STORAGE and on.endswith("backend"):
+			if attr in LOCKS or attr in STORAGE and on.endswith("backend") or on == "store" and attr in store:
 				direct.add(name)
 			elif on in ("", "self") and attr in fns and attr not in READING:
 				calls[name].add(attr)
@@ -74,6 +75,8 @@ def called(tree: ast.AST, skip: ast.AST | None = None) -> set[str]:
 	inside = set(map(id, ast.walk(skip))) if skip else set()
 	out = set()
 	for n in ast.walk(tree):
+		if isinstance(n, ast.Call) and ast.unparse(n.func) == "s.split" and (not n.args or isinstance(n.args[0], ast.Constant)):
+			inside.add(id(n.func))  # str.split() / str.split(","): walk() reaches a call before its parts
 		if isinstance(n, ast.Attribute) and id(n) not in inside:
 			on = ast.unparse(n.value)
 			group = {"kn": "knowledge", "media": "media", "store": "Store", "s": "Store"}.get(on) or ("Store" if on.startswith("BOARDS.get(") else None)
@@ -82,16 +85,16 @@ def called(tree: ast.AST, skip: ast.AST | None = None) -> set[str]:
 	return out
 
 
-def missing(store: ast.Module, extra_rest: str = "") -> dict[str, set[str]]:
+def missing(store: ast.Module, extra_rest: str = "", extra_knowledge: str = "") -> dict[str, set[str]]:
 	"""{write: the doors that do not offer it}, writes on every door left out."""
-	groups = {"Store": functions(cls(store, "Store").body), "knowledge": functions(parse("knowledge.py").body), "media": functions(parse("media.py").body)}
+	groups = {"Store": functions(cls(store, "Store").body), "knowledge": functions(parse("knowledge.py").body + ast.parse(extra_knowledge).body), "media": functions(parse("media.py").body)}
 	cli = parse("cli.py")
 	remote = cls(cli, "Remote")
 	doors = {"REST": called(parse("web.py")) | called(ast.parse(extra_rest)), "MCP": called(parse("mcp_server.py")), "CLI": called(cli, skip=remote)}
 	names = set(functions(remote.body))
-	out = {}
+	out, own = {}, writes(groups["Store"])
 	for group, fns in groups.items():
-		for w in writes(fns):
+		for w in writes(fns, set() if group == "Store" else own):
 			key = f"{group}.{w}"
 			gone = {d for d, has in doors.items() if key not in has} | (set() if REMOTE_NAME.get(key, w) in names else {"Remote"})
 			if gone:
@@ -121,6 +124,14 @@ class FrontDoorsTest(unittest.TestCase):
 		self.assertEqual(missing(store).get("Store.shiny"), set(DOORS))
 		self.assertEqual(missing(store, "x = {}\nx.shiny(1)").get("Store.shiny"), set(DOORS))  # the same name on something else is no door
 		self.assertEqual(missing(store, "store.shiny(1)").get("Store.shiny"), set(DOORS) - {"REST"})
+
+	def test_a_new_knowledge_write_through_the_store_is_reported(self):
+		got = missing(parse("store.py"), extra_knowledge="def shiny(store, tid): return store.update(tid, {})\ndef dull(store, tid): return store.get(tid)")
+		self.assertEqual((got.get("knowledge.shiny"), got.get("knowledge.dull")), (set(DOORS), None))
+
+	def test_splitting_a_string_is_no_door_for_split(self):
+		self.assertEqual(called(ast.parse("s.split(',')\ns.split()")), set())
+		self.assertEqual(called(ast.parse("s.split(a.id, titles)")), {"Store.split"})
 
 	def test_exemptions_say_why(self):
 		for key, (_, why) in EXEMPT.items():
