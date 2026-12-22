@@ -7,6 +7,7 @@ import inspect
 import io
 import json
 import os
+import re
 import sqlite3
 import stat
 import tempfile
@@ -182,6 +183,31 @@ RELEASED = {
 	"system": ["f35c5c7dc7e3e01ad0b31610de3781460ba0ddab8f2365de412d5f1ac8fb3c3a"],
 	"mongo": ["e9eda0e739591f20826ef69d7e3159fae62d050ce597f4ff39f6d4d7e68c719b"],
 }
+
+
+def unsafe(step: str) -> list[str]:
+	"""Why this SQL step can't run in upgrade.sql: one transaction for all steps, statements cut at every ';'."""
+	quoted = re.compile(r"'(?:[^']|'')*'|\"[^\"]*\"|\$(\w*)\$.*?\$\1\$|--[^\n]*|/\*.*?\*/", re.S)
+	bare = quoted.sub(" ", step)
+	return (["';' inside quotes or a comment"] if any(";" in m.group() for m in quoted.finditer(step)) else []) + \
+		[why for why, rx in (("CONCURRENTLY", r"\bCONCURRENTLY\b"), ("ALTER TYPE ... ADD VALUE", r"\bALTER\s+TYPE\b[^;]*\bADD\s+VALUE\b")) if re.search(rx, bare, re.I)]
+
+
+class SafeStepsTest(unittest.TestCase):
+	def test_every_step_runs_in_one_transaction(self):
+		for name, steps in (("sql", sql.STEPS), ("system", sy.STEPS)):
+			for n, step in enumerate(steps):
+				self.assertEqual(unsafe(step), [], f"{name}.py STEPS[{n}]: see the rule in upgrade.py's docstring")
+
+	def test_what_is_refused(self):
+		for step, why in (("CREATE INDEX concurrently i ON t (a)", ["CONCURRENTLY"]),
+		                  ("ALTER TYPE mood\n\tADD VALUE 'ok'", ["ALTER TYPE ... ADD VALUE"]),
+		                  ("INSERT INTO t VALUES ('a;b')", ["';' inside quotes or a comment"]),
+		                  ("INSERT INTO t VALUES ('it''s; b')", ["';' inside quotes or a comment"]),
+		                  ("CREATE FUNCTION f() AS $$ BEGIN; END $$", ["';' inside quotes or a comment"]),
+		                  ("CREATE TABLE t (a TEXT) -- first; then", ["';' inside quotes or a comment"]),
+		                  ("CREATE TABLE t (a TEXT); INSERT INTO t VALUES ('CONCURRENTLY'); ALTER TYPE x RENAME TO y; ALTER TABLE t ADD value TEXT", [])):
+			self.assertEqual(unsafe(step), why, step)
 
 
 class ReleasedStepsTest(unittest.TestCase):
