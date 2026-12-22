@@ -189,8 +189,10 @@ def unsafe(step: str) -> list[str]:
 	"""Why this SQL step can't run in upgrade.sql: one transaction for all steps, statements cut at every ';'."""
 	quoted = re.compile(r"'(?:[^']|'')*'|\"[^\"]*\"|\$(\w*)\$.*?\$\1\$|--[^\n]*|/\*.*?\*/", re.S)
 	bare = quoted.sub(" ", step)
+	rules = (("CONCURRENTLY", r"\bCONCURRENTLY\b"), ("ALTER TYPE ... ADD VALUE", r"\bALTER\s+TYPE\b[^;]*\bADD\s+VALUE\b"), ("VACUUM", r"\bVACUUM\b"),
+	         ("its own transaction", r"(?:^|;)\s*(?:BEGIN|COMMIT|ROLLBACK|END)\b"))
 	return (["';' inside quotes or a comment"] if any(";" in m.group() for m in quoted.finditer(step)) else []) + \
-		[why for why, rx in (("CONCURRENTLY", r"\bCONCURRENTLY\b"), ("ALTER TYPE ... ADD VALUE", r"\bALTER\s+TYPE\b[^;]*\bADD\s+VALUE\b")) if re.search(rx, bare, re.I)]
+		(["'?' (read as a parameter on Postgres)"] if "?" in step else []) + [why for why, rx in rules if re.search(rx, bare, re.I)]
 
 
 class SafeStepsTest(unittest.TestCase):
@@ -206,6 +208,11 @@ class SafeStepsTest(unittest.TestCase):
 		                  ("INSERT INTO t VALUES ('it''s; b')", ["';' inside quotes or a comment"]),
 		                  ("CREATE FUNCTION f() AS $$ BEGIN; END $$", ["';' inside quotes or a comment"]),
 		                  ("CREATE TABLE t (a TEXT) -- first; then", ["';' inside quotes or a comment"]),
+		                  ("VACUUM t", ["VACUUM"]),
+		                  ("CREATE TABLE t (a TEXT); COMMIT", ["its own transaction"]),
+		                  ("CREATE TRIGGER g AFTER INSERT ON t BEGIN DELETE FROM u; END", ["its own transaction"]),
+		                  ("DELETE FROM t WHERE a ? 'k'", ["'?' (read as a parameter on Postgres)"]),
+		                  ("UPDATE t SET a = 'why?'", ["'?' (read as a parameter on Postgres)"]),
 		                  ("CREATE TABLE t (a TEXT); INSERT INTO t VALUES ('CONCURRENTLY'); ALTER TYPE x RENAME TO y; ALTER TABLE t ADD value TEXT", [])):
 			self.assertEqual(unsafe(step), why, step)
 
