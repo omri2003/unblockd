@@ -173,7 +173,12 @@ class DocEdits(unittest.TestCase):
 	def tearDown(self):
 		self.tmp.cleanup()
 
+	def sha(self):
+		return kn.doc_sha(self.guide.read_bytes())
+
 	def propose(self, text="# Guide\n\nTwo.\n", path="docs/guide.md", by="backend-1", **kw):
+		if path == "docs/guide.md":  # the one doc that exists: a worker sends the sha it read
+			kw.setdefault("expected", self.sha())
 		return kn.write_doc(self.s, path, text, by=by, ticket=self.t, reason="say two", **kw)
 
 	def test_needs_you_shows_it_and_accept_writes_it(self):
@@ -257,17 +262,17 @@ class DocEdits(unittest.TestCase):
 		self.assertEqual(len(kn.edit_items(self.s)), 50)
 
 	def test_reason_is_kept_to_300_chars(self):
-		eid = kn.write_doc(self.s, "docs/guide.md", "# Guide\n\nTwo.\n", by="backend-1", ticket=self.t, reason="a" * 300 + "b" * 100)["proposal"]
+		eid = kn.write_doc(self.s, "docs/guide.md", "# Guide\n\nTwo.\n", by="backend-1", ticket=self.t, expected=self.sha(), reason="a" * 300 + "b" * 100)["proposal"]
 		self.assertEqual(kn.edit_items(self.s)[0]["reason"], "a" * 300)
 		self.assertEqual(self.s.activity(limit=1)[0]["note"], "edit docs/guide.md: " + "a" * 300)
 		kn.reject_doc_edit(self.s, eid, "omri", "c" * 300 + "d" * 50)
 		self.assertEqual(self.s.activity(limit=1)[0]["note"], "docs/guide.md proposed by backend-1: " + "c" * 300)
 
 	def test_reason_is_one_line(self):  # docs: "the one-line `reason`": every whitespace run (newlines too) = one space, then the 300 cap
-		eid = kn.write_doc(self.s, "docs/guide.md", "# Guide\n\nTwo.\n", by="backend-1", ticket=self.t, reason="  say\ntwo\r\n\n\tnow  ")["proposal"]
+		eid = kn.write_doc(self.s, "docs/guide.md", "# Guide\n\nTwo.\n", by="backend-1", ticket=self.t, expected=self.sha(), reason="  say\ntwo\r\n\n\tnow  ")["proposal"]
 		self.assertEqual(kn.edit_items(self.s)[0]["reason"], "say two now")
 		self.assertEqual(self.s.activity(limit=1)[0]["note"], "edit docs/guide.md: say two now")
-		long = kn.write_doc(self.s, "docs/guide.md", "# Guide\n\nThree.\n", by="backend-1", ticket=self.t, reason="a\n" * 200)["proposal"]  # 400 chars as one line
+		long = kn.write_doc(self.s, "docs/guide.md", "# Guide\n\nThree.\n", by="backend-1", ticket=self.t, expected=self.sha(), reason="a\n" * 200)["proposal"]  # 400 chars as one line
 		self.assertNotEqual(long, eid)
 		self.assertEqual(kn.edit_items(self.s)[0]["reason"], ("a " * 150)[:300])
 		kn.reject_doc_edit(self.s, long, "omri", "not\n\nnow\n")
