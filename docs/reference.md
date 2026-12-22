@@ -478,8 +478,9 @@ the Map at once. On a database board the doc is stored in its database, and a ne
 proposal. It needs `ticket` = a ticket the worker holds (the edit's home) and the `sha` it read (`read_doc` returns `sha` for a whole
 file); a doc changed since that read is a 409 with the current text, as for a person. Nothing is written yet: REST answers 202
 `{proposal, path, base_sha, note}`. The proposed text is kept in the board's runtime state (any connector, never in a ticket, so a worker
-cannot change it after a person read it). **Needs you** lists it as **Doc edit** under its ticket's id: who, the one-line `reason`, and
-the diff against the doc as it is now. **Accept** writes the stored text, only over the doc the worker read: changed since = refused
+cannot change it after a person read it). **Needs you** lists it as **Doc edit** under its ticket's id: who, the one-line `reason` (every run of
+spaces and newlines becomes one space; cut at 300 chars), and the diff against the doc as it is now (none when either side is over
+100,000 bytes: compare in git). **Accept** writes the stored text, only over the doc the worker read: changed since = refused
 ("reject it and ask the worker to redo it"), and an edit already written counts as done. **Reject** drops it. One newer edit of the same
 doc by the same worker replaces its older one; at most 5 wait per worker and 50 per board. Events: `doc_proposed`, `doc_accepted`,
 `doc_rejected` (the webhook announces them) and `doc` with the ticket. MCP `write_doc(path, text, ticket, agent, sha?, reason?)` (a worker

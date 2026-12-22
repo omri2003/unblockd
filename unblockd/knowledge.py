@@ -706,6 +706,14 @@ DIFF_DOC_MAX = 100_000  # bytes per side above which Needs you shows no diff (di
 _DIFFS: dict[tuple, str] = {}  # (edit id, doc sha now) -> unified diff: needs() runs on every event, the diff only when the doc or edit changed
 
 
+REASON_MAX = 300  # chars of a doc edit's reason (docs/reference.md)
+
+
+def _reason_line(reason) -> str:
+	"""A doc edit's reason as the one line the docs promise: every whitespace run (newlines included) = one space, cut at REASON_MAX."""
+	return " ".join(str(reason or "").split())[:REASON_MAX]
+
+
 def _edits(store) -> list[dict]:
 	return list((store.backend.get_doc(EDITS) or {}).get("items") or [])
 
@@ -719,7 +727,7 @@ def propose_doc(store, path: str, text: str, by: str, ticket: str | None = None,
 	if not ticket:
 		raise TicketError(f"{by} is a worker: its doc edits are proposals for a person, filed under the ticket it holds: pass the ticket (MCP ticket=<id>, CLI --ticket ID, REST \"ticket\" in the body)")
 	tid = store._valid(ticket)
-	reason = str(reason or "").strip()[:300]
+	reason = _reason_line(reason)
 	expected = (expected or "").strip().strip('"') or None
 
 	def run():
@@ -815,7 +823,7 @@ def accept_doc_edit(store, eid: str, by: str) -> dict:
 
 	def run():
 		rest, e = _take_edit(store, eid)
-		if e["by"] == by:
+		if e["by"] == by:  # reached when the proposer's profile was removed after it proposed (no longer worker-shaped)
 			raise TicketError(f"{by} proposed this edit and can't accept it: someone else decides")
 		if doc_sha(e["text"].encode("utf-8")) != e["sha"]:
 			raise TicketError(f"doc edit {eid} is damaged (its text no longer matches its sha): reject it")
@@ -844,7 +852,8 @@ def reject_doc_edit(store, eid: str, by: str, reason: str = "") -> dict:
 	def run():
 		rest, e = _take_edit(store, eid)
 		store.backend.put_doc(EDITS, {"items": rest})
-		store._log("doc_rejected", e["ticket"], by, f"{e['path']} proposed by {e['by']}" + (f": {reason.strip()[:300]}" if str(reason or "").strip() else ""), edit=eid)
+		why = _reason_line(reason)
+		store._log("doc_rejected", e["ticket"], by, f"{e['path']} proposed by {e['by']}" + (f": {why}" if why else ""), edit=eid)
 		return {"edit": eid, "path": e["path"], "ticket": e["ticket"], "rejected": True}
 	return store._locked(run)
 
