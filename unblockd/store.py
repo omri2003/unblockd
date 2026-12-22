@@ -1214,15 +1214,31 @@ class Store:
 			out["warnings"] = out.get("warnings", []) + long
 		return out
 
-	def next_milestone(self) -> str | None:
-		"""The current roadmap step: the first milestone not closed."""
-		return next((m["key"] for m in self.config["milestones"] if not m.get("closed")), None)
+	def next_milestone(self, tickets=None) -> str | None:
+		"""The current roadmap step (CORE-117): the first milestone not closed that still has an open ticket; when none has, the first
+		not closed with no tickets yet (planned, not started). One whose tickets are all done is passed over, never closed: a person
+		closes it after its exit criteria. Derived, so a ticket added to it brings it back. None = nothing left on the roadmap.
+		tickets = the whole board's, already read by the caller (statuses and milestones are all it looks at)."""
+		keys = [m["key"] for m in self.config["milestones"] if not m.get("closed")]
+		if not keys:
+			return None
+		ts = self._board().values() if tickets is None else tickets
+		left, used = {t.get("milestone") for t in ts if t["status"] != "done"}, {t.get("milestone") for t in ts}
+		return next((k for k in keys if k in left), None) or next((k for k in keys if k not in used), None)
+
+	def no_milestone(self, t: dict, nxt: str | None) -> list[str]:
+		"""CORE-117: a warning for an open ticket created without a milestone on a board that has a next one (nxt). Never a refusal:
+		no milestone = the backlog."""
+		if not nxt or t.get("milestone") or t.get("status") == "done":
+			return []
+		return [f"{t.get('id')} has no milestone: the next one is {nxt} (set milestone, or leave it out for the backlog)"]
 
 	def roadmap(self) -> dict:
 		"""The milestones in order with derived progress: {milestones: [{key, title, goal, exit_criteria, target, closed, next, all_done,
 		counts}], next, unscheduled: counts of tickets with no milestone (or one no longer listed)}. counts = total, done, review, doing,
 		ready, waiting_on_human (a question or a proposal), blocked: each ticket in exactly one of the last six."""
-		ts, nxt = self.list(), self.next_milestone()
+		ts = self.list()
+		nxt = self.next_milestone(ts)
 		def counts(group: list[dict]) -> dict:
 			c = dict.fromkeys(("total", "done", "review", "doing", "ready", "waiting_on_human", "blocked"), 0)
 			for t in group:
@@ -1683,8 +1699,9 @@ class Store:
 		"""Ready tickets (effective todo: not blocked, started or done), best first:
 		score = priority weight x (1 + open tickets it unblocks), then the current milestone's tickets (a tie-break: it never beats a
 		higher score), then priority, then id."""
+		board = self._board() if board is None else board  # read once: the filter and the next milestone
 		res = self.list(status="todo", pillar=pillar, owner=owner, agent=agent, tag=tag, board=board)
-		nxt = self.next_milestone()
+		nxt = self.next_milestone(board.values())
 		res.sort(key=lambda t: (-t["score"], not (nxt and t["milestone"] == nxt), PRIORITIES.index(t["priority"]) if t.get("priority") else 9, t["id"]))
 		return res[:max(0, int(limit))]
 
@@ -1738,7 +1755,8 @@ class Store:
 		"""Create from `data`. Give an explicit `tid`, or a `prefix` to get the next free number (a board whose schema lists exactly
 		one prefix needs neither). `agent` = the worker creating it (None = a human). The board's schema is enforced here, not in
 		_create, so split children and existing tickets are exempt: an agent breaking it is refused with every problem listed,
-		a human gets the ticket plus `warnings`. On a board with agent_tickets "propose" an agent's ticket is a proposal until accept().
+		a human gets the ticket plus `warnings` (which also say, for anyone: done without a summary, no profile or Map component
+		takes it, no milestone while the roadmap has a next one). On a board with agent_tickets "propose" an agent's ticket is a proposal until accept().
 		An `agent` naming a `kind: human` owner is that person (MCP create_ticket requires a name, so their own Claude sends theirs):
 		no proposal (they could never accept their own) and no strict schema; the `created` event still names them."""
 		agent, strict = self._creator(agent)
@@ -1751,7 +1769,7 @@ class Store:
 				raise TicketError(self._schema_refusal(problems))
 			t = self._create(data, tid, pre, proposed_by=agent if strict and self.config["agent_tickets"] == "propose" else "", agent=agent)
 			self._record_request(agent, request_id, "create", t["id"])
-			problems = problems + ([_NO_REPORT.format(id=t["id"])] if t["status"] == "done" else []) + self.unroutable(t) + self.unmapped(t)  # a new ticket never has a result
+			problems = problems + ([_NO_REPORT.format(id=t["id"])] if t["status"] == "done" else []) + self.unroutable(t) + self.unmapped(t) + (self.no_milestone(t, self.next_milestone()) if not t["milestone"] else [])  # a new ticket never has a result
 			return {**t, "warnings": problems} if problems else t
 		got = self._locked(run)
 		return self._already(got) if "already" in got else self._with_help(got, new=True)
@@ -1913,7 +1931,7 @@ class Store:
 		`prefix` / `id`. `blocked_by` and `parent` may name existing ids or "#N" = the Nth item of this batch (1-based), so a plan's
 		tickets can wait on each other before they have ids. Schema and proposal gate apply per item exactly as in create().
 		Everything is validated before anything is written: any problem = one TicketError naming every one by item ("#2: ...").
-		Returns {tickets, ids: {"#1": "ART-60", ...}, warnings?: {"#N": [...]}} (warnings: a human's schema breaks, as in create())."""
+		Returns {tickets, ids: {"#1": "ART-60", ...}, warnings?: {"#N": [...]}} (warnings as in create())."""
 		agent, strict = self._creator(agent)
 		if not isinstance(items, list) or not items:
 			raise TicketError("tickets must be a non-empty list of ticket objects")
@@ -2018,8 +2036,9 @@ class Store:
 			out = {"tickets": [self.get(x) for x in done], "ids": {f"#{i + 1}": x for i, x in enumerate(done)}}
 			from . import knowledge  # lazy: knowledge imports store
 			arch = knowledge.components(self)  # read once for the batch (CORE-93)
+			nxt = self.next_milestone()
 			for i, t in enumerate(out["tickets"]):
-				if (w := ([_NO_REPORT.format(id=t["id"])] if t["status"] == "done" else []) + self.unroutable(t) + self.unmapped(t, arch)):  # done = no summary, as in create() (CORE-83)
+				if (w := ([_NO_REPORT.format(id=t["id"])] if t["status"] == "done" else []) + self.unroutable(t) + self.unmapped(t, arch) + self.no_milestone(t, nxt)):  # done = no summary, as in create() (CORE-83)
 					warns.setdefault(f"#{i + 1}", []).extend(w)
 			return {**out, "warnings": warns} if warns else out
 		return self._locked(run)
