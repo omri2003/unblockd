@@ -162,11 +162,109 @@ class BitesTest(unittest.TestCase):
 		self.addCleanup(setattr, self.cb, "run_tests", real)
 		code, _ = self.run_check()
 		self.assertEqual(code, 0)
-		self.assertEqual(len(seen), 3)  # green, red, green again
+		self.assertEqual(len(seen), 5)  # green, red 3 times (it failed: RED_RUNS), green again
 		self.assertEqual(seen[0].parent.parent, Path(tempfile.gettempdir()))
 		self.assertEqual((seen[0].exists(), seen[0].parent.exists()), (False, False))  # the worktree and its temp dir
 		self.assertEqual(git(self.repo, "worktree", "list", "--porcelain").count("worktree "), 1)
 		self.assertEqual(sorted(p.name for p in self.repo.iterdir()), before)
+
+	def test_a_test_that_fails_every_other_run_is_flaky_not_a_bite(self):
+		# Review of #150: a 60%-random test got "bites" 3 times in 8. Deterministic here: a counter in the run's temp dir.
+		flip = ("\n\tdef test_flip(self):\n\t\tfrom pathlib import Path\n\t\tc = Path(__file__).resolve().parents[2] / 'count'\n"
+		        "\t\tn = int(c.read_text()) if c.exists() else 0\n\t\tc.write_text(str(n + 1))\n\t\tself.assertEqual(n % 2, 0)\n")
+		self.commit("limit 3, a test that fails every other run", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n', "tests/test_mod.py": BASE_TEST + flip})
+		code, lines = self.run_check()  # runs: green 0 pass, red 1 fail, red 2 pass, red 3 fail, green again 4 pass
+		self.assertIn("    test_mod.ModTest.test_flip: ERROR: flaky without the change: passed 1 of 3 runs, so no bite", lines)
+		self.assertEqual((code, lines[-1]), (2, "result: ERROR: 0 of 1 bite, 0 do not, 1 could not be judged"))
+
+	def test_a_test_skipped_without_the_change_is_never_a_bite(self):
+		skip = "\n\tdef test_limit(self):\n\t\tif mod.LIMIT != 3:\n\t\t\tself.skipTest('old limit')\n\t\tself.assertEqual(mod.LIMIT, 3)\n"
+		self.commit("limit 3, a test that skips on the old code", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n', "tests/test_mod.py": BASE_TEST + skip})
+		code, lines = self.run_check()
+		self.assertIn("    test_mod.ModTest.test_limit: ERROR: skipped without the change (old limit)", lines)
+		self.assertEqual(code, 2)
+
+	def test_no_test_ran_never_passes(self):
+		orphan = "from pkg import mod\n\n\nclass OrphanMixin:\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.LIMIT, 3)\n"
+		self.commit("limit 3, a mixin no TestCase uses", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n', "tests/mixins.py": orphan})
+		code, lines = self.run_check()
+		self.assertIn("    mixins.OrphanMixin.test_limit: ERROR: not green on the commit (error: no test ran)", lines)
+		self.assertEqual(code, 2)
+
+	def test_a_mixin_used_from_another_module_runs_there(self):
+		# tests/contract.py's BoardContract shape: the mixin's module has no TestCase; test_contract.py has them.
+		self.commit("limit 3, a mixin used elsewhere", {
+			"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n', "tests/mixins.py": "from pkg import mod\n\n\nclass LimitMixin:\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.LIMIT, 3)\n",
+			"tests/test_use.py": "import unittest\nfrom tests.mixins import LimitMixin\n\n\nclass UseTest(LimitMixin, unittest.TestCase):\n\tpass\n"})
+		code, lines = self.run_check()
+		self.assertIn("    mixins.LimitMixin.test_limit: bites (fail: AssertionError: 1 != 3)", lines)
+		self.assertEqual(code, 0)
+
+	def test_a_renamed_test_file_brings_no_new_tests(self):
+		git(self.repo, "mv", "tests/test_mod.py", "tests/test_moved.py")
+		self.commit("limit 3, test file renamed as is", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n'})
+		code, lines = self.run_check()
+		self.assertIn("  tests added/changed: 0", lines)
+		self.assertEqual(code, 0)
+
+	def test_a_changed_module_helper_counts_for_the_tests_that_use_it(self):
+		helper = BASE_TEST.replace("class ModTest", "def limit():\n\treturn {}\n\n\nclass ModTest") + "\n\tdef test_limit(self):\n\t\tself.assertEqual(limit(), 3)\n"
+		self.commit("module helper", {"tests/test_mod.py": helper.format("3")})
+		self.commit("limit 3, the helper reads it", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n', "tests/test_mod.py": helper.format("mod.LIMIT")})
+		code, lines = self.run_check()
+		self.assertIn("  tests added/changed: 1", lines)  # test_limit through limit(); never test_name
+		self.assertIn("    test_mod.ModTest.test_limit: bites (fail: AssertionError: 1 != 3)", lines)
+		self.assertEqual(code, 0)
+
+	def test_a_test_file_that_does_not_parse_is_an_error(self):
+		self.commit("limit 3, broken test file", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n', "tests/test_mod.py": BASE_TEST + "\n\tdef test_limit(self:\n\t\tpass\n"})
+		code, lines = self.run_check()
+		self.assertRegex(lines[-1], r"^result: ERROR: tests/test_mod\.py does not parse at the commit \(line 9: ")
+		self.assertEqual(code, 2)
+
+	def test_any_failure_is_an_error_never_does_not_bite(self):
+		def boom(*a, **k):
+			raise ValueError("boom")
+		self.commit("limit 3", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n', "tests/test_mod.py": BASE_TEST + "\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.LIMIT, 3)\n"})
+		real = self.cb.run_tests
+		self.cb.run_tests = boom
+		self.addCleanup(setattr, self.cb, "run_tests", real)
+		code, lines = self.run_check()
+		self.assertEqual((code, lines[-1]), (2, "ERROR: ValueError: boom"))
+
+	def test_a_file_that_becomes_a_folder_is_put_back(self):
+		self.commit("x is a file", {"pkg/x": "old"})
+		(self.repo / "pkg" / "x").unlink()
+		self.commit("x is a folder, limit 3", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n', "pkg/x/data.txt": "new",
+		                                        "tests/test_mod.py": BASE_TEST + "\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.LIMIT, 3)\n"})
+		code, lines = self.run_check()
+		self.assertIn("    test_mod.ModTest.test_limit: bites (fail: AssertionError: 1 != 3)", lines)
+		self.assertEqual(code, 0)
+
+	def test_the_users_git_hooks_never_run(self):
+		mark = self.tmp / "hooked"
+		hook = self.repo / ".git" / "hooks" / "post-checkout"
+		hook.write_text(f"#!/bin/sh\necho x > '{mark.as_posix()}'\n", newline="\n")
+		hook.chmod(0o755)
+		git(self.repo, "worktree", "add", "-q", "--detach", str(self.tmp / "control"))  # the control: here the hook runs
+		self.assertEqual(mark.exists(), True)
+		git(self.repo, "worktree", "remove", "--force", str(self.tmp / "control"))
+		mark.unlink()
+		self.commit("limit 3", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n', "tests/test_mod.py": BASE_TEST + "\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.LIMIT, 3)\n"})
+		code, _ = self.run_check()
+		self.assertEqual((code, mark.exists()), (0, False))
+
+	def test_bites_hardening_trailer(self):
+		tests = BASE_TEST + "\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.LIMIT, 3)\n\n\tdef test_name_again(self):\n\t\tself.assertEqual(mod.NAME, 'x')\n"
+		for path, text in {**{"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n'}, "tests/test_mod.py": tests}.items():
+			(self.repo / path).write_text(text, encoding="utf-8", newline="\n")
+		git(self.repo, "add", "-A")
+		git(self.repo, "commit", "-qm", "limit 3; a test for the old name too", "-m", "Bites: hardening")
+		code, lines = self.run_check()
+		self.assertIn("  trailer: Bites: hardening", lines)
+		self.assertIn("    test_mod.ModTest.test_limit: bites (fail: AssertionError: 1 != 3)", lines)
+		self.assertIn("    test_mod.ModTest.test_name_again: HARDENING, not checked here: passes without the change; show mutation evidence in the PR", lines)
+		self.assertEqual((code, lines[-1]), (0, "result: OK, 1 of 2 changed tests bite, 1 HARDENING (passes without the change: show mutation evidence in the PR)"))
 
 	def test_cli_exit_code_and_a_bad_commit(self):
 		self.commit("only a test", {"tests/test_mod.py": BASE_TEST + "\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.LIMIT, 1)\n"})

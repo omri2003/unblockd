@@ -117,11 +117,11 @@ Owner decisions: do not re-argue them. Date, ticket, decision, one-line reason; 
 ## Tests that bite
 
 DOCS-41; check: `python scripts/check_test_bites.py [COMMIT]` (`--mutate` local only).
-1. Fail without the fix: run the script, or revert the source and rerun. Why: 7 of 9 AI-84 tests failed only on a missing keyword.
+1. Fail without the fix: run the script, or revert the source and rerun. A weak bite (only a missing name or file): also assert the result, or the bite only proves a name is new. Why: 7 of 9 AI-84 tests failed only on a missing keyword. Tests for code already on the base: trailer `Bites: hardening` + mutation evidence in the PR.
 2. Expected values from `done_when`, the ticket or docs; documented numbers as literals. Why: AI-84's unpinned caps survived mutation.
 3. Assert results, not calls: exact values or `assertRaisesRegex`; never bare `assertTrue` / `assertIsNotNone` / `assertRaises(Exception)`. Why: AI-114's argv-only tests passed red/green.
 4. Never edit or skip a test to get green; `add_note` why. Why: ImpossibleBench: agents gamed tests on 39-76% of impossible tasks.
-5. A new Store write: a test through each front door it adds (API-31). Why: AI-113's `Remote` claim shipped untested.
+5. A new Store write: a test through each front door it adds (MCP, CLI, REST, `Remote`). Why: AI-113's `Remote` claim shipped untested.
 
 ## Traps that already bit
 

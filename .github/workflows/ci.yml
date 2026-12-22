@@ -89,11 +89,14 @@ jobs:
 
   bites:
     # DOCS-41: does each commit's changed test fail without that commit's source change (AGENTS.md "Tests that bite")?
-    # Red/green only, cheap: the changed tests, 3 runs per commit. Mutation (--mutate) never runs in CI: minutes per commit,
-    # and survivors include equivalent mutants a person has to read. NOT a required check: a red run here is a report, it
-    # blocks no merge. Making it required needs the owner's ruleset change (CONTRIBUTING.md, "Protect main").
+    # Red/green only, cheap: the changed tests, up to 5 runs per commit. Mutation (--mutate) never runs in CI: minutes per
+    # commit, and survivors include equivalent mutants a person has to read. NOT a required check: a red run here is a
+    # report, it blocks no merge. Making it required needs the owner's ruleset change (CONTRIBUTING.md, "Protect main").
+    # Only exit 1 (DOES NOT BITE) fails the job. Exit 2 (could not judge: no Postgres / Mongo here, so database tests skip)
+    # and HARDENING (trailer `Bites: hardening`) are warnings in the run summary.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -101,7 +104,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      - run: pip install -r requirements.txt -r requirements-db.txt  # as py311: MCP tests run instead of skipping (a skip = "could not judge")
+      - run: pip install -r requirements.txt -r requirements-db.txt  # as py311: MCP tests run instead of skipping
       - name: Red/green on each of the PR's commits (the newest 30, merges left out)
         shell: bash
         env:
@@ -109,11 +112,23 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           code=0
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          total=$(git rev-list --no-merges --count "$BASE..$HEAD")
+          if [ "$total" -gt 30 ]; then echo "skipped $((total - 30)) older commits (only the newest 30 are checked)" >> "$GITHUB_STEP_SUMMARY"; fi
           for c in $(git rev-list --no-merges --reverse -n 30 "$BASE..$HEAD"); do
-            if ! python scripts/check_test_bites.py "$c" | tee -a "$GITHUB_STEP_SUMMARY"; then code=1; fi
+            rc=0
+            python scripts/check_test_bites.py "$c" > "$RUNNER_TEMP/bites.txt" || rc=$?
+            cat "$RUNNER_TEMP/bites.txt"
+            { echo '```'; cat "$RUNNER_TEMP/bites.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            if grep -q HARDENING "$RUNNER_TEMP/bites.txt"; then
+              echo "**HARDENING in ${c:0:7}: tests that pass without the change. The PR must show mutation evidence for them.**" >> "$GITHUB_STEP_SUMMARY"
+              echo "::warning::${c:0:7} has HARDENING tests: check the PR's mutation evidence"
+            fi
+            case $rc in
+              0|3) ;;
+              1) code=1 ;;
+              *) echo "**${c:0:7}: could not judge (exit $rc), see above.**" >> "$GITHUB_STEP_SUMMARY"; echo "::warning::${c:0:7} could not be judged (exit $rc)" ;;
+            esac
           done
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
           exit $code
 
   image-db:

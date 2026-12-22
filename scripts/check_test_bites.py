@@ -15,14 +15,20 @@ Red/green (default), in a temp git worktree at COMMIT (under the system temp dir
 tests. A mutant no test kills = a behaviour they do not pin. Some survivors are equivalent mutants (a cap nobody
 reaches), so read them, don't chase 0. At most --max mutants and --time-limit seconds; elapsed time is printed.
 
+Trailer `Bites: hardening` in the commit message (tests added for code already on the base branch): a test that passes
+without the change is listed as "HARDENING, not checked here" and does not fail the run; the PR must show mutation
+evidence (each mutation, the test that killed it). Tests that bite still count. Without the trailer: DOES NOT BITE.
+A test that fails without the change runs RED_RUNS (3) times; it bites only if every run fails (else flaky, ERROR).
+
 Verdicts never claim more than was run: no changed test = "no tests", never "all bite" or "all survived"; a test that is
 not green, or a run that crashed, is an ERROR, never "killed".
 
 Exit codes:
 0  OK: every changed test bites (weak bites included), or nothing to check ("no source changed", "no tests").
 1  at least one changed test DOES NOT BITE (passes without the change).
-2  ERROR, could not judge: bad commit or repo, a test not green on the commit (import error included), skipped,
-   crashed or timed out, or not green on the second run.
+2  ERROR, could not judge: bad commit or repo, a test file that does not parse, a test not green on the commit (import
+   error and "no test ran" included), skipped / flaky / crashed / timed out without the change, not green on the second
+   run, or any unexpected exception.
 3  --mutate only: red/green OK but a mutant survived.
 When several apply, the lowest non-zero code wins (1, then 2, then 3).
 Stdlib only.
@@ -43,6 +49,7 @@ from pathlib import Path
 
 TESTS = "tests/"
 RUN_TIMEOUT = 300  # s per run of the changed tests
+RED_RUNS = 3  # a test that failed without the change runs this often in all; it bites only if every run fails
 WEAK = re.compile(r"ImportError|ModuleNotFoundError|AttributeError|has no attribute|cannot import|unexpected keyword|NameError|FileNotFoundError")
 
 # Runs in the worktree: {test id: [state, last line]}, state = pass | fail | error | skip.
@@ -54,8 +61,18 @@ def load(tid):
 	c = getattr(importlib.import_module(mod), cls)
 	if issubclass(c, unittest.TestCase):
 		return unittest.defaultTestLoader.loadTestsFromName(tid)
-	m = sys.modules[mod]  # a mixin: run the method on every TestCase in the module that uses it
-	return unittest.TestSuite(k(meth) for _, k in inspect.getmembers(m, inspect.isclass) if issubclass(k, c) and issubclass(k, unittest.TestCase))
+	def users(m):  # a mixin: every TestCase in m that uses it
+		return {k: 1 for _, k in inspect.getmembers(m, inspect.isclass) if issubclass(k, c) and issubclass(k, unittest.TestCase)}
+	found = users(sys.modules[mod])
+	if not found:  # used from other modules (tests/contract.py's BoardContract in test_contract.py): search every tests.* module
+		import pkgutil
+		top = mod.split(".")[0]
+		for info in pkgutil.iter_modules(importlib.import_module(top).__path__):
+			try:
+				found.update(users(importlib.import_module(top + "." + info.name)))
+			except Exception:
+				pass
+	return unittest.TestSuite(k(meth) for k in found)
 for tid in sys.argv[1:]:
 	try:
 		suite = load(tid)
@@ -95,52 +112,85 @@ def show(repo, rev, path):
 IMPLICIT = {"setUp", "tearDown", "setUpClass", "tearDownClass", "asyncSetUp", "asyncTearDown", "__init__"}
 
 
-def classes(src):
-	"""{class: (bases, {helper: source}, {test: source}, {test: names it uses})} for every top-level class."""
+def parse(src, strict=False):
+	"""(module helpers {name: source}, {name: names they use}, {class: (bases, helpers, tests, test uses, helper uses)}).
+	Helpers = everything but test methods: defs, assignments, imports, by the names they bind. strict: a SyntaxError
+	propagates (the commit's own test file must parse); else it reads as an empty file."""
 	if src is None:
-		return {}
+		return {}, {}, {}
 	text = src.decode("utf-8", "replace")
 	try:
 		tree = ast.parse(text)
 	except SyntaxError:
-		return {}
-	out = {}
-	for c in tree.body:
-		if not isinstance(c, ast.ClassDef):
-			continue
-		helpers, tests, uses = {}, {}, {}
-		for n in c.body:
-			seg = ast.get_source_segment(text, n) or ""
-			if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test"):
-				tests[n.name] = seg
-				uses[n.name] = _names(n)
-			else:
-				names = [n.name] if hasattr(n, "name") else [t.id for t in ast.walk(n) if isinstance(t, ast.Name) and isinstance(t.ctx, ast.Store)]
-				for k in names or ["<body>"]:
+		if strict:
+			raise
+		return {}, {}, {}
+	mods, muses, out = {}, {}, {}
+	for n in tree.body:
+		if isinstance(n, ast.ClassDef):
+			helpers, tests, uses, huses = {}, {}, {}, {}
+			for m in n.body:
+				seg = ast.get_source_segment(text, m) or ""
+				if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and m.name.startswith("test"):
+					tests[m.name], uses[m.name] = seg, _names(m)
+					continue
+				for k in _bound(m) or ["<body>"]:
 					helpers[k] = helpers.get(k, "") + seg + "\n"
-		out[c.name] = (", ".join(map(ast.unparse, c.bases)), helpers, tests, uses, {k: _names(n) for n in c.body for k in [getattr(n, "name", "")] if k in helpers})
-	return out
+					huses[k] = huses.get(k, set()) | _names(m)
+			out[n.name] = (", ".join(map(ast.unparse, n.bases)), helpers, tests, uses, huses)
+		else:
+			seg = ast.get_source_segment(text, n) or ""
+			for k in _bound(n):  # a statement that binds no name (`if __name__ == ...`) is no helper
+				mods[k] = mods.get(k, "") + seg + "\n"
+				muses[k] = muses.get(k, set()) | _names(n)
+	return mods, muses, out
+
+
+def _bound(n):
+	if hasattr(n, "name") and isinstance(n.name, str):
+		return [n.name]
+	if isinstance(n, (ast.Import, ast.ImportFrom)):
+		return [(a.asname or a.name).split(".")[0] for a in n.names]
+	return [t.id for t in ast.walk(n) if isinstance(t, ast.Name) and isinstance(t.ctx, ast.Store)]
 
 
 def _names(node):
 	return {n.attr if isinstance(n, ast.Attribute) else n.id for n in ast.walk(node) if isinstance(n, (ast.Attribute, ast.Name))}
 
 
+def _spread(hit, uses):
+	"""hit + every name whose uses reach hit (a helper that uses a changed helper is changed too)."""
+	hit = set(hit)
+	while True:
+		more = {k for k, u in uses.items() if k not in hit and u & hit}
+		if not more:
+			return hit
+		hit |= more
+
+
+def _changed(new, old):
+	return {k for k, v in new.items() if old.get(k) != v} | {k for k in old if k not in new}
+
+
 def changed_tests(new, old):
-	"""Class.test ids whose own source changed, or that use a class helper (method or attribute, directly or through
-	another helper) that changed; setUp & co. count as used by every test; changed bases = every test (CORE-171's
-	`propose` helper change was the fix's only test change)."""
+	"""Class.test ids whose own source changed, or that use a changed helper: a class's (method or attribute) or the
+	module's (function, constant, import), directly or through another helper (CORE-171's fix changed only a helper).
+	setUp & co. count as used by every test; changed bases, or a base class of the module that changed = every test."""
+	mods, muses, cls = new
+	omods, _, ocls = old
+	mhit = _spread(_changed(mods, omods), muses)
+	hits, every = {}, {}
+	for cname, (bases, helpers, tests, uses, huses) in cls.items():
+		obases, ohelpers, otests, _, _ = ocls.get(cname, ("", {}, {}, {}, {}))
+		hit = _spread(_changed(helpers, ohelpers) | {k for k, u in huses.items() if u & mhit}, huses)
+		hits[cname] = hit
+		every[cname] = bases != obases or bool(hit & IMPLICIT) or "<body>" in hit
+	moved = {k for k in cls if every[k] or hits[k] or k not in ocls}
 	ids = []
-	for cname, (bases, helpers, tests, uses, huses) in new.items():
-		obases, ohelpers, otests, _, _ = old.get(cname, ("", {}, {}, {}, {}))
-		hit = {k for k, v in helpers.items() if ohelpers.get(k) != v} | {k for k in ohelpers if k not in helpers}
-		while True:  # a helper that uses a changed helper is changed too
-			more = {k for k, u in huses.items() if k not in hit and u & hit}
-			if not more:
-				break
-			hit |= more
-		every = bases != obases or bool(hit & IMPLICIT) or "<body>" in hit
-		ids += [f"{cname}.{t}" for t, src in tests.items() if every or otests.get(t) != src or uses[t] & hit]
+	for cname, (bases, helpers, tests, uses, huses) in cls.items():
+		otests = ocls.get(cname, ("", {}, {}, {}, {}))[2]
+		all_ = every[cname] or bool(set(re.findall(r"\w+", bases)) & (mhit | moved - {cname}))
+		ids += [f"{cname}.{t}" for t, src in tests.items() if all_ or otests.get(t) != src or uses[t] & (hits[cname] | mhit)]
 	return ids
 
 
@@ -222,25 +272,53 @@ def mutants(src, lines):
 			yield node.lineno, desc, out
 
 
+def diff(repo, base, c):
+	"""[(status, old path, new path)], renames detected (-M): a moved test file is compared with its old content."""
+	parts = git(repo, "diff", "--name-status", "-z", "-M", base, c).split("\0")
+	out, k = [], 0
+	while k < len(parts) and parts[k]:
+		st = parts[k]
+		if st[0] in "RC":
+			out.append((st[0], parts[k + 1], parts[k + 2]))
+			k += 3
+		else:
+			out.append((st[0], parts[k + 1], parts[k + 1]))
+			k += 2
+	return out
+
+
 def check(repo, commit="HEAD", mutate=False, max_mutants=40, time_limit=600.0, say=print):
-	"""Print the report through say; return the exit code (module docstring)."""
-	repo = Path(repo)
+	"""Print the report through say; return the exit code (module docstring). Never raises: any failure is an ERROR (2),
+	so it can't read as 1 (DOES NOT BITE)."""
 	try:
-		c = git(repo, "rev-parse", "--verify", f"{commit}^{{commit}}").strip()
-		base = git(repo, "rev-parse", "--verify", f"{c}^").strip()
-	except RuntimeError as e:
-		say(f"ERROR: {e}")
+		return _check(Path(repo), commit, mutate, max_mutants, time_limit, say)
+	except Exception as e:
+		say(f"ERROR: {e}" if isinstance(e, RuntimeError) else f"ERROR: {type(e).__name__}: {e}")
 		return 2
+
+
+def _check(repo, commit, mutate, max_mutants, time_limit, say):
+	c = git(repo, "rev-parse", "--verify", f"{commit}^{{commit}}").strip()
+	base = git(repo, "rev-parse", "--verify", f"{c}^").strip()
 	say(f"commit {c[:7]} {git(repo, 'log', '-1', '--format=%s', c).strip()}")
-	files = git(repo, "diff", "--name-only", "--no-renames", base, c).split("\n")
-	files = [f for f in files if f]
-	tfiles = [f for f in files if f.startswith(TESTS) and f.endswith(".py")]
-	sfiles = [f for f in files if not f.startswith(TESTS)]
+	trailer = git(repo, "log", "-1", "--format=%(trailers:key=Bites,valueonly,separator=%x2C)", c).strip().lower()
+	hardening = "hardening" in trailer
+	changes = diff(repo, base, c)
+	sfiles = list(dict.fromkeys(p for _, old, new in changes for p in (old, new) if not p.startswith(TESTS)))
 	ids = []
-	for f in tfiles:
-		ids += [f"{f[:-3].replace('/', '.')}.{k}" for k in changed_tests(classes(show(repo, c, f)), classes(show(repo, base, f)))]
+	for st, old, f in changes:
+		if st == "D" or not (f.startswith(TESTS) and f.endswith(".py")):
+			continue
+		try:
+			new_t = parse(show(repo, c, f), strict=True)
+		except SyntaxError as e:
+			say(f"result: ERROR: {f} does not parse at the commit (line {e.lineno}: {e.msg})")
+			return 2
+		ids += [f"{f[:-3].replace('/', '.')}.{k}" for k in changed_tests(new_t, parse(show(repo, base, old) if old.startswith(TESTS) else None))]
 	say(f"  source changed: {', '.join(sfiles) or '-'}")
 	say(f"  tests added/changed: {len(ids)}")
+	if hardening:
+		say("  trailer: Bites: hardening")
 	if not sfiles:
 		say("result: OK, no source changed (nothing to check)")
 		return 0
@@ -248,32 +326,35 @@ def check(repo, commit="HEAD", mutate=False, max_mutants=40, time_limit=600.0, s
 		say("result: OK, no tests: the commit added or changed no test, so nothing was checked")
 		return 0
 	tmp = Path(tempfile.mkdtemp(prefix="bites-"))  # system temp dir, never inside the repo
-	wt = tmp / "wt"
+	wt, nohooks = tmp / "wt", tmp / "nohooks"
+	nohooks.mkdir()
 	try:
-		git(repo, "worktree", "add", "-q", "--detach", str(wt), c)
+		git(repo, "-c", f"core.hooksPath={nohooks}", "worktree", "add", "-q", "--detach", str(wt), c)  # the user's hooks never run
 		t0 = time.monotonic()
 		green = run_tests(wt, ids)
-		for f in sfiles:  # the source as it was before the commit
-			prev, p = show(repo, base, f), wt / f
-			if prev is None:
-				p.unlink(missing_ok=True)
-			else:
-				p.parent.mkdir(parents=True, exist_ok=True)
-				p.write_bytes(prev)
-		red = run_tests(wt, ids)
+		_put_back(repo, base, wt, sfiles)
+		red = [run_tests(wt, ids)]
+		failing = [i for i in ids if red[0][i][0] != "pass"]
+		if failing:  # a flaky test fails once by chance: a bite only if every red run fails
+			red += [run_tests(wt, failing) for _ in range(RED_RUNS - 1)]
 		git(wt, "reset", "-q", "--hard", c)
 		git(wt, "clean", "-qfdx")
 		again = run_tests(wt, ids)
 		say(f"  red/green ({time.monotonic() - t0:.1f}s):")
-		bad = err = 0
+		bad = err = hard = 0
 		for i in ids:
-			g, r, g2 = green[i], red[i], again[i]
+			g, r, g2 = green[i], red[0][i], again[i]
+			passed = sum(run.get(i, ("pass",))[0] == "pass" for run in red)
 			if g[0] != "pass":
 				v, err = f"ERROR: not green on the commit ({g[0]}: {g[1]})", err + 1
 			elif g2[0] != "pass":
 				v, err = f"ERROR: green once, not on the second run ({g2[0]}: {g2[1]}): flaky or stateful, red means nothing", err + 1
+			elif r[0] == "pass" and hardening:
+				v, hard = "HARDENING, not checked here: passes without the change; show mutation evidence in the PR", hard + 1
 			elif r[0] == "pass":
 				v, bad = "DOES NOT BITE: passes without the source change", bad + 1
+			elif passed:
+				v, err = f"ERROR: flaky without the change: passed {passed} of {RED_RUNS} runs, so no bite", err + 1
 			elif r[0] == "skip":
 				v, err = f"ERROR: skipped without the change ({r[1]})", err + 1
 			elif r[0] in ("crash", "timeout"):
@@ -285,20 +366,38 @@ def check(repo, commit="HEAD", mutate=False, max_mutants=40, time_limit=600.0, s
 			say(f"    {i.split('.', 1)[1]}: {v}")
 		code = 1 if bad else 2 if err else 0
 		n = len(ids)
+		note = f", {hard} HARDENING (passes without the change: show mutation evidence in the PR)" if hard else ""
 		if bad or err:
-			say(f"result: {'DOES NOT BITE' if bad else 'ERROR'}: {n - bad - err} of {n} bite, {bad} do not, {err} could not be judged")
+			say(f"result: {'DOES NOT BITE' if bad else 'ERROR'}: {n - bad - err - hard} of {n} bite, {bad} do not, {err} could not be judged{note}")
 		else:
-			say(f"result: OK, {n} of {n} changed tests bite")
+			say(f"result: OK, {n - hard} of {n} changed tests bite{note}")
 		if mutate:
 			m = _mutate(repo, wt, base, c, sfiles, [i for i in ids if green[i][0] == again[i][0] == "pass"], max_mutants, time_limit, say)
 			code = code or m  # red/green's 1 or 2 wins over the mutants' 2 or 3
 		return code
-	except RuntimeError as e:
-		say(f"ERROR: {e}")
-		return 2
 	finally:
 		git(repo, "worktree", "remove", "--force", str(wt), check=False)  # its own entry only: no prune of other checkouts' entries
 		shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _put_back(repo, base, wt, sfiles):
+	"""The source as it was before the commit. Files the commit added go first (and folders they leave empty), so a
+	file that became a folder (pkg/x -> pkg/x/) or the reverse can be written back."""
+	prev = {f: show(repo, base, f) for f in sfiles}
+	for f, b in prev.items():
+		p = wt / f
+		if b is None and p.is_file():
+			p.unlink()
+			for d in p.parents:
+				if d == wt or any(d.iterdir()):
+					break
+				d.rmdir()
+	for f, b in prev.items():
+		if b is None:
+			continue
+		p = wt / f
+		p.parent.mkdir(parents=True, exist_ok=True)
+		p.write_bytes(b)
 
 
 def _mutate(repo, wt, base, c, sfiles, live, max_mutants, time_limit, say):
