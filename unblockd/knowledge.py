@@ -444,14 +444,14 @@ def link_ref(m: re.Match) -> tuple[str, bool] | None:
 	return raw, wiki
 
 
-def links_of(text: str, here: Path, base: Path, store=None) -> list[str]:
+def links_of(text: str, here: Path, base: Path, store=None, wiki: dict | None = None) -> list[str]:
 	"""Repo-relative targets of the links / @imports in a doc that exist in the project. store = resolve a bare name the Obsidian way
-	(see _existing); without it only exact paths count."""
-	return _existing(_link_targets(text, here, base), base, store)
+	(see _existing); without it only exact paths count. wiki = a dict to fill, see _existing."""
+	return _existing(_link_targets(text, here, base), base, store, wiki)
 
 
-def _link_targets(text: str, here: Path, base: Path) -> list[tuple[tuple[Path, ...], tuple[str, ...]]]:
-	"""Every local link / @import in a doc as (paths to try in order, names for the project-wide lookup): what _existing() resolves.
+def _link_targets(text: str, here: Path, base: Path) -> list[tuple[tuple[Path, ...], tuple[str, ...], str | None]]:
+	"""Every local link / @import in a doc as (paths to try in order, names for the project-wide lookup, a wikilink as written): what _existing() resolves.
 	Pure text work, so graph() keeps it per file stamp (CORE-63); which files exist is checked on every call.
 	- [x](a.md), [x](<a b.md>), [x](a%20b.md): relative to the doc only, as GitHub reads it (no root, no name lookup: [x](store.py)
 	  naming src/store.py would be an edge GitHub shows as broken; owner: never guess).
@@ -460,10 +460,7 @@ def _link_targets(text: str, here: Path, base: Path) -> list[tuple[tuple[Path, .
 	- @path (an import line): relative to the doc only, as Claude Code reads it.
 	A wikilink also carries its names: _existing() looks them up project-wide when no path matched."""
 	out = []
-	if m := FRONT_RE.match(text):  # front matter is never a link source (AI-67), not even an Obsidian property's [[link]]
-		text = text[m.end():]
-	text = CODE_RE.sub(" ", text)
-	for m in LINK_RE.finditer(text):
+	for m in LINK_RE.finditer(_no_code(text)):
 		imp = m.group(4) is not None
 		got = (m.group(4), False) if imp else link_ref(m)
 		if got is None or "://" in got[0]:
@@ -476,8 +473,15 @@ def _link_targets(text: str, here: Path, base: Path) -> list[tuple[tuple[Path, .
 			paths = tuple(p.resolve() for p in (top + local))
 		except (OSError, ValueError):
 			continue
-		out.append((paths, tuple(n.lstrip("/") for n in names) if wiki else ()))  # ./x and ../x never match a name: _by_name wants "/" + name
+		out.append((paths, tuple(n.lstrip("/") for n in names) if wiki else (), got[0] if wiki else None))  # ./x and ../x never match a name: _by_name wants "/" + name
 	return out
+
+
+def _no_code(text: str) -> str:
+	"""A doc without its front matter and code: where links count (AI-67, AI-116)."""
+	if m := FRONT_RE.match(text):  # front matter is never a link source (AI-67), not even an Obsidian property's [[link]]
+		text = text[m.end():]
+	return CODE_RE.sub(" ", text)
 
 
 def _by_name(store, name: str) -> str | None:
@@ -498,17 +502,22 @@ def _by_name(store, name: str) -> str | None:
 	return hits[0] if len(hits) == 1 else None
 
 
-def _existing(targets: list, base: Path, store=None) -> list[str]:
+def _existing(targets: list, base: Path, store=None, wiki: dict | None = None) -> list[str]:
 	"""The targets that exist inside the project, repo-relative, first-seen order: the first path of each that exists, else (store
-	given) one of its names found once (wikilinks only) in the whole project (_by_name). A link to a missing note, or to a name two files share, adds nothing."""
-	out = []
-	for paths, names in targets:
+	given) one of its names found once (wikilinks only) in the whole project (_by_name). A link to a missing note, or to a name two files share, adds nothing.
+	wiki = a dict to fill with {[[link]] as written, without #heading and |label: the text file it opens}, for the doc viewer: a missing or
+	shared name is not in it, nor is an image (the viewer opens text)."""
+	out = {}
+	for paths, names, raw in targets:
 		rel = next((p.relative_to(base).as_posix() for p in paths if base in p.parents and p.is_file()), None)
 		if rel is None and store is not None:
 			rel = next((h for n in names if (h := _by_name(store, n)) and (base / h).is_file()), None)
-		if rel is not None and rel not in out:
-			out.append(rel)
-	return out
+		if rel is None:
+			continue
+		out[rel] = None
+		if wiki is not None and raw is not None and raw not in wiki and _is_text(base / rel):
+			wiki[raw] = rel
+	return list(out)
 
 
 def files_dir(store, tid: str) -> Path:  # files boards: where a ticket's attachments live (graph() names them by path)
@@ -560,7 +569,8 @@ def read_file(store, tid: str, name: str) -> str:
 	return data.decode("utf-8", errors="replace")
 
 
-def read_doc(store, path: str) -> dict:
+def read_doc(store, path: str, wiki: bool = False) -> dict:
+	"""A text file of the project, or one section (path#heading). wiki = also `wiki` (see _existing): only the doc viewer asks for it."""
 	if path == PROTOCOL:
 		return {"path": PROTOCOL, "content": string.Template(PROTOCOL_FILE.read_text(encoding="utf-8")).safe_substitute(  # generic values; workers get theirs filled in
 			board=store.config.get("id", "this board"), profile_line="", agent_hint="<profile>-<number>, e.g. backend-1", claim_args=""), "links": [], "builtin": True}
@@ -574,13 +584,15 @@ def read_doc(store, path: str) -> dict:
 	if p.stat().st_size > (SECTION_FILE_MAX if anchor else MAX_FILE):  # a section is cut first, so a huge doc can still be read in parts
 		raise TicketError(f"{path} is too big to read here ({p.stat().st_size} bytes)"
 		                  + ("" if anchor else ": read one section with path#heading (the headings are in the doc's outline)"))
+	names = {} if wiki else None
 	data = p.read_bytes()  # one read for text and sha: a write in between two would pair old text with a newer sha (AI-117)
 	text, bad = _decode(data)
 	rel = p.relative_to(base).as_posix()
 	if anchor:  # one section + the outline, like context() sends it
 		part, outline = section(text, anchor, rel)
-		return {"path": f"{rel}#{anchor}", "content": part, "outline": outline, "links": links_of(part, p, base, store), **({"warning": bad} if bad else {})}
-	return {"path": rel, "content": text, "sha": doc_sha(data), "links": links_of(text, p, base, store), **({"warning": bad} if bad else {})}  # sha: write_doc's expected
+		return {"path": f"{rel}#{anchor}", "content": part, "outline": outline, "links": links_of(part, p, base, store, names), **({"warning": bad} if bad else {}), **({"wiki": names} if wiki else {})}
+	return {"path": rel, "content": text, "sha": doc_sha(data), "links": links_of(text, p, base, store, names),  # sha: write_doc's expected
+	        **({"warning": bad} if bad else {}), **({"wiki": names} if wiki else {})}
 
 
 DOC_EXT = {".md", ".txt"}  # what write_doc writes (API-20): docs, never code or config

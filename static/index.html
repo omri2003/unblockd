@@ -385,6 +385,7 @@ aside h3{font-size:.82rem;font-weight:700;color:var(--muted);border-top:1px soli
 .know{list-style:none;margin:0;padding:0;display:grid;gap:4px;font-size:.88rem}
 .know li{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
 .kdoc{background:none;border:0;padding:0;font:inherit;font-weight:600;color:var(--jade);cursor:pointer;text-align:left;overflow-wrap:anywhere;text-decoration:underline dotted}
+.body .kdoc code,.body a code{background:none;padding:0} /* link green on the code tint is 4.0:1 in light; without it 5.3 */
 .kdoc:disabled{color:var(--muted);text-decoration:line-through;cursor:default}
 .ksrc{font-size:.76rem;color:var(--muted)} .kerr{font-size:.8rem;color:var(--cinnabar);font-weight:700}
 .kx{margin-left:auto;background:none;border:0;color:var(--cinnabar);cursor:pointer;font:inherit;font-size:.8rem}
@@ -2375,13 +2376,14 @@ function md(src,pre){
   const hold=[],put=h=>'\0'+(hold.push(h)-1)+'\0';
   let t=String(src??'').replace(/\0/g,'');
   t=t.replace(/`([^`]+)`/g,(m,c)=>put(`<code>${esc(c)}</code>`));
+  t=t.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)\0]+)\)/g,(m,a,u)=>put(`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(a)}</a>`)); // before pre, and no \0: a placeholder in an address would expand to HTML inside href
   if(pre) t=pre(t,put);
-  t=t.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,(m,a,u)=>put(`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(a)}</a>`));
   t=esc(t.replace(/\\\|/g,'|')).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/(^|[^\w])__([^\s_](?:[^_\n]*[^\s_])?)__(?!\w)/g,'$1<strong>$2</strong>')
     .replace(/(^|[^\w*])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?![\w*])/g,'$1<em>$2</em>').replace(/(^|[^\w])_([^\s_](?:[^_\n]*[^\s_])?)_(?!\w)/g,'$1<em>$2</em>') // snake_case, __init__ and 2*3*4 stay as typed
     .replace(/~~([^~\n]+)~~/g,'<del>$1</del>');
   t=t.replace(ID_RE,(m,a,p,n)=>{const id=p+'-'+n;return BY.has(id)?`${a}<button type="button" class="idlink" data-open="${esc(id)}">${esc(id)}</button>`:m;});
-  return t.replace(/\0(\d+)\0/g,(m,i)=>hold[i]);
+  const out=s=>s.replace(/\0(\d+)\0/g,(m,i)=>out(hold[i])); // a link's label may hold a code span: [`store.py`](store.py) used to read "0"
+  return out(t);
 }
 const MD_DEPTH=6; // quotes / lists nested deeper read as text (a line of 5,000 '>' must not blow the stack)
 const mdInd=l=>{let n=0;for(const c of l){if(c===' ')n++;else if(c==='\t')n+=4-n%4;else break;}return n;};
@@ -4276,19 +4278,25 @@ function relPath(from,to){ // "docs/HANDOFF.md" + "MECHANICS.md" -> "docs/MECHAN
   for(const seg of to.split('#')[0].split('/')){if(seg==='..')out.pop();else if(seg&&seg!=='.')out.push(seg);}
   return out.join('/');
 }
-function docHtml(text,path){ // markdown; links to other repo files open in this viewer
-  return bodyHtml(text,{pre:path&&((t,put)=>t.replace(/\[([^\]]+)\]\((?!https?:|mailto:|#)([^)\s]+)\)/g,(m,label,to)=>
-    put(`<button type="button" class="kdoc" data-doc="${esc(relPath(path,to))}">${esc(label)}</button>`)))});
+const unPct=s=>{try{return decodeURIComponent(s);}catch{return s;}}; // My%20note.md -> My note.md; a bare % stays
+const unBs=s=>{let n=s.length;while(n&&s[n-1]==='\\')n--;return s.slice(0,n);}; // [[a\|b]] in a table: the escaped pipe's backslash (a loop: /\\+$/ is quadratic)
+function docHtml(text,path,wiki){ // markdown; links to other repo files open in this viewer. wiki = {[[name]]: file} as the SERVER resolved it (UI-132): a name not in it (missing, or two files share it) stays text
+  const btn=(f,label)=>`<button type="button" class="kdoc" data-doc="${esc(f)}" title="Open ${esc(f)}">${esc(label)}</button>`;
+  return bodyHtml(text,{pre:path&&((t,put)=>t
+    .replace(/\[([^\]]+)\]\((?!<?(?:https?:|mailto:|#))(?:<([^<>\n\0]+)>|([^)\s\0]+))(?:\s+"[^"\n]*")?\)/g,(m,label,a,b)=>put(btn(relPath(path,unPct((a||b).split('#')[0])),label)))
+    .replace(/!?\[\[([^\[\]\n]+)\]\]/g,(m,x)=>{
+      const [to,...al]=x.split('|'),name=unBs(to).trim(),key=name.split('#')[0].trim();
+      return wiki&&Object.hasOwn(wiki,key)?put(btn(wiki[key],al.join('|').trim()||name)):m;}))});
 }
 async function viewDoc(path,file){
   const id=openId; let d;
-  try{d=await jf(file?`${API}/tickets/${encodeURIComponent(id)}/files/${encodeURIComponent(file)}`:`${API}/doc?path=${encodeURIComponent(path)}`);}
+  try{d=await jf(file?`${API}/tickets/${encodeURIComponent(id)}/files/${encodeURIComponent(file)}`:`${API}/doc?wiki=1&path=${encodeURIComponent(path)}`);}
   catch(e){d={content:e.message,err:true};}
-  const name=file||path, md=/\.md$/i.test(name), whole=String(path||'').split('#')[0];
+  const name=file||path, whole=String(path||'').split('#')[0], md=/\.md$/i.test(file||whole); // a section (a.md#Part) is markdown too
   const canEdit=!file&&!d.err&&DOC_EDIT.test(whole)&&!/^unblockd:/.test(whole); // CORE-95: a repo / database doc (.md, .txt); never an attachment or the built-in protocol
   $('docv').innerHTML=`<div class="dhead"><h2 id="docT" style="margin:0;font-size:1.1rem;overflow-wrap:anywhere">${esc(name)}</h2><span class="sp">${canEdit?`<button type="button" class="btn sm" data-docedit="${esc(whole)}">Edit</button>`:''}<button type="button" class="btn ghost sm" data-docclose>Close</button></span></div>
     ${d.links?.length?`<p class="hint">Links to: ${d.links.map(l=>`<button type="button" class="kdoc" data-doc="${esc(l)}">${esc(l)}</button>`).join(' ')}</p>`:''}
-    <div class="body">${d.err?`<p class="msg err">${esc(d.content)}</p>`:md?docHtml(d.content,file?'':(d.path||path)):`<pre>${esc(d.content)}</pre>`}</div>`;
+    <div class="body">${d.err?`<p class="msg err">${esc(d.content)}</p>`:md?docHtml(d.content,file?'':(d.path||path).split('#')[0],d.wiki):`<pre>${esc(d.content)}</pre>`}</div>`;
   $('docv').hidden=false;$('docvScrim').hidden=false;$('docv').scrollTop=0;$('docv').querySelector('[data-docclose]').focus();
 }
 function closeDoc(){$('docv').hidden=true;$('docvScrim').hidden=true;}
