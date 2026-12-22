@@ -93,7 +93,7 @@ jobs:
     # commit, and survivors include equivalent mutants a person has to read. NOT a required check: a red run here is a
     # report, it blocks no merge. Making it required needs the owner's ruleset change (CONTRIBUTING.md, "Protect main").
     # Only exit 1 (DOES NOT BITE) fails the job. Exit 2 (could not judge: no Postgres / Mongo here, so database tests skip)
-    # and HARDENING (trailer `Bites: hardening`) are warnings in the run summary.
+    # and HARDENING (tests named in a `Bites: hardening test_x, ...` trailer) are warnings in the run summary.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
