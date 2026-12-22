@@ -15,9 +15,15 @@ Red/green (default), in a temp git worktree at COMMIT (under the system temp dir
 tests. A mutant no test kills = a behaviour they do not pin. Some survivors are equivalent mutants (a cap nobody
 reaches), so read them, don't chase 0. At most --max mutants and --time-limit seconds; elapsed time is printed.
 
-Trailer `Bites: hardening` in the commit message (tests added for code already on the base branch): a test that passes
-without the change is listed as "HARDENING, not checked here" and does not fail the run; the PR must show mutation
-evidence (each mutation, the test that killed it). Tests that bite still count. Without the trailer: DOES NOT BITE.
+Source = files outside tests/ with a SOURCE_EXT extension (.py and other code); docs, data and config (.md, .txt, .yml,
+.json) are not, so a commit changing only those and tests prints "not checked (no source change): <test>" per test.
+
+Trailer `Bites: hardening test_x, Class.test_y` (tests added for code already on the base branch) names each such test,
+by method or Class.method; exactly the word hardening, then a comma list, else the trailer is ignored with a warning.
+A NAMED test that passes without the change is listed as "HARDENING, not checked here" and does not fail the run; the
+PR must show mutation evidence (each mutation, the test that killed it). Any other test that passes without the change
+is still DOES NOT BITE (exit 1): a fix commit can't hide its non-biting test behind hardening ones. A named test that
+does bite counts as a bite, with "named as hardening but bites: drop it from the trailer".
 A test that fails without the change runs RED_RUNS (3) times; it bites only if every run fails (else flaky, ERROR).
 
 Verdicts never claim more than was run: no changed test = "no tests", never "all bite" or "all survived"; a test that is
@@ -49,6 +55,8 @@ from pathlib import Path
 
 TESTS = "tests/"
 RUN_TIMEOUT = 300  # s per run of the changed tests
+SOURCE_EXT = {".py", ".pyi", ".pyx", ".js", ".mjs", ".cjs", ".ts", ".html", ".sh", ".bash", ".ps1", ".sql"}  # code, not docs or data
+HARDENING = re.compile(r"hardening\s+([\w.]+(?:\s*,\s*[\w.]+)*)\s*,?")
 RED_RUNS = 3  # a test that failed without the change runs this often in all; it bites only if every run fails
 WEAK = re.compile(r"ImportError|ModuleNotFoundError|AttributeError|has no attribute|cannot import|unexpected keyword|NameError|FileNotFoundError")
 
@@ -104,9 +112,30 @@ def git(repo, *a, check=True):
 
 
 def show(repo, rev, path):
-	"""The file's bytes at rev, or None when it does not exist there."""
-	r = subprocess.run(["git", "-C", str(repo), "show", f"{rev}:{path}"], capture_output=True)
+	"""The file's bytes at rev, or None when it is not a file there (missing, or a folder: `git show` would list it)."""
+	r = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", f"{rev}:{path}"], capture_output=True)  # refuses a tree
 	return r.stdout if r.returncode == 0 else None
+
+
+def is_source(path):
+	return not path.startswith(TESTS) and Path(path).suffix.lower() in SOURCE_EXT
+
+
+def hardening_names(values, say):
+	"""Test names from `Bites: hardening a, B.b` trailers; any other Bites trailer is ignored, with a warning."""
+	names = set()
+	for v in values:
+		m = HARDENING.fullmatch(v.strip())
+		if m:
+			names |= {n.strip() for n in m.group(1).split(",") if n.strip()}
+		else:
+			say(f"  WARNING: trailer 'Bites: {v.strip()}' ignored: write 'Bites: hardening test_x, Class.test_y' (each test named)")
+	return names
+
+
+def named(tid, names):
+	parts = tid.split(".")
+	return parts[-1] in names or ".".join(parts[-2:]) in names
 
 
 IMPLICIT = {"setUp", "tearDown", "setUpClass", "tearDownClass", "asyncSetUp", "asyncTearDown", "__init__"}
@@ -301,10 +330,10 @@ def _check(repo, commit, mutate, max_mutants, time_limit, say):
 	c = git(repo, "rev-parse", "--verify", f"{commit}^{{commit}}").strip()
 	base = git(repo, "rev-parse", "--verify", f"{c}^").strip()
 	say(f"commit {c[:7]} {git(repo, 'log', '-1', '--format=%s', c).strip()}")
-	trailer = git(repo, "log", "-1", "--format=%(trailers:key=Bites,valueonly,separator=%x2C)", c).strip().lower()
-	hardening = "hardening" in trailer
+	values = [v for v in git(repo, "log", "-1", "--format=%(trailers:key=Bites,valueonly,separator=%x00)", c).strip("\n").split("\0") if v.strip()]
+	hard_names = hardening_names(values, say)
 	changes = diff(repo, base, c)
-	sfiles = list(dict.fromkeys(p for _, old, new in changes for p in (old, new) if not p.startswith(TESTS)))
+	sfiles = list(dict.fromkeys(p for _, old, new in changes for p in (old, new) if is_source(p)))
 	ids = []
 	for st, old, f in changes:
 		if st == "D" or not (f.startswith(TESTS) and f.endswith(".py")):
@@ -317,10 +346,14 @@ def _check(repo, commit, mutate, max_mutants, time_limit, say):
 		ids += [f"{f[:-3].replace('/', '.')}.{k}" for k in changed_tests(new_t, parse(show(repo, base, old) if old.startswith(TESTS) else None))]
 	say(f"  source changed: {', '.join(sfiles) or '-'}")
 	say(f"  tests added/changed: {len(ids)}")
-	if hardening:
-		say("  trailer: Bites: hardening")
+	if hard_names:
+		say(f"  trailer: Bites: hardening {', '.join(sorted(hard_names))}")
+		for n in sorted(n for n in hard_names if not any(named(i, {n}) for i in ids)):
+			say(f"  WARNING: trailer names {n}, which is no changed test")
 	if not sfiles:
-		say("result: OK, no source changed (nothing to check)")
+		for i in ids:
+			say(f"    not checked (no source change): {i.split('.', 1)[1]}")
+		say("result: OK, no source changed (nothing checked)")
 		return 0
 	if not ids:
 		say("result: OK, no tests: the commit added or changed no test, so nothing was checked")
@@ -349,7 +382,7 @@ def _check(repo, commit, mutate, max_mutants, time_limit, say):
 				v, err = f"ERROR: not green on the commit ({g[0]}: {g[1]})", err + 1
 			elif g2[0] != "pass":
 				v, err = f"ERROR: green once, not on the second run ({g2[0]}: {g2[1]}): flaky or stateful, red means nothing", err + 1
-			elif r[0] == "pass" and hardening:
+			elif r[0] == "pass" and named(i, hard_names):
 				v, hard = "HARDENING, not checked here: passes without the change; show mutation evidence in the PR", hard + 1
 			elif r[0] == "pass":
 				v, bad = "DOES NOT BITE: passes without the source change", bad + 1
@@ -363,6 +396,8 @@ def _check(repo, commit, mutate, max_mutants, time_limit, say):
 				v = f"bites (weak: only a missing name: {r[1][:100]})"
 			else:
 				v = f"bites ({r[0]}: {r[1][:100]})"
+			if v.startswith("bites") and named(i, hard_names):
+				v += "; named as hardening but bites: drop it from the trailer"
 			say(f"    {i.split('.', 1)[1]}: {v}")
 		code = 1 if bad else 2 if err else 0
 		n = len(ids)

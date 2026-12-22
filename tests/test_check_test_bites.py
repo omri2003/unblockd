@@ -75,8 +75,8 @@ class BitesTest(unittest.TestCase):
 
 	def test_a_missing_file_or_name_is_only_a_weak_bite(self):
 		# It proves the file is new, not that the asserts check it (this PR's own tests bit that way: the script is new).
-		self.commit("a data file", {"pkg/data.txt": "3", "tests/test_mod.py": BASE_TEST + "\n\tdef test_data(self):\n"
-		                            "\t\tfrom pathlib import Path\n\t\tself.assertEqual(Path('pkg/data.txt').read_text(), '3')\n"})
+		self.commit("a new module, read as a file", {"pkg/data.py": "3", "tests/test_mod.py": BASE_TEST + "\n\tdef test_data(self):\n"
+		                                             "\t\tfrom pathlib import Path\n\t\tself.assertEqual(Path('pkg/data.py').read_text(), '3')\n"})
 		code, lines = self.run_check()
 		got = [ln for ln in lines if ln.startswith("    test_mod.ModTest.test_data: ")]
 		self.assertEqual(len(got), 1, lines)
@@ -114,7 +114,8 @@ class BitesTest(unittest.TestCase):
 	def test_a_commit_with_no_source_change(self):
 		self.commit("only a test", {"tests/test_mod.py": BASE_TEST + "\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.LIMIT, 1)\n"})
 		code, lines = self.run_check()
-		self.assertEqual(lines[1:], ["  source changed: -", "  tests added/changed: 1", "result: OK, no source changed (nothing to check)"])
+		self.assertEqual(lines[1:], ["  source changed: -", "  tests added/changed: 1", "    not checked (no source change): test_mod.ModTest.test_limit",
+		                             "result: OK, no source changed (nothing checked)"])
 		self.assertEqual(code, 0)
 
 	def test_a_stateful_test_is_an_error_not_a_bite(self):
@@ -233,9 +234,9 @@ class BitesTest(unittest.TestCase):
 		self.assertEqual((code, lines[-1]), (2, "ERROR: ValueError: boom"))
 
 	def test_a_file_that_becomes_a_folder_is_put_back(self):
-		self.commit("x is a file", {"pkg/x": "old"})
-		(self.repo / "pkg" / "x").unlink()
-		self.commit("x is a folder, limit 3", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n', "pkg/x/data.txt": "new",
+		self.commit("x is a file", {"pkg/x.py": "OLD = 1\n"})
+		(self.repo / "pkg" / "x.py").unlink()  # source (.py) at both ends: put back must handle the swap
+		self.commit("x is a folder, limit 3", {"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n', "pkg/x.py/a.py": "NEW = 1\n",
 		                                        "tests/test_mod.py": BASE_TEST + "\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.LIMIT, 3)\n"})
 		code, lines = self.run_check()
 		self.assertIn("    test_mod.ModTest.test_limit: bites (fail: AssertionError: 1 != 3)", lines)
@@ -254,22 +255,65 @@ class BitesTest(unittest.TestCase):
 		code, _ = self.run_check()
 		self.assertEqual((code, mark.exists()), (0, False))
 
-	def test_bites_hardening_trailer(self):
-		tests = BASE_TEST + "\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.LIMIT, 3)\n\n\tdef test_name_again(self):\n\t\tself.assertEqual(mod.NAME, 'x')\n"
-		for path, text in {**{"pkg/mod.py": 'NAME = "x"\nLIMIT = 3\n'}, "tests/test_mod.py": tests}.items():
-			(self.repo / path).write_text(text, encoding="utf-8", newline="\n")
+	def trailer_commit(self, tests, *trailers):
+		(self.repo / "pkg" / "mod.py").write_text('NAME = "x"\nLIMIT = 3\n', encoding="utf-8", newline="\n")
+		(self.repo / "tests" / "test_mod.py").write_text(BASE_TEST + tests, encoding="utf-8", newline="\n")
 		git(self.repo, "add", "-A")
-		git(self.repo, "commit", "-qm", "limit 3; a test for the old name too", "-m", "Bites: hardening")
-		code, lines = self.run_check()
-		self.assertIn("  trailer: Bites: hardening", lines)
+		git(self.repo, "commit", "-qm", "limit 3; tests", "-m", "\n".join(trailers))
+		return self.run_check()
+
+	LIMIT_T = "\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.LIMIT, 3)\n"
+	NAME_T = "\n\tdef test_name_again(self):\n\t\tself.assertEqual(mod.NAME, 'x')\n"
+
+	def test_a_named_hardening_test_passes_the_run(self):
+		code, lines = self.trailer_commit(self.LIMIT_T + self.NAME_T, "Bites: hardening test_name_again")
+		self.assertIn("  trailer: Bites: hardening test_name_again", lines)
 		self.assertIn("    test_mod.ModTest.test_limit: bites (fail: AssertionError: 1 != 3)", lines)
 		self.assertIn("    test_mod.ModTest.test_name_again: HARDENING, not checked here: passes without the change; show mutation evidence in the PR", lines)
 		self.assertEqual((code, lines[-1]), (0, "result: OK, 1 of 2 changed tests bite, 1 HARDENING (passes without the change: show mutation evidence in the PR)"))
 
+	def test_a_fix_test_that_is_not_named_still_fails_the_run(self):
+		# The mixing hole: a whole-commit trailer let a source fix's non-biting test through.
+		fix = "\n\tdef test_limit_fix(self):\n\t\tself.assertEqual(mod.NAME, 'x')\n"
+		code, lines = self.trailer_commit(fix + self.NAME_T, "Bites: hardening test_name_again")
+		self.assertIn("    test_mod.ModTest.test_limit_fix: DOES NOT BITE: passes without the source change", lines)
+		self.assertIn("    test_mod.ModTest.test_name_again: HARDENING, not checked here: passes without the change; show mutation evidence in the PR", lines)
+		self.assertEqual((code, lines[-1]), (1, "result: DOES NOT BITE: 0 of 2 bite, 1 do not, 0 could not be judged, 1 HARDENING (passes without the change: show mutation evidence in the PR)"))
+
+	def test_a_named_test_that_bites_counts_as_a_bite(self):
+		code, lines = self.trailer_commit(self.LIMIT_T, "Bites: hardening ModTest.test_limit")
+		self.assertIn("    test_mod.ModTest.test_limit: bites (fail: AssertionError: 1 != 3); named as hardening but bites: drop it from the trailer", lines)
+		self.assertEqual((code, lines[-1]), (0, "result: OK, 1 of 1 changed tests bite"))
+
+	def test_only_the_exact_trailer_form_counts(self):
+		code, lines = self.trailer_commit(self.NAME_T, "Bites: not hardening", "Bites: hardening", "Bites: hardening test_name_again; rm -rf")
+		for v in ("not hardening", "hardening", "hardening test_name_again; rm -rf"):
+			self.assertIn(f"  WARNING: trailer 'Bites: {v}' ignored: write 'Bites: hardening test_x, Class.test_y' (each test named)", lines)
+		self.assertIn("    test_mod.ModTest.test_name_again: DOES NOT BITE: passes without the source change", lines)
+		self.assertEqual(code, 1)
+		self.assertEqual(self.cb.hardening_names(["hardening a, B.b,c"], print), {"a", "B.b", "c"})
+		self.assertEqual(self.cb.hardening_names(["Hardening a", "hardening"], lambda s: None), set())
+
+	def test_a_name_that_is_no_changed_test_is_warned(self):
+		code, lines = self.trailer_commit(self.LIMIT_T, "Bites: hardening test_nope")
+		self.assertIn("  WARNING: trailer names test_nope, which is no changed test", lines)
+		self.assertEqual(code, 0)
+
+	def test_docs_and_config_are_not_source(self):
+		self.commit("docs only + a test", {"README.md": "x", "conf.yml": "a: 1", "notes.txt": "n",
+		                                   "tests/test_mod.py": BASE_TEST + self.LIMIT_T.replace("3", "1")})
+		code, lines = self.run_check()
+		self.assertEqual(lines[1:3], ["  source changed: -", "  tests added/changed: 1"])
+		self.assertEqual((code, lines[-1]), (0, "result: OK, no source changed (nothing checked)"))
+
+	def test_show_reads_files_never_folders(self):
+		self.assertEqual(self.cb.show(self.repo, "HEAD", "pkg/mod.py"), b'NAME = "x"\nLIMIT = 1\n')
+		self.assertEqual((self.cb.show(self.repo, "HEAD", "pkg"), self.cb.show(self.repo, "HEAD", "nope.py")), (None, None))
+
 	def test_cli_exit_code_and_a_bad_commit(self):
 		self.commit("only a test", {"tests/test_mod.py": BASE_TEST + "\n\tdef test_limit(self):\n\t\tself.assertEqual(mod.LIMIT, 1)\n"})
 		r = subprocess.run([sys.executable, str(SCRIPT), "HEAD", "--repo", str(self.repo)], capture_output=True, text=True, encoding="utf-8")
-		self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "result: OK, no source changed (nothing to check)"))
+		self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (0, "result: OK, no source changed (nothing checked)"))
 		r = subprocess.run([sys.executable, str(SCRIPT), "nosuchref", "--repo", str(self.repo)], capture_output=True, text=True, encoding="utf-8")
 		self.assertEqual(r.returncode, 2)
 		self.assertRegex(r.stdout, r"^ERROR: git rev-parse")
