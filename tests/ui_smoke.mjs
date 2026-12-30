@@ -46,6 +46,7 @@ const watchErrors = (page, errs, skip) => {
 	page.on('console', (m) => { // a net:: error names no request, so add its URL
 		if (m.type() !== 'error') return; const t = m.text() + (/^Failed to load/.test(m.text()) ? ' (' + m.location().url + ')' : '');
 		if (/net::ERR_NO_BUFFER_SPACE/.test(t)) { console.warn('UI smoke: ignored, the OS ran out of socket buffers (not the app): ' + t); return; }
+		if (/status of 404 .*\/api\/me\)$/.test(t)) return; // UI-131: a server without sign-in has no GET /api/me; the UI reads the 404 as sign-in off
 		if (skip?.test(t)) return;
 		errs.push('console.error: ' + t);
 	});
@@ -120,6 +121,7 @@ try {
 	const port = await new Promise((r) => { const s = createServer().listen(0, () => { const p = s.address().port; s.close(() => r(p)); }); });
 	server = spawn('python3', ['-m', 'unblockd.web'], { cwd: repo, env: { ...process.env, UNBLOCKD_ROOT: root, PORT: String(port) }, stdio: 'ignore' });
 	const base = `http://127.0.0.1:${port}/`;
+	const home = base + '?view=board'; // UI-131: a bare address with 2+ boards is the overview; a link with view params opens the remembered (or first) board, as a bare address did before
 	for (let i = 0; ; i++) {
 		if (await fetch(base).then((r) => r.ok, () => false)) break;
 		if (i > 50) await die('server did not answer on ' + base);
@@ -199,7 +201,7 @@ try {
 			await page.keyboard.press('Escape'); await page.locator('#drawer').waitFor({ state: 'hidden' });
 		};
 		if (theme === 'dark') { // dark changes colours, not behaviour: the full flow runs in light; here every view and the drawer render with no errors and no overflow
-			await page.goto(base);
+			await page.goto(home);
 			await page.waitForSelector('.card', { state: 'attached' });
 			ok(await page.evaluate((t) => document.documentElement.dataset.theme === t, theme), `[${tag}] theme not applied`);
 			await noOverflow('board');
@@ -235,7 +237,7 @@ try {
 
 		const oid = JSON.parse(cliB('create', '--prefix', 'ZQ', '--title', 'other board question', '--json', '{"owner":"Claude"}')).id; // before the page loads: the other board is only re-read on the 15 s needs poll
 		cliB('claim', '--agent', 'backend-1', '--id', oid); cliB('ask', oid, '--agent', 'backend-1', '--question', 'Which colour?');
-		await page.goto(base);
+		await page.goto(home);
 		await page.waitForSelector('.card', { state: 'attached' });
 		ok((await page.locator('section.col').count()) >= 4, `[${tag}] expected 4 board columns`);
 		ok(await page.evaluate((t) => document.documentElement.dataset.theme === t, theme), `[${tag}] theme not applied`);
@@ -492,7 +494,7 @@ try {
 		ok(!(await page.locator('#bsum').evaluate((e) => e.inert)), `[${tag}] two boards: title should be a button`);
 		await page.click('#bsum');
 		await visible('#bbody .bi', 'board list');
-		ok((await page.locator('#bbody .bi').count()) === 3, `[${tag}] board list: 2 boards + New board`);
+		ok((await page.locator('#bbody .bi').count()) === 4, `[${tag}] board list: 2 boards + All boards + New board`);
 		ok((await page.locator('#bbody [aria-current=true]').innerText()).includes(title0), `[${tag}] current board not marked`);
 		await noOverflow('board list');
 		await page.keyboard.press('Escape');
@@ -1793,7 +1795,7 @@ try {
 		await page.fill('#q', '');
 		await page.click('#fpanel > summary');
 		await page.click('#prioSeg [data-prio=P0]');
-		await W(page, () => location.search === '', 'wait');
+		await W(page, () => location.search === '?board=example', 'wait'); // UI-131: a link with only view params gets its board named, so a reload stays on it
 		ok0(!errs.length, 'url: browser errors ' + errs.join('; '));
 		await ctx.close();
 	}
@@ -1842,13 +1844,13 @@ try {
 		const ok0 = (c, msg) => { if (!c) throw new Error('mobile: ' + msg); };
 		const heights = (page) => page.evaluate(() => ['.btn', '.chip', '#bsum', '.vico', '.tab'].flatMap((s) => [...document.querySelectorAll(s)].filter((e) => e.offsetParent).map((e) => { const r = e.getBoundingClientRect(); return [s, Math.round(r.width), Math.round(r.height)]; })));
 		const D = await browser.newContext({ viewport: { width: 1400, height: 900 } }), dp = await D.newPage(); dp.setDefaultTimeout(5000);
-		await dp.goto(base); await dp.waitForSelector('#nextBtn:not([hidden])');
+		await dp.goto(home); await dp.waitForSelector('#nextBtn:not([hidden])');
 		ok0(await dp.evaluate(() => document.getElementById('nextUp').classList.contains('m-c')), 'desktop Next up should also start collapsed with empty storage');
 		const dh = await heights(dp); ok0(dh.some(([s, , h]) => s === '.btn' && h < 44), 'desktop .btn grew to 44px');
 		await D.close();
 		const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), page = await ctx.newPage(); page.setDefaultTimeout(5000);
 		const errs = []; watchErrors(page, errs);
-		await page.goto(base); await page.waitForSelector('#nextBtn:not([hidden])');
+		await page.goto(home); await page.waitForSelector('#nextBtn:not([hidden])');
 		ok0(await page.evaluate(() => document.getElementById('nextUp').classList.contains('m-c')), 'Next up should start collapsed at 390 with empty storage');
 		await page.click('#nextBtn'); // the toggle sits in the bar (UI-47); a stored choice wins on reload
 		await page.reload(); await page.waitForSelector('#nextBtn:not([hidden])');
@@ -1857,9 +1859,9 @@ try {
 		ok0(!small.length, 'targets under 44px on touch: ' + JSON.stringify(small.slice(0, 5)));
 		ok0(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'horizontal overflow on touch');
 		{ const top = (pg) => pg.evaluate(() => Math.round(document.querySelector('#board .card').getBoundingClientRect().top + scrollY)), M = await browser.newContext({ viewport: { width: 390, height: 844 } }), mp = await M.newPage(); // first card: <= 330px with a mouse and on touch (UI-12; UI-REFERENCE.md "Phone chrome")
-			await mp.goto(base); await mp.waitForSelector('#board .card'); const mt = await top(mp); await M.close();
+			await mp.goto(home); await mp.waitForSelector('#board .card'); const mt = await top(mp); await M.close();
 			ok0(mt <= 330, `first card at 390 with a mouse starts ${mt}px down (max 330)`);
-			const T2 = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), tp = await T2.newPage(); await tp.goto(base); await tp.waitForSelector('#board .card'); const ct = await top(tp); await T2.close(); // fresh storage: this page above stored Next up open
+			const T2 = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), tp = await T2.newPage(); await tp.goto(home); await tp.waitForSelector('#board .card'); const ct = await top(tp); await T2.close(); // fresh storage: this page above stored Next up open
 			ok0(ct <= 330, `first card at 390 on touch starts ${ct}px down (max 330)`); }
 		ok0(!errs.length, errs.join('; '));
 		await ctx.close();
@@ -1870,7 +1872,7 @@ try {
 		const page = await ctx.newPage(); page.setDefaultTimeout(8000);
 		const errs = []; page.on('pageerror', (e) => errs.push(e.message));
 		await page.addInitScript(() => { window.__anim = 0; const o = Element.prototype.animate; Element.prototype.animate = function (...a) { window.__anim++; return o.apply(this, a); }; });
-		await page.goto(base); await page.waitForSelector('.card', { state: 'attached' });
+		await page.goto(home); await page.waitForSelector('.card', { state: 'attached' });
 		const created = JSON.parse(cli('create', '--prefix', 'MV', '--title', 'mover', '--json', '{"owner":"Claude","pillar":"API"}').toString());
 		const id = created.id; await page.waitForSelector(`.col.todo .card[data-open="${id}"]`);
 		await page.evaluate(() => { window.__anim = 0; });
@@ -1895,7 +1897,7 @@ try {
 		await page.route('**/api/chat', (r) => r.request().method() === 'POST'
 			? r.fulfill({ json: { reply: 'plan', tools: [], refs: [], proposals: [{ title: 'Alpha' }, { title: 'Beta', blocked_by: ['#1'] }] } })
 			: r.fulfill({ json: { enabled: true, model: 'x' } }));
-		await page.goto(base); await page.waitForSelector('.card', { state: 'attached' });
+		await page.goto(home); await page.waitForSelector('.card', { state: 'attached' });
 		await page.click('#chatBtn'); await page.fill('#cin', 'plan it'); await page.keyboard.press('Enter');
 		await page.waitForSelector('[data-prop="1:1"][data-act="create"]');
 		ok(await page.locator('[data-prop="1:1"][data-act="create"]').isDisabled(), '[chat] card 2 should wait for card 1');
@@ -1914,7 +1916,7 @@ try {
 		await page.route('**/api/chat', (r) => r.request().method() === 'POST'
 			? r.fulfill({ json: { reply: 'Look at API-1 first.', tools: [], refs: [], proposals: [] } })
 			: r.fulfill({ json: { enabled: true, model: 'x' } }));
-		await page.goto(base); await page.waitForSelector('#board .card', { state: 'attached' });
+		await page.goto(home); await page.waitForSelector('#board .card', { state: 'attached' });
 		const vis = (id) => page.evaluate((i) => !document.getElementById(i).hidden, id);
 		// ticket first, then Ask (the palette's Ask about this board)
 		await page.evaluate(() => document.querySelector('#board .card[data-open="API-1"]').click()); await page.waitForSelector('#drawer:not([hidden])');
@@ -1957,7 +1959,7 @@ try {
 		const ok = (c, msg) => { if (!c) throw new Error(`[${tag}] ${msg}` + (errs.length ? '\n  browser errors so far:\n  ' + errs.join('\n  ') : '')); };
 		const noOver = async (what) => { const sw = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]); ok(sw[0] <= sw[1], `${what}: horizontal overflow ${sw[0]} > ${sw[1]}`); };
 		const cards = () => page.evaluate(() => [...document.querySelectorAll('#board .card')].map((e) => e.dataset.open).sort());
-		await page.goto(base); await page.waitForSelector('.card', { state: 'attached' }); // the example board: one human, nothing to choose
+		await page.goto(home); await page.waitForSelector('.card', { state: 'attached' }); // the example board: one human, nothing to choose
 		const setSum = async () => { if (w > 600) return page.click('#spanel > summary'); if (await page.evaluate(() => document.getElementById('spanel').open)) { await page.keyboard.press('Escape'); return; } await page.click('#mSum'); await page.click('#mbody [data-more="settings"]'); }; // UI-12: Settings is in ⋯ on a phone
 		await setSum();
 		ok(await page.locator('#setMe').isHidden(), 'the I am setting should be hidden with one human owner');
@@ -2139,7 +2141,7 @@ try {
 		const tk = hold(), nd = hold();
 		await page.route(/\/api\/tickets$/, async (r) => { await tk.p; await r.continue(); });
 		await page.route(/\/api\/needs(\?|$)/, async (r) => { await nd.p; await r.continue(); });
-		await page.goto(base);
+		await page.goto(home);
 		await page.waitForSelector('#board .bload .ld');
 		ok(!/No tickets yet/.test(await page.innerText('#board')), 'the board says loading, not "No tickets yet", before the first answer');
 		const sw = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]); ok(sw[0] <= sw[1], `loading board: overflow ${sw}`);
@@ -2164,7 +2166,7 @@ try {
 			// a failed /api/needs: the panel says so instead of loading forever
 			await page.unroute(/\/api\/needs(\?|$)/); await ctx.route(/\/api\/needs(\?|$)/, (r) => r.fulfill({ status: 500, body: '{"error":"x"}' })); // on the context: the new page gets it too
 			const fresh = await ctx.newPage(); lastPage = fresh; fresh.on('pageerror', (e) => errs.push(e.message));
-			await fresh.goto(base); await fresh.waitForSelector('#board .card', { state: 'attached' });
+			await fresh.goto(home); await fresh.waitForSelector('#board .card', { state: 'attached' });
 			await fresh.keyboard.press('i'); await fresh.waitForSelector('#npList .msg.err');
 			ok(/tries again every 15 seconds/.test(await fresh.innerText('#npList')), 'a failed check says so and that it retries');
 			await fresh.close(); lastPage = page;
@@ -2246,6 +2248,175 @@ try {
 		ok(!errs.length, 'browser errors:\n  ' + errs.join('\n  '));
 		await ctx.close();
 	}
+	{ // UI-131: the board overview (the landing page), the always-open board menu, and sign-in. This server runs with sign-in off and has no
+		// /api/me (an older server answers 404 the same way): the overview path runs for real. Sign-in on is the contract's routes, stubbed in the page.
+		const shots = process.env.UI131_SHOTS; // a folder: screenshots of each screen (light 1400, dark 1400, 390)
+		for (const [w, h, theme] of [[1400, 900, 'light'], [1400, 900, 'dark'], [390, 844, 'light']]) {
+			const tag = `UI-131 ${w}px/${theme}`, errs = [];
+			const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme });
+			await ctx.addInitScript((t) => { try { localStorage.setItem('theme', JSON.stringify(t)); } catch {} }, theme);
+			const page = await ctx.newPage(); lastPage = page;
+			watchErrors(page, errs, /status of (401|403|429)/); // the sign-in refusals and the viewer's 403 are provoked on purpose
+			const noOver = async (what) => { const sw = await page.evaluate(() => document.documentElement.scrollWidth); ok(sw <= w, `[${tag}] ${what}: horizontal overflow ${sw} > ${w}`); };
+			const shot = async (name) => { if (!shots) return; await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)); await page.screenshot({ path: `${shots}/${name}-${w}-${theme}.png` }); }; // after the arrive animations
+			const frame = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30))));
+
+			// sign-in OFF: 2+ boards and a bare address = the overview; a card opens its board (?board= pushed), Back returns, the logo and the board menu lead back
+			await page.goto(base);
+			await page.waitForSelector('#ovw:not([hidden]) .ovc .ovo');
+			const ov = await page.evaluate(() => ({ cards: [...document.querySelectorAll('#ovGrid .ovo')].map((b) => b.dataset.bd), counts: document.querySelector('#ovGrid .ovn')?.innerText, add: !!document.querySelector('#ovGrid .ovc.add'), role: document.querySelectorAll('#ovGrid .role').length, acct: document.getElementById('upanel').hidden, title: document.getElementById('appTitle').textContent, bar: getComputedStyle(document.getElementById('bar')).display, tickets: performance.getEntriesByType('resource').filter((e) => /\/tickets$/.test(e.name)).length }));
+			ok(ov.cards.includes('example') && ov.cards.includes('zsecond') && /open/.test(ov.counts) && /ready/.test(ov.counts) && ov.add && !ov.role && ov.acct && ov.title === 'All boards' && ov.bar === 'none' && !ov.tickets, `[${tag}] the overview: one card per board with counts, a New board card, no role or account (sign-in off), no board loaded: ${JSON.stringify(ov)}`);
+			await noOver('overview'); await shot('overview');
+			await page.click('#ovGrid .ovo[data-bd="zsecond"]');
+			await page.waitForURL(/[?&]board=zsecond/); await page.waitForSelector('#board .card', { state: 'attached' });
+			ok(await page.locator('#ovw').isHidden() && (await page.locator('#appTitle').innerText()) === 'Second board', `[${tag}] a card opens its board`);
+			await page.goBack(); await page.waitForSelector('#ovw:not([hidden])');
+			ok(!/board=/.test(page.url()) && (await page.locator('#appTitle').innerText()) === 'All boards', `[${tag}] Back returns to the overview: ${page.url()}`);
+			await page.goForward(); await page.waitForFunction(() => document.getElementById('ovw').hidden && document.getElementById('appTitle').textContent === 'Second board');
+			await page.click('#bsum'); await page.waitForSelector('#bbody [data-bd="__all"]');
+			ok(await page.locator('#bbody [data-bd="__new"]').count() === 1, `[${tag}] the board menu ends with All boards and New board…`);
+			await page.click('#bbody [data-bd="__all"]'); await page.waitForSelector('#ovw:not([hidden])');
+			ok(/[?&]boards=all/.test(page.url()) && await page.locator('#ovGrid .ovc.cur .ovo[data-bd="zsecond"]').count() === 1, `[${tag}] All boards: the overview, the board you came from marked`);
+			await page.goBack(); await page.waitForFunction(() => document.getElementById('ovw').hidden && document.getElementById('appTitle').textContent === 'Second board');
+			await page.click('#logo'); await page.waitForSelector('#ovw:not([hidden])'); // the logo opens it too
+			await page.keyboard.press('Control+k'); await page.waitForSelector('#cmdk:not([hidden])');
+			ok(/Open Example|Open/.test(await page.locator('#cmdL').innerText()) && !/New ticket/.test(await page.locator('#cmdL').innerText()), `[${tag}] the palette on the overview offers boards, not board commands`);
+			await page.keyboard.press('Escape');
+			{ // New board from the overview: the drawer's form, POST /api/boards (stubbed: no folder is made), then the new board's page
+				let body = null;
+				const off = await stub(page, '**/api/boards', async (r) => { if (r.request().method() !== 'POST') return r.fallback(); body = r.request().postDataJSON(); await r.fulfill({ status: 201, json: { id: 'zsecond', title: 'Second board' } }); });
+				await page.click('#ovGrid .ovc.add'); await page.waitForSelector('#drawer:not([hidden]) #boardForm');
+				await page.fill('#b-id', 'Bad Id'); await page.click('#boardForm [type=submit]');
+				ok(/a-z 0-9/.test(await page.locator('#bMsg').innerText()), `[${tag}] a bad board id is refused in the form, how to fix it said`);
+				await page.fill('#b-id', 'payments'); await page.fill('#b-title', 'Payments');
+				await Promise.all([page.waitForURL(/[?&]board=zsecond/), page.click('#boardForm [type=submit]')]);
+				ok(body?.id === 'payments' && body?.title === 'Payments', `[${tag}] Create board posts id and title: ${JSON.stringify(body)}`);
+				await off();
+			}
+			{ // 0 boards: the overview is the create form. 1 board: straight in, and the board menu is still a button with New board (it used to be inert)
+				const off0 = await stub(page, '**/api/boards', async (r) => r.request().method() === 'GET' ? r.fulfill({ json: [] }) : r.fallback());
+				await page.goto(base); await page.waitForSelector('#ovGrid .ovfirst #boardForm');
+				ok(/Create your first board/.test(await page.locator('#ovGrid').innerText()), `[${tag}] no boards: the overview says so and holds the form`);
+				await noOver('overview, no boards'); await shot('overview-empty');
+				await off0();
+				const off1 = await stub(page, '**/api/boards', async (r) => { if (r.request().method() !== 'GET') return r.fallback(); const res = await r.fetch(); await r.fulfill({ response: res, json: (await res.json()).filter((b) => b.id === 'example') }); });
+				await page.goto(base); await page.waitForSelector('#board .card', { state: 'attached' });
+				ok(await page.locator('#ovw').isHidden() && !(await page.locator('#bsum').evaluate((e) => e.inert)), `[${tag}] one board: straight in, the title is still a button`);
+				await page.click('#bsum'); await page.waitForSelector('#bbody [data-bd="__new"]');
+				ok(await page.locator('#bbody [data-bd="__all"]').count() === 1, `[${tag}] one board: the menu has All boards and New board…`);
+				await page.keyboard.press('Escape'); await off1();
+			}
+
+			// sign-in ON (stubbed): the contract's /api/me, /api/session, keys, users and members
+			const S = { on: false, must: false, admin: true, keys: [], users: [{ name: 'dana', display: 'Dana Levi', server_admin: true, disabled: false, must_change: false, created: '2026-12-21', boards: { example: 'admin' } }], members: [{ user: 'dana', display: 'Dana Levi', role: 'admin' }], early: [] };
+			const meJ = () => ({ users_on: true, user: 'dana', display: 'Dana Levi', server_admin: S.admin, must_change: S.must, can_create_boards: S.admin,
+				boards: { example: { role: 'admin', can: ['ticket.edit', 'chat', 'board.config', 'members', 'ticket.delete'] }, zsecond: { role: 'viewer', can: ['read'] } } });
+			const J = (r, status, json) => r.fulfill({ status, json });
+			await page.route('**/api/**', (r) => { // anything the stubs below don't answer: 401 before sign-in (and noted), 403 while a new password is due, else the real server
+				const u = new URL(r.request().url()).pathname;
+				if (!S.on) { S.early.push(u); return J(r, 401, { error: 'sign in, or use a personal key (unblockd keys add)', code: 'signin' }); }
+				if (S.must) return J(r, 403, { error: 'choose a new password first', code: 'must_change' });
+				return r.fallback();
+			});
+			await page.route('**/api/boards', async (r) => { if (!S.on || r.request().method() !== 'GET') return r.fallback(); const res = await r.fetch(); await r.fulfill({ response: res, json: (await res.json()).filter((b) => ['example', 'zsecond'].includes(b.id)).map((b) => ({ ...b, needs: b.id === 'example' ? 2 : 0, role: b.id === 'example' ? 'admin' : 'viewer' })) }); });
+			await page.route('**/api/me', (r) => S.on ? J(r, 200, meJ()) : J(r, 401, { error: 'sign in', code: 'signin' }));
+			await page.route('**/api/session', (r) => {
+				if (r.request().method() === 'DELETE') { S.on = false; return J(r, 200, {}); }
+				const b = r.request().postDataJSON();
+				if (b.password === 'slow') return J(r, 429, { error: 'too many tries', retry_after_s: 2 });
+				if (b.name !== 'dana' || b.password !== 'right-password') return J(r, 401, { error: 'wrong name or password', code: 'signin' });
+				S.on = true; S.must = true; return J(r, 200, { user: 'dana', must_change: true });
+			});
+			await page.route('**/api/me/password', (r) => { S.must = false; return J(r, 200, {}); });
+			await page.route('**/api/me/keys**', (r) => {
+				const m = r.request().method();
+				if (m === 'GET') return J(r, 200, S.keys);
+				if (m === 'POST') { const k = { id: 'ab12cd34', label: r.request().postDataJSON().label, kind: 'personal', created: new Date().toISOString(), last_used: null }; S.keys.push(k); return J(r, 201, { id: k.id, label: k.label, secret: 'ubk_ab12cd34_s3cretS3cretS3cretS3cretS3cretS3c' }); }
+				S.keys = S.keys.filter((k) => !r.request().url().endsWith('/' + k.id)); return J(r, 200, {});
+			});
+			await page.route('**/api/users**', (r) => {
+				const m = r.request().method(), n = decodeURIComponent(new URL(r.request().url()).pathname.split('/')[3] || '');
+				if (m === 'GET') return J(r, 200, S.users);
+				if (m === 'POST') { const b = r.request().postDataJSON(); S.users.push({ name: b.name, display: b.display || b.name, server_admin: !!b.server_admin, disabled: false, must_change: true, created: '2026-12-21', boards: {} }); return J(r, 201, { name: b.name, password: 'one-time-Pw-1234' }); }
+				const u = S.users.find((x) => x.name === n), b = r.request().postDataJSON(); Object.assign(u, b.disabled != null ? { disabled: b.disabled } : {}, b.server_admin != null ? { server_admin: b.server_admin } : {});
+				return J(r, 200, { ...u, ...(b.reset_password ? { password: 'one-time-Pw-5678' } : {}) });
+			});
+			await page.route('**/api/b/*/members**', (r) => {
+				const m = r.request().method(), u = decodeURIComponent(new URL(r.request().url()).pathname.split('/')[5] || '');
+				if (m === 'GET') return J(r, 200, S.members);
+				if (m === 'PUT') { const x = S.members.find((y) => y.user === u); if (x) x.role = r.request().postDataJSON().role; else S.members.push({ user: u, display: u, role: r.request().postDataJSON().role }); return J(r, 200, {}); }
+				S.members = S.members.filter((y) => y.user !== u); return J(r, 200, {});
+			});
+			await page.route('**/api/b/zsecond/tickets/*', (r) => r.request().method() === 'PATCH' ? J(r, 403, { error: 'you are a viewer on zsecond; ask an admin of zsecond to make you a member' }) : r.fallback());
+
+			await page.goto(base);
+			await page.waitForSelector('#gate:not([hidden]) #signinForm');
+			ok(await page.locator('.wrap').isHidden() && JSON.stringify(S.early) === '[]', `[${tag}] sign-in on, no session: only the sign-in screen, no board request: ${S.early}`);
+			await noOver('sign-in'); await shot('signin');
+			await page.fill('#g-name', 'dana'); await page.fill('#g-pw', 'nope-nope'); await page.click('#gGo');
+			await page.waitForFunction(() => /wrong name or password/.test(document.getElementById('gMsg').textContent));
+			await page.fill('#g-pw', 'slow'); await page.click('#gGo');
+			await page.waitForFunction(() => /Try again in \d+ s/.test(document.getElementById('gMsg').textContent) && document.getElementById('gGo').disabled);
+			await page.waitForFunction(() => !document.getElementById('gGo').disabled, null, { timeout: 5000 }); // retry_after_s 2: the button comes back
+			await page.fill('#g-pw', 'right-password'); await page.click('#gGo');
+			await page.waitForSelector('#gate #gpwForm');
+			ok(/Choose a new password/.test(await page.locator('#gate h1').innerText()) && /at least 10 characters/.test(await page.locator('#gate').innerText()), `[${tag}] must_change: the new-password screen with its rule`);
+			await noOver('new password'); await shot('change-password');
+			await page.fill('#gpw-old', 'right-password'); await page.fill('#gpw-new', 'short'); await page.fill('#gpw-rep', 'short'); await page.click('#gpwForm [type=submit]');
+			ok(/at least 10 characters/.test(await page.locator('#gpwForm .msg').innerText()), `[${tag}] a short new password is refused in the form`);
+			await page.fill('#gpw-new', 'a-much-longer-one'); await page.fill('#gpw-rep', 'a-much-longer-one'); await page.click('#gpwForm [type=submit]');
+			await page.waitForSelector('#ovw:not([hidden]) .ovo[data-bd="example"]');
+			const on = await page.evaluate(() => ({ gate: document.getElementById('gate').hidden, roles: [...document.querySelectorAll('#ovGrid .role')].map((r) => r.textContent), needs: document.querySelector('#ovGrid .ovc .nd')?.innerText, add: !!document.querySelector('#ovGrid .ovc.add'), acct: !document.getElementById('upanel').hidden, sub: document.getElementById('ovSub').textContent }));
+			ok(on.gate && on.roles.join() === 'Admin,Viewer' && /2\s*needs you|2\s*need you/.test(on.needs || '') && on.add && on.acct && /signed in as Dana Levi/.test(on.sub), `[${tag}] after sign-in: the overview with roles, Needs-you counts, New board, the account menu: ${JSON.stringify(on)}`);
+			await noOver('overview, signed in'); await shot('overview-signed-in');
+			// the account menu: Change password, Personal keys (the secret shown once), Users (server admin), Sign out
+			await page.click('#uSum'); await page.waitForSelector('#upanel[open] #ubody [data-acct="keys"]');
+			ok((await page.locator('#ubody').innerText()).match(/Change password[\s\S]*Personal keys[\s\S]*Users[\s\S]*Sign out/), `[${tag}] the account menu lists its items`);
+			await noOver('account menu'); await shot('account-menu');
+			await page.click('#ubody [data-acct="keys"]'); await page.waitForSelector('#drawer #keyForm');
+			await page.fill('#k-label', 'laptop CLI'); await page.click('#keyForm [type=submit]');
+			await page.waitForSelector('#drawer .reveal #rvIn');
+			ok((await page.inputValue('#rvIn')).startsWith('ubk_ab12cd34_') && /won’t be shown again/.test(await page.locator('#drawer .reveal').innerText()) && /laptop CLI/.test(await page.locator('#drawer .ulist').innerText()), `[${tag}] a new key: shown once with Copy, listed`);
+			await noOver('personal keys'); await shot('keys');
+			await page.click('#drawer [data-krevoke]'); ok(/Click again/.test(await page.locator('#drawer [data-krevoke]').innerText()), `[${tag}] Revoke asks for a second click`);
+			await page.click('#drawer [data-krevoke]'); await page.waitForFunction(() => !document.querySelector('#drawer [data-krevoke]') && !document.querySelector('#drawer .reveal'));
+			await page.keyboard.press('Escape'); await page.waitForSelector('#drawer', { state: 'hidden' });
+			await page.click('#uSum'); await page.click('#ubody [data-acct="users"]'); await page.waitForSelector('#drawer .ulist li');
+			await page.fill('#u-name', 'sam'); await page.fill('#u-disp', 'Sam Cohen'); await page.click('#userForm [type=submit]');
+			await page.waitForFunction(() => document.getElementById('rvIn')?.value === 'one-time-Pw-1234' && /Sam Cohen/.test(document.querySelector('#drawer .ulist').innerText));
+			await page.click('#drawer [data-udis="sam"]'); await page.waitForFunction(() => /Disabled/.test(document.querySelector('#drawer .ulist').innerText) && /sam is disabled/.test(document.getElementById('toasts').innerText));
+			ok(!(await page.locator('#drawer [data-udis="dana"]').count()), `[${tag}] Users: you can't disable yourself`);
+			await noOver('Users'); await shot('users');
+			await page.keyboard.press('Escape'); await page.waitForSelector('#drawer', { state: 'hidden' });
+			// open a board from the overview, Back returns; Members… in the board menu (board admins)
+			await page.click('#ovGrid .ovo[data-bd="example"]'); await page.waitForURL(/[?&]board=example/); await page.waitForSelector('#board .card', { state: 'attached' });
+			ok(!(await page.evaluate(() => document.body.classList.contains('no-write'))) && await page.locator('#newBtn').isVisible() === (w > 600 || true), `[${tag}] an admin keeps every control`);
+			await page.click('#bsum'); await page.click('#bbody [data-bd="__members"]'); await page.waitForSelector('#drawer .ulist li');
+			await page.fill('#m-user', 'sam'); await page.click('#memForm [type=submit]');
+			await page.waitForFunction(() => /sam/.test(document.querySelector('#drawer .ulist').innerText) && /sam is a member now/.test(document.getElementById('mMsg').textContent));
+			await noOver('Members'); await shot('members');
+			await page.keyboard.press('Escape'); await page.waitForSelector('#drawer', { state: 'hidden' });
+			await page.goBack(); await page.waitForSelector('#ovw:not([hidden])');
+			// a viewer: the write controls are hidden, and a write that still gets through (a keyboard verb) toasts the server's 403
+			await page.click('#ovGrid .ovo[data-bd="zsecond"]'); await page.waitForURL(/[?&]board=zsecond/);
+			S.admin = false; await page.reload(); await page.waitForSelector('#board .card', { state: 'attached' }); // no longer a server admin (who is admin everywhere): a viewer here
+			const ro = await page.evaluate(() => ({ cls: document.body.className, newBtn: getComputedStyle(document.getElementById('newBtn')).display, chat: getComputedStyle(document.getElementById('chatBtn')).display, mv: [...document.querySelectorAll('#board details.mv')].filter((d) => getComputedStyle(d).display !== 'none').length, qa: [...document.querySelectorAll('.qa')].filter((d) => getComputedStyle(d).display !== 'none').length }));
+			ok(/no-write/.test(ro.cls) && ro.newBtn === 'none' && ro.chat === 'none' && !ro.mv && !ro.qa, `[${tag}] a viewer sees no New ticket, Ask AI, Move to or quick add: ${JSON.stringify(ro)}`);
+			if (w <= 600) await page.click('#tabs [data-tab="todo"]'); // a phone shows one column at a time
+			await page.click('#board [data-col="todo"] .card[data-open]'); await page.waitForSelector('#drawer:not([hidden]) #dTitle'); // the peek drawer: its status buttons are hidden too, the 4 key still reaches the server
+			ok(!(await page.locator('#drawer [data-setstatus]').filter({ visible: true }).count()), `[${tag}] a viewer's drawer has no status buttons`);
+			await page.keyboard.press('4');
+			await page.waitForFunction(() => /you are a viewer on zsecond/.test(document.getElementById('toasts').innerText));
+			await noOver('viewer board'); await shot('viewer');
+			await page.keyboard.press('Escape'); await page.waitForSelector('#drawer', { state: 'hidden' });
+			// sign out: the sign-in screen again
+			await page.click('#uSum'); await page.click('#ubody [data-acct="out"]');
+			await page.waitForSelector('#gate:not([hidden]) #signinForm');
+			ok(!S.on, `[${tag}] Sign out ended the session`);
+			ok(!errs.length, `[${tag}] browser errors:\n  ` + errs.join('\n  '));
+			await ctx.close();
+		}
+	}
 	await cleanup();
-	console.log(`UI smoke OK: board/graph/docs/map/drawer/filters/settings/agents/toast x 1400+390px (full flow light, quick pass dark), no errors, no overflow (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+	console.log(`UI smoke OK: board/graph/docs/map/drawer/filters/settings/agents/toast, overview + sign-in (UI-131) x 1400+390px (full flow light, quick pass dark), no errors, no overflow (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
 } catch (e) { await die(process.env.DEBUG ? e.stack : e.message + '\n  at ' + ((e.stack || '').match(/ui_smoke\.mjs:\d+/g) || ['?']).join(' <- ')); } // the test line(s), so a CI failure says where

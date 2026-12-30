@@ -952,14 +952,67 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 .btn:not(.sm),.ddb,.bar input[type=search],form.edit :is(input:not([type=checkbox]):not([type=radio]),select){min-height:var(--ctl)} .btn:not(.sm){display:inline-flex;align-items:center;justify-content:center;gap:6px;padding-block:0} .bar input[type=search]{height:var(--ctl);padding-block:0} /* height from --ctl, not padding: padding made 34 / 36 / 38 px neighbours */
 .bulk :is(.btn,.ddb,input,select){min-height:var(--ctl-sm)}
 @media (pointer:coarse){:root{--ctl:44px;--ctl-sm:44px}}
-@media (prefers-reduced-motion:reduce){.card.justdone,.card.justdone .dl1>*,.dtk{animation:none} .dtk{display:none} .dhow>summary::before{transition:none} .ld i,.topbar::before{animation:none} .topbar::before{width:100%;opacity:.55} .dcard{transition:none} body.peek .wrap{transition:none} .rmrow .chev{transition:none} .dg-sx .chev{transition:none} .pulse,.card.flash,.toast,.dots::after{animation:none} .eg,.mc,.mapin,.mapin.anim,.mapin.rs .mc,.btn,.card,.rmi,.nbadge,.vico,.links button,.qa input,.qa select{transition:none} .card:hover,.btn:active,.nbadge:active,.vico:active,.card:active,.rmi:active,.links button:active{transform:none} aside,.fbody,.ovm,.mvm,.cmdk{animation:none} .liv .pulse::after{display:none} .ind,.ind.go,.vl,.sl>*,.nx-body,.nx-more,.nexttog .chev,.dg-body,.digest .chev,.dchev .chev{transition:none}}
+/* UI-131: sign-in gate, board overview (the landing page), account menu, Users / Members / keys screens, controls hidden by role */
+.gate{min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px 16px}
+body.gated>:not(#gate):not(#toasts):not(#topbar):not(script){display:none!important}
+.gcard{width:min(400px,100%);background:var(--surface);border:1px solid var(--line);border-radius:var(--rc);box-shadow:var(--sh3);padding:28px 28px 22px;display:grid;gap:16px;animation:arrive-drop .2s ease-out}
+.gcard .logo{margin:0} .gcard h1{font-size:1.5rem} .gcard .lead{margin:-8px 0 0;color:var(--muted)}
+.gform{display:grid;gap:12px} .gform label{display:grid;gap:5px;font-size:.85rem;font-weight:600} .gform label .hint{font-weight:400}
+.gform input{min-height:var(--ctl);border:1px solid var(--line);background:var(--paper);border-radius:var(--r);padding:0 10px;font-weight:400;min-width:0}
+.gform .btn{width:100%;margin-top:2px} .gform .msg{margin:0;min-height:1.3em}
+.gcard details{font-size:.85rem;color:var(--muted)} .gcard details summary{cursor:pointer;font-weight:600;color:var(--jade);width:max-content} .gcard details p{margin:6px 0 0} .gcard code{overflow-wrap:anywhere}
+.gfoot{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;font-size:.85rem;color:var(--muted);border-top:1px solid var(--line);padding-top:12px}
+.logo{text-decoration:none} a.logo:hover{color:var(--ink)}
+body.ov .wrap>:not(header):not(#ovw){display:none!important}
+body.ov :is(#viewSeg,#needsBadge,#chatBtn,#newBtn,#apanel),body.ov #mbody :is([data-more=chat],[data-more=agents],.mh,.mseg){display:none!important}
+.ovw{display:grid;gap:14px;padding-top:4px}
+.ovh{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap} .ovh h2{font-size:1.1rem} .ovh .hint{font-size:.85rem}
+.ovg{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr))}
+.ovc{position:relative;display:grid;gap:12px;align-content:start;min-width:0;min-height:132px;padding:16px 18px;background:var(--surface);border:1px solid var(--line);border-radius:var(--rc);box-shadow:var(--sh1);color:var(--ink);transition:box-shadow .15s ease-out,transform .15s ease-out}
+.ovc:has(.ovo):hover{box-shadow:var(--sh2);transform:translateY(-1px)} .ovc:has(.ovo:active){transform:none}
+.ovc:has(.ovo:focus-visible){outline:2px solid var(--jade);outline-offset:2px} .ovo:focus-visible{outline:none}
+.ovc.cur{box-shadow:0 0 0 2px var(--jade-soft),var(--sh1)}
+.ovt{display:flex;align-items:baseline;gap:8px;min-width:0}
+.ovo{all:unset;cursor:pointer;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 1.08rem var(--display);letter-spacing:-.01em} .ovo::after{content:'';position:absolute;inset:0;border-radius:inherit}
+.ovt>b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 1.08rem var(--display)}
+.ovt .k{font:.78rem var(--mono);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+.role,.flag{flex:none;font-size:.72rem;font-weight:700;border-radius:99px;padding:1px 8px;background:var(--sunk);color:var(--muted);white-space:nowrap} .ovt .role{margin-left:auto}
+.role.admin{background:var(--jade-soft);color:var(--jade)} .flag.warn{background:var(--amber-soft);color:var(--amber)}
+.ovn{display:flex;gap:22px;flex-wrap:wrap;font-variant-numeric:tabular-nums;margin-top:auto} .ovn span{display:grid;font-size:.78rem;color:var(--muted)} .ovn b{font:700 1.4rem/1.15 var(--display);color:var(--ink)}
+.ovn .nd b{color:var(--amber)} .ovn .nd{color:var(--amber);font-weight:600}
+.ovc.bad{background:transparent;box-shadow:none;gap:8px} .ovc.bad p{margin:0;font-size:.85rem} .ovc.bad .bmsg{color:var(--muted);overflow-wrap:anywhere;max-height:8em;overflow:auto}
+.ovc .bx{font-size:.72rem;font-weight:700;color:var(--cinnabar);border:1px solid currentColor;border-radius:99px;padding:0 6px;white-space:nowrap}
+.ovc.add{place-content:center;justify-items:center;gap:4px;border:1.5px dashed var(--line);background:transparent;box-shadow:none;font:inherit;font-weight:650;color:var(--jade);cursor:pointer;text-align:center}
+.ovc.add:hover,.ovc.add:focus-visible{background:var(--surface);border-color:var(--jade);box-shadow:var(--sh1)} .ovc.add.off{cursor:default;color:var(--muted)} .ovc.add.off:hover{background:transparent;border-color:var(--line);box-shadow:none} .ovc.add .plus{font-size:1.6rem;line-height:1} .ovc.add .hint{font-weight:400}
+.ovmsg,.ovfirst{grid-column:1/-1;max-width:560px;display:grid;gap:10px} .ovmsg p,.ovfirst p{margin:0;color:var(--muted)} .ovmsg h2,.ovfirst h2{font-size:1.2rem}
+.ovfirst{background:var(--surface);border:1px solid var(--line);border-radius:var(--rc);box-shadow:var(--sh1);padding:20px 22px}
+#bbody .bsep,#ubody .bsep{height:1px;background:var(--line);margin:4px 6px}
+#upanel .sbody{width:min(300px,calc(100vw - 32px));gap:2px;padding:6px} #uSum{gap:8px;padding-inline:8px 12px}
+.av{width:24px;height:24px;border-radius:50%;background:var(--jade-soft);color:var(--jade);display:grid;place-items:center;font:700 .78rem var(--display);font-style:normal;flex:none}
+#uSum .un{max-width:14ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.uhd{display:grid;gap:1px;padding:8px 10px 10px;border-bottom:1px solid var(--line);margin-bottom:4px;min-width:0} .uhd b{overflow-wrap:anywhere}
+.ulist{list-style:none;margin:6px 0 0;padding:0} .ulist li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:11px 0;border-top:1px solid var(--line)}
+.ulist .who{flex:1 1 160px;min-width:0;display:grid} .ulist .who b{overflow-wrap:anywhere} .ulist .who .hint{overflow-wrap:anywhere}
+.ulist .flags{display:flex;flex-wrap:wrap;gap:4px} .ulist .acts{display:flex;flex-wrap:wrap;gap:6px;align-items:center} .ulist .acts .dd{min-width:110px}
+.ulist .none{color:var(--muted);border:0}
+.reveal{display:grid;gap:8px;border:1px solid var(--amber);background:var(--amber-soft);border-radius:var(--r);padding:12px;margin:12px 0}
+.reveal .sec{display:flex;gap:8px;min-width:0} .reveal p{margin:0;font-size:.85rem}
+.reveal input{flex:1;min-width:0;font:.88rem var(--mono);border:1px solid var(--line);background:var(--surface);border-radius:var(--r);padding:0 10px;min-height:var(--ctl)}
+.scrnote{margin:0 0 12px;color:var(--muted);font-size:.88rem} .scrnote code{font-size:.82rem} form.edit label.tog{display:flex;align-items:center;gap:8px;align-content:normal}
+body.no-write :is(#newBtn,.qa,[data-new],.mv,[data-edit],[data-setstatus],[data-split],[data-moveto],[data-attach],[data-detach],[data-release],[data-reopen],[data-dismissnotes],[data-dadd],[data-unlink],[data-accept],[data-approve],[data-anew],[data-aedit],[data-docnew],[data-docedit],#bulk,form[data-nform]),body.no-chat :is(#chatBtn,[data-more=chat]),body.no-admin :is([data-delete],[data-adel],[data-pfnew],[data-pfedit],[data-pfdel],[data-pfsave],[data-tsave],[data-treset]){display:none!important}
+@media (max-width:600px){
+  header #upanel{order:5;position:static} header #uSum{min-width:44px;padding:0 10px;justify-content:center} header #uSum .un{display:none} header #upanel .sbody{left:0;right:0;width:auto}
+  body.ov header #bpanel{flex:1 1 0} .gcard{padding:22px 18px 18px} .ovn{gap:18px}
+}
+@media (prefers-reduced-motion:reduce){.card.justdone,.card.justdone .dl1>*,.dtk{animation:none} .dtk{display:none} .dhow>summary::before{transition:none} .ld i,.topbar::before{animation:none} .topbar::before{width:100%;opacity:.55} .dcard{transition:none} body.peek .wrap{transition:none} .rmrow .chev{transition:none} .dg-sx .chev{transition:none} .pulse,.card.flash,.toast,.dots::after{animation:none} .eg,.mc,.mapin,.mapin.anim,.mapin.rs .mc,.btn,.card,.rmi,.nbadge,.vico,.links button,.qa input,.qa select{transition:none} .card:hover,.btn:active,.nbadge:active,.vico:active,.card:active,.rmi:active,.links button:active{transform:none} aside,.fbody,.ovm,.mvm,.cmdk{animation:none} .liv .pulse::after{display:none} .ind,.ind.go,.vl,.sl>*,.nx-body,.nx-more,.nexttog .chev,.dg-body,.digest .chev,.dchev .chev{transition:none} .gcard{animation:none} .ovc{transition:none} .ovc:has(.ovo):hover{transform:none}}
 </style>
 </head>
 <body>
+<main class="gate" id="gate" hidden></main>
 <div class="wrap">
   <header>
-    <div class="trow"><div class="logo"><i class="mark" aria-hidden="true"></i>unblockd</div><details class="spanel" id="bpanel"><summary id="bsum" title="Switch board (B)"><h1 id="appTitle">Tickets</h1><i class="chev" aria-hidden="true"></i></summary><div class="fbody sbody" id="bbody"></div></details><div class="vico-g" id="viewSeg" role="group" aria-label="View"></div><button type="button" class="nbadge" id="needsBadge" hidden title="Needs you (i)" aria-label="Needs you"></button><details class="spanel" id="mpanel"><summary class="btn ghost" id="mSum" aria-label="More: Ask AI, Agents, Settings, layout" title="More">⋯</summary><div class="fbody sbody" id="mbody"></div></details></div>
-    <div class="hdr"><button class="btn ghost" id="chatBtn" type="button" title="Ask AI about this board (c)" aria-label="Ask AI about this board">Ask AI</button><button class="btn" id="newBtn" type="button" title="New ticket (n)">New ticket</button><details class="spanel" id="apanel"><summary class="btn ghost" id="agBtn" title="Agent stats: per-profile cycle times from the activity log">Agents</summary><div class="fbody sbody" id="abody"></div></details><details class="spanel" id="spanel"><summary class="btn ghost q" aria-label="Settings" title="Settings (this browser). t cycles the theme"><svg class="gico" viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="4.2"/><circle cx="8" cy="8" r="1.6"/><path d="M8 1.6v2.2M8 12.2v2.2M1.6 8h2.2M12.2 8h2.2M3.5 3.5l1.5 1.5M11 11l1.5 1.5M3.5 12.5L5 11M11 5l1.5-1.5"/></svg></summary><div class="fbody sbody" id="sbody">
+    <div class="trow"><a class="logo" id="logo" href="?boards=all" title="All boards" aria-label="unblockd: all boards"><i class="mark" aria-hidden="true"></i>unblockd</a><details class="spanel" id="bpanel"><summary id="bsum" title="Switch board (B)"><h1 id="appTitle">Tickets</h1><i class="chev" aria-hidden="true"></i></summary><div class="fbody sbody" id="bbody"></div></details><div class="vico-g" id="viewSeg" role="group" aria-label="View"></div><button type="button" class="nbadge" id="needsBadge" hidden title="Needs you (i)" aria-label="Needs you"></button><details class="spanel" id="mpanel"><summary class="btn ghost" id="mSum" aria-label="More: Ask AI, Agents, Settings, layout" title="More">⋯</summary><div class="fbody sbody" id="mbody"></div></details></div>
+    <div class="hdr"><button class="btn ghost" id="chatBtn" type="button" title="Ask AI about this board (c)" aria-label="Ask AI about this board">Ask AI</button><button class="btn" id="newBtn" type="button" title="New ticket (n)">New ticket</button><details class="spanel" id="apanel"><summary class="btn ghost" id="agBtn" title="Agent stats: per-profile cycle times from the activity log">Agents</summary><div class="fbody sbody" id="abody"></div></details><details class="spanel" id="upanel" hidden><summary class="btn ghost" id="uSum" aria-label="Account"><i class="av" aria-hidden="true"></i><span class="un"></span></summary><div class="fbody sbody" id="ubody"></div></details><details class="spanel" id="spanel"><summary class="btn ghost q" aria-label="Settings" title="Settings (this browser). t cycles the theme"><svg class="gico" viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="4.2"/><circle cx="8" cy="8" r="1.6"/><path d="M8 1.6v2.2M8 12.2v2.2M1.6 8h2.2M12.2 8h2.2M3.5 3.5l1.5 1.5M11 11l1.5 1.5M3.5 12.5L5 11M11 5l1.5-1.5"/></svg></summary><div class="fbody sbody" id="sbody">
       <div class="seg" id="setTheme" data-l="Theme" role="group" aria-label="Theme"></div>
       <div class="seg" id="setDensity" data-l="Density" role="group" aria-label="Density"></div>
       <div class="seg" id="setDigest" data-l="Digest" role="group" aria-label="While you were away digest"></div>
@@ -967,6 +1020,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
       <div class="seg" id="setMe" data-l="I am" role="group" aria-label="I am" title="Signs your answers, approvals and notes with this name. Only the board's human owners." hidden></div>
       <p class="hint">Saved in this browser only.</p></div></details><button class="btn ghost q" id="kbBtn" type="button" aria-label="Keyboard shortcuts" title="Shortcuts (?)">?</button></div>
   </header>
+  <section class="ovw" id="ovw" hidden aria-labelledby="ovT"><div class="ovh"><h2 id="ovT">Your boards</h2><span class="hint" id="ovSub" aria-live="polite"></span></div><div class="ovg" id="ovGrid"></div></section>
   <div class="bar" id="bar" role="search">
     <div class="qw"><input type="search" id="q" placeholder="Search, an ID, or /regex/" title="Search (/). Words, an ID like BUG-10 (Enter opens it), or a regex like /^CMB-|BUG-10/" data-tip="Search (/). Words, an ID like BUG-10 (Enter opens it), or a regex like /^CMB-|BUG-10/" aria-label="Search tickets" aria-describedby="qn" enterkeyhint="go"><span class="qn" id="qn" aria-live="polite" hidden></span></div>
     <details class="fpanel" id="fpanel"><summary class="btn ghost" aria-label="Filters"><svg class="ficon" viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M4.5 8h7M7 12h2"/></svg><span class="fl">Filters</span> <b class="fcount" id="fcount" hidden></b></summary>
@@ -1081,7 +1135,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 <div class="kb" id="kb" hidden role="dialog" aria-modal="true" aria-labelledby="kbT">
   <h2 id="kbT">Keyboard shortcuts</h2>
   <dl>
-    <dt><kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>k</kbd></dt><dd>Command palette: jump to a ticket, new ticket, switch view or board, set the status or priority of the open ticket</dd>
+    <dt><kbd>Ctrl</kbd> / <kbd>Cmd</kbd> + <kbd>k</kbd></dt><dd>Command palette: jump to a ticket, new ticket, switch view or board, all boards, set the status or priority of the open ticket</dd>
     <dt><kbd>/</kbd></dt><dd>Search (in the Docs view: its tickets and docs). Type an exact ID like BUG-12 and press <kbd>Enter</kbd> to open it</dd>
     <dt><kbd data-k="list">l</kbd></dt><dd>Board as columns or as a list (one line per ticket)</dd>
     <dt><kbd data-k="graph">g</kbd></dt><dd>Switch between Board and Graph</dd>
@@ -1089,7 +1143,7 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
     <dt><kbd data-k="map">m</kbd></dt><dd>Switch between Board and Map (how components connect, and where the work is)</dd>
     <dt><kbd data-k="roadmap">r</kbd></dt><dd>Switch between Board and Roadmap (milestones in order, how far each one is)</dd>
     <dt><kbd data-k="new">n</kbd></dt><dd>New ticket</dd>
-    <dt><kbd data-k="boards">B</kbd></dt><dd>Switch board (<kbd>Shift</kbd> + <kbd>b</kbd>), then arrows and Enter</dd>
+    <dt><kbd data-k="boards">B</kbd></dt><dd>Switch board (<kbd>Shift</kbd> + <kbd>b</kbd>), then arrows and Enter. All boards (the overview) and New board are at the bottom of that menu; the logo opens All boards too</dd>
     <dt><kbd data-k="needs">i</kbd></dt><dd>Needs you: questions and reviews, on every board</dd>
     <dt><kbd data-k="chat">c</kbd></dt><dd>Ask AI about this board (the Ask AI button: chat). In the chat, <kbd>#</kbd> links a ticket, <kbd>@</kbd> a board</dd>
     <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Next or previous card; with a ticket open, the next or previous ticket</dd>
@@ -1148,6 +1202,9 @@ let BOARD=(new URLSearchParams(location.search).get('board')||(()=>{try{return l
 let API=BOARD?`/api/b/${BOARD}`:'/api';
 const BOARD0=BOARD; // the board this page opened on: Back to an entry without ?board= returns to it (UI-74)
 let BGEN=0; // bumped by an in-page board switch: a fetch started for the previous board never settles (see rawFetch)
+// UI-131: ME = GET /api/me ({users_on:false} when sign-in is off or the server is older). OV: the board overview is showing; OV0: this page opened on it
+// (Back to an entry without ?board= returns to it); BOOTED: a board's page-load sequence ran; GATED: the sign-in / new-password screen covers the app
+let ME={users_on:false}, OV=false, OV0=false, BOOTED=false, GATED=false, GATEAFTER='', BLOADED=false, BERR='';
 if(BOARD)setBoard(BOARD);
 // Project settings come from GET <API>/meta (the tickets folder's unblockd.json).
 const CFG0=()=>({title:'Tickets',owners:[{name:'Me',kind:'human'},{name:'Claude',kind:'agent'}],pillar_label:'Pillar',pillars:[],agents:[],stale_days:7});
@@ -1293,14 +1350,17 @@ const ldHtml=(what,rows=3,tag='div')=>`<${tag} class="ld" role="status">${'<i ar
 async function jf(url, method='GET', body, hdr){ // JSON in, JSON out; throws Error(server's message) on a non-2xx
   const r=await fetch(url,{method,cache:'no-store',headers:method==='GET'||method==='DELETE'?undefined:{'Content-Type':'application/json',...hdr},body:body?JSON.stringify(body):undefined});
   const j=await r.json().catch(()=>({error:'bad response'}));
-  if(!r.ok) throw new Error(j.error||('HTTP '+r.status));
+  if(!r.ok){ const e=new Error(j.error||('HTTP '+r.status)); e.status=r.status; e.data=j; // UI-131: callers read the status (429) and the reply (retry_after_s)
+    if(r.status===401&&j.code==='signin'&&!/\/api\/(session|me\/password)$/.test(url)) needSignin(); // those two answer in their own form (a wrong password) else if(r.status===403&&j.code==='must_change') gate('change'); // a session that ended, or a password to change first
+    throw e; }
   return j;
 }
 const api=(method,path,body,rev)=>jf(API+'/tickets'+path,method,body,rev==null?undefined:{'If-Match':String(rev)}); // rev: the ticket's rev as the user saw it; a write since then = 409
 let authShown=false,authMsg='';
 function authFail(text){ // 401: say how to get in, once (the 4 s poll must not repeat it or reload)
+  let m,c; try{ ({error:m,code:c}=JSON.parse(text)); }catch{}
+  if(c==='signin'){ needSignin(); return; } if(c==='must_change'){ gate('change'); return; } // UI-131: users on: the sign-in screen, not the shared-token hint
   if(authShown) return; authShown=true;
-  let m; try{ m=JSON.parse(text).error; }catch{}
   toast(m||'Unauthorized: open the board once with ?token=...',{err:1});
   authMsg=m||'Unauthorized: open the board once with ?token=...'; renderBoard(); // the board says why it is empty, not "No tickets yet"
 }
@@ -1338,7 +1398,7 @@ function paintBeats(){ // the liveness line (time + lease bar) of every card, an
   tickAges(); if(openId&&!editing&&!$('drawer').hidden&&BY.has(openId)&&!paint) showTicket(openId,true);
 }
 let DATA=false, live=false, DROP=null; // DATA: true only while paint() renders fresh ticket data (not the first paint: `live`). Only those renders animate (cards slide, Needs rows fade); a filter, search, group, view or board change just redraws. DROP: where the last drag ended, so that card slides from the pointer
-const MENUS='.mv[open],.ovf[open],#fpanel[open],#spanel[open],#apanel[open],#bpanel[open],#gmore[open],#mpanel[open],.dd[open]'; // the popovers: at most one is open at a time
+const MENUS='.mv[open],.ovf[open],#fpanel[open],#spanel[open],#apanel[open],#bpanel[open],#gmore[open],#mpanel[open],#upanel[open],.dd[open]'; // the popovers: at most one is open at a time
 const menuBusy=()=>!!document.querySelector(MENUS);
 const closeMenus=keep=>document.querySelectorAll(MENUS).forEach(d=>d.contains(keep)||(d.open=false)); // all of them, except the one holding `keep`
 const flushPaint=()=>setTimeout(()=>{ if(paint&&!menuBusy()) paint(); });
@@ -1473,6 +1533,7 @@ function renderPills(){
 }
 const VIEWK=['board','graph','docs','map','roadmap'], DEPS=['ALL','FREE','BLOCKED'];
 function urlWrite(){ // the view lives in the address bar (non-default values only): a link reproduces it. replaceState, so no history spam; ?board= and #ID stay
+  if(OV||GATED) return; // UI-131: the overview's address (?boards=all) carries no view
   const g=state.view==='graph',u=new URLSearchParams(location.search),sk=g?'showGraph':'showBoard';
   if((u.get('board')||BOARD0).replace(/[^a-z0-9_-]/g,'')!==BOARD) return; // UI-126: Back/Forward already moved the address to another board's entry while switchBoard waits for its meta: a render now (a poll finding this board changed) must not write this board's view over it
   const v={view:state.view==='board'?'':state.view,q:state.q,pillar:state.pillar==='ALL'?'':state.pillar,owner:state.owner==='ALL'?'':state.owner,me:mineOn()?'1':'',agent:state.agent==='ALL'?'':state.agent,parent:state.parent==='ALL'?'':state.parent,comp:state.comp==='ALL'?'':state.comp,milestone:state.ms==='ALL'?'':state.ms==='NONE'?'-':state.ms,
@@ -2824,15 +2885,19 @@ function cmdOpen(){
 function cmdClose(run){ $('cmdk').hidden=true; $('cmdScrim').hidden=true; if(!run) CMD.back?.focus?.(); }
 function cmdList(q){
   const words=q.toLowerCase().split(/\s+/).filter(Boolean),hit=s=>words.every(w=>s.toLowerCase().includes(w)),out=[];
+  const bcmds=()=>[...(canCreate()?[{g:'Board',l:'New board…',k:'create add board',run:()=>boardPick('__new')}]:[]),...(!OV&&BOOTED&&ME.users_on&&can('members')?[{g:'Board',l:'Members of this board',k:'members users roles access people',run:()=>boardPick('__members')}]:[])];
+  if(OV){ const o=[...BOARDS.filter(b=>!b.error).map(b=>({g:'Board',l:`Open ${b.title}`,k:'board open switch '+b.id,run:()=>openBoard(b.id)})),...bcmds()]; return words.length?o.filter(c=>hit(c.l+' '+c.k)):o; } // UI-131: the overview: its boards, New board
   const t=CMD.ctx&&BY.get(CMD.ctx);
   if(t){ for(const [k,n] of COLS) if(k!=='pending'&&k!==t.status) out.push({g:t.id,l:`Move ${t.id} to ${n}`,k:'status '+n,key:KEYS[k],run:()=>moveTo(t.id,k)});
     for(const [v,l] of PLAB) if((v||null)!==(t.priority||null)) out.push({g:t.id,l:`Priority: ${l}`,k:'priority '+(v||'none'),key:[KEYS.prio,v?v.slice(1):'-'],run:()=>setPrio(t.id,v||null)}); }
-  out.push({g:'Create',l:'New ticket',k:'add create n',key:KEYS.new,run:()=>{openId=null;editForm(null);}});
+  if(can('ticket.edit')) out.push({g:'Create',l:'New ticket',k:'add create n',key:KEYS.new,run:()=>{openId=null;editForm(null);}});
   for(const [v,l,key] of VIEWS) if(v!==state.view) out.push({g:'View',l:`Go to ${l}`,k:'view switch '+v+(key?' '+key:''),key,run:()=>setView(v)});
+  out.push({g:'View',l:'All boards',k:'overview boards home choose list',run:()=>showOverview()}); // UI-131
   if(state.view==='board'&&foldOn()&&foldable().length) out.push({g:'View',l:allFolded(foldable())?'Unfold all epics':'Fold all epics',k:'fold unfold all epics parents parts collapse expand',key:'⇧Z',run:foldAll}); // UI-118
   if(state.view==='board') out.push({g:'View',l:state.layout==='list'?'Show as columns':'Show as list',k:'layout list columns rows table l',key:KEYS.list,run:()=>setBoardLayout(state.layout==='list'?'cols':'list')});
-  out.push({g:'Panel',l:'Needs you',k:'questions reviews proposals inbox',key:KEYS.needs,run:openNeeds},{g:'Panel',l:'Ask AI about this board',k:'chat ask question ai claude',key:KEYS.chat,run:()=>openChat()});
+  out.push({g:'Panel',l:'Needs you',k:'questions reviews proposals inbox',key:KEYS.needs,run:openNeeds},...(can('chat')?[{g:'Panel',l:'Ask AI about this board',k:'chat ask question ai claude',key:KEYS.chat,run:()=>openChat()}]:[]));
   for(const b of BOARDS) if(b.id!==curBoard()) out.push({g:'Board',l:`Switch to ${b.title}`,k:'board '+b.id,run:()=>switchBoard(b.id)});
+  out.push(...bcmds());
   const cmds=words.length?out.filter(c=>hit(c.l+' '+c.k)):out.filter(c=>c.g===CMD.ctx||c.g==='Create'||c.g==='View');
   const id=q.trim().toUpperCase(),score=x=>x.id===id?-1:(x.id.startsWith(id)?0:2)+(x.status==='done'?1:0); // the exact id first, then open before done
   const ts=words.length?T.filter(x=>hit(x.id+' '+x.title)).sort((a,b)=>score(a)-score(b)||cmp(a,b)).slice(0,30):[];
@@ -2871,6 +2936,7 @@ async function verbKey(id,k){
 }
 const visibleCards=()=>[...document.querySelectorAll('#nextUp .nx, #board .card, #board .lrow')].filter(c=>c.offsetParent!==null);
 document.addEventListener('keydown',e=>{
+  if(GATED) return; // UI-131: the sign-in screen takes no shortcuts
   if(e.key==='Escape'){
     if(PK.el) endP();
     else if(!$('cmdk').hidden) cmdClose();
@@ -2892,6 +2958,7 @@ document.addEventListener('keydown',e=>{
   if(!$('cmdk').hidden) return; // the palette's own input handles its keys
   if(e.ctrlKey||e.metaKey||e.altKey) return;
   const tg=e.target; if(editing||tg.closest?.('input,textarea,select')||tg.isContentEditable) return;
+  if(OV&&!['?','t','B'].includes(e.key)) return; // UI-131: the overview has no board under it to act on
   if(PK.el){ const k=e.key; endP(); if(/^[0-3]$/.test(k)||k==='-'){ e.preventDefault(); setPrio(PK.id,k==='-'?null:'P'+k); return; } }
   if(e.key==='p'){ e.preventDefault(); startP(); return; }
   if(e.key===KEYS.fold){ const id=document.activeElement?.closest?.('#board .cw')?.querySelector('[data-open]')?.dataset.open||(!$('drawer').hidden&&openId); if(BY.get(id)?.children?.length&&state.view==='board'){ e.preventDefault(); toggleFold(id); } return; } // UI-100
@@ -2915,8 +2982,8 @@ document.addEventListener('keydown',e=>{
   else if(e.key==='i') $('npanel').hidden?openNeeds():closeNeeds();
   else if(e.key==='l'&&state.view==='board'){ setBoardLayout(state.layout==='list'?'cols':'list'); }
   else if(e.key==='B'){ e.preventDefault(); if(!$('bsum').inert){ $('bpanel').open=true; } }
-  else if(e.key==='n'){ e.preventDefault(); openId=null; editForm(null); }
-  else if(e.key==='c'){ e.preventDefault(); $('chat').hidden?openChat():$('cin').focus(); }
+  else if(e.key==='n'){ e.preventDefault(); if(can('ticket.edit')){ openId=null; editForm(null); } }
+  else if(e.key==='c'){ e.preventDefault(); if(can('chat')) $('chat').hidden?openChat():$('cin').focus(); }
   else if(e.key==='j'||e.key==='k'){
     const cs=visibleCards(); if(!cs.length) return; const i=cs.indexOf(document.activeElement);
     const nx=e.key==='j'?(i<0?0:Math.min(cs.length-1,i+1)):(i<0?cs.length-1:Math.max(0,i-1)); cs[nx].focus();
@@ -4032,8 +4099,9 @@ $('q').addEventListener('input',e=>{setQ(e.target.value);render();});
 $('q').addEventListener('keydown',e=>{ if(e.key!=='Enter'||e.isComposing) return; const t=qId(); if(t){ e.preventDefault(); showTicket(t.id); } }); // UI-11: an exact id + Enter opens it (the search stays, so Esc back shows the same board)
 let BOARDS=[];
 const curBoard=()=>BOARD||BOARDS[0]?.id||'';
-async function loadBoards(){
-  try{BOARDS=await jf('/api/boards');}catch{}
+async function loadBoards(){ // the board menu and the overview read BOARDS; a failed list keeps the last one (BERR says why)
+  try{BOARDS=await jf('/api/boards'); BERR='';}catch(er){ BERR=er.message; }
+  BLOADED=true;
   return paintBoards();
 }
 // UI-125: a board that can't open says what to do first, in plain words, then the server's whole message (it used to be cut to 3 lines)
@@ -4043,44 +4111,58 @@ const bNext=e=>/claims\.json/.test(e)?'Try again in a moment. If it keeps failin
   :'Fix what the message below says, then Retry.';
 let BRETRY=false;
 async function retryBoard(id){
-  if(BRETRY) return; BRETRY=true; const btn=$('bbody').querySelector(`[data-bretry="${CSS.escape(id)}"]`); if(btn){btn.disabled=true;btn.textContent='Checking…';}
-  try{ BOARDS=await jf('/api/boards'); paintBoards(); const b=BOARDS.find(x=>x.id===id);
-    toast(!b?`${id} is no longer listed`:b.error?`Still can’t open ${b.title}. What to do is in the board menu.`:`${b.title} opens now`,b?.error?{err:1}:{});
-    ($('bbody').querySelector(`[data-bretry="${CSS.escape(id)}"]`)||$('bbody').querySelector(`.bi[data-bd="${CSS.escape(id)}"]`)||$('bbody').querySelector('.bi'))?.focus();
+  const root=OV?$('ovGrid'):$('bbody');
+  if(BRETRY) return; BRETRY=true; const btn=root.querySelector(`[data-bretry="${CSS.escape(id)}"]`); if(btn){btn.disabled=true;btn.textContent='Checking…';}
+  try{ BOARDS=await jf('/api/boards'); BERR=''; paintBoards(); const b=BOARDS.find(x=>x.id===id);
+    toast(!b?`${id} is no longer listed`:b.error?`Still can’t open ${b.title}. What to do is ${OV?'on its card':'in the board menu'}.`:`${b.title} opens now`,b?.error?{err:1}:{});
+    (root.querySelector(`[data-bretry="${CSS.escape(id)}"]`)||root.querySelector(`[data-bd="${CSS.escape(id)}"]`)||root.querySelector('[data-bd]'))?.focus();
   }catch(er){ toast(`Could not check the boards: ${er.message}`,{err:1}); if(btn){btn.disabled=false;btn.textContent='Retry';} }
   finally{ BRETRY=false; }
 }
-function paintBoards(){ // the board menu from BOARDS (fetched once per page: a switch only moves aria-current)
-  $('bsum').inert=BOARDS.length<2; // one board: plain title, not a button
-  $('bbody').innerHTML=BOARDS.map(b=>`<button type="button" class="bi" data-bd="${esc(b.id)}" aria-current="${b.id===curBoard()}"${b.error?` aria-describedby="bie-${esc(b.id)}"`:''}><span>${esc(b.title)}${b.error?' <span class="bx">Can’t open</span>':''}</span>${b.error?'':`<span class="hint">${b.open} open, ${b.ready} ready</span>`}</button>`
-    +(b.error?`<div class="bie" id="bie-${esc(b.id)}"><p class="bnext">${bNext(b.error)}</p><p class="bmsg">${esc(b.error)}</p><button type="button" class="btn ghost sm" data-bretry="${esc(b.id)}">Retry</button></div>`:'')).join('')+'<button type="button" class="bi" data-bd="__new">New board…</button>';
+function paintBoards(){ // the board menu from BOARDS (fetched once per page: a switch only moves aria-current). Always a button (UI-131: with one board it was inert, so New board… was out of reach)
+  const cur=OV?'':curBoard(), mem=!OV&&BOOTED&&ME.users_on&&can('members');
+  $('bbody').innerHTML=BOARDS.map(b=>`<button type="button" class="bi" data-bd="${esc(b.id)}" aria-current="${b.id===cur}"${b.error?` aria-describedby="bie-${esc(b.id)}"`:''}><span>${esc(b.title)}${b.error?' <span class="bx">Can’t open</span>':''}</span>${b.error?'':`<span class="hint">${b.open} open, ${b.ready} ready</span>`}</button>`
+    +(b.error?`<div class="bie" id="bie-${esc(b.id)}"><p class="bnext">${bNext(b.error)}</p><p class="bmsg">${esc(b.error)}</p><button type="button" class="btn ghost sm" data-bretry="${esc(b.id)}">Retry</button></div>`:'')).join('')
+    +(BOARDS.length?'<div class="bsep" role="separator"></div>':'')+'<button type="button" class="bi" data-bd="__all" aria-current="'+OV+'">All boards</button>'
+    +(mem?'<button type="button" class="bi" data-bd="__members">Members…<span class="hint">who can open this board</span></button>':'')
+    +(canCreate()?'<button type="button" class="bi" data-bd="__new">New board…</button>':'');
+  if(OV) renderOverview();
   return BOARDS;
 }
 $('bbody').addEventListener('click',e=>{
   const r=e.target.closest('[data-bretry]'); if(r){retryBoard(r.dataset.bretry);return;} // the menu stays open
   const v=e.target.closest('[data-bd]')?.dataset.bd; if(!v)return;
   $('bpanel').open=false;
-  if(v==='__new'){newBoardForm();return;}
+  boardPick(v);
+});
+function boardPick(v){ // a board menu row, an overview card, a palette command
+  if(v==='__new'){ if(OV&&!BOARDS.length&&$('b-id')){ $('b-id').focus(); return; } newBoardForm(); return; } // 0 boards: the overview IS the form
+  if(v==='__all'){ if(!OV) showOverview(); return; }
+  if(v==='__members'){ membersScreen(curBoard()); return; }
+  if(OV){ openBoard(v); return; }
   if(v===curBoard())return;
   switchBoard(v);
-});
+}
 $('bbody').addEventListener('keydown',e=>{
   if(e.key!=='ArrowDown'&&e.key!=='ArrowUp')return; e.preventDefault();
   const a=[...$('bbody').querySelectorAll('button:not(:disabled)')],i=a.indexOf(document.activeElement)+(e.key==='ArrowDown'?1:-1); a[(i+a.length)%a.length].focus();
 });
+const boardFormHtml=()=>`<form class="edit" id="boardForm"><label for="b-id">ID <span class="hint">a-z 0-9 - _</span><input id="b-id" required maxlength="40" autocapitalize="none" spellcheck="false" placeholder="payments"></label>
+  <label for="b-title">Title<input id="b-title" maxlength="80" placeholder="Payments"></label>
+  <div class="full formrow"><button class="btn" type="submit">Create board</button><span class="msg" id="bMsg" role="status"></span></div></form>`;
+const BFNOTE=`Creates <code>&lt;id&gt;/tickets/unblockd.json</code> in the server's project folder (<code>UNBLOCKD_ROOT</code>). Edit that file for owners, pillars and agent profiles.`;
 function newBoardForm(){
   openId=null;editing=true;
   openDrawer(`<div class="dhead"><h2 id="dTitle" style="margin:0">New board</h2><span class="sp"><button type="button" class="btn ghost" data-close>Cancel</button></span></div>
-  <p class="hint">Creates <code>&lt;id&gt;/tickets/unblockd.json</code> in the server's project folder. Edit that file for owners, pillars and agent profiles.</p>
-  <form class="edit" id="boardForm"><label for="b-id">ID <span class="hint">a-z 0-9 - _</span><input id="b-id" required pattern="[a-z0-9][a-z0-9_-]*" maxlength="40"></label>
-  <label for="b-title">Title<input id="b-title" maxlength="80"></label>
-  <div class="full formrow"><button class="btn" type="submit">Create board</button><span class="msg" id="bMsg" role="status"></span></div></form>`);
+  <p class="hint">${BFNOTE}${ME.users_on?' You become its admin.':''}</p>${boardFormHtml()}`);
   $('b-id').focus();
 }
 async function submitBoard(){
-  const m=$('bMsg'); m.className='msg'; m.textContent='Creating…';
-  try{ const j=await jf('/api/boards','POST',{id:$('b-id').value.trim(),title:$('b-title').value.trim()});
-    setBoard(j.id); location.href='?board='+encodeURIComponent(j.id);
+  const m=$('bMsg'), id=$('b-id').value.trim(); m.className='msg';
+  if(!/^[a-z0-9][a-z0-9_-]*$/.test(id)){ m.className='msg err'; m.textContent='ID: start with a-z or 0-9, then a-z 0-9 - _ only.'; $('b-id').focus(); return; }
+  m.textContent='Creating…';
+  try{ const j=await jf('/api/boards','POST',{id,title:$('b-title').value.trim()});
+    setBoard(j.id); location.href='?board='+encodeURIComponent(j.id); // a full load: the new board's list, meta and role come fresh
   }catch(er){ m.className='msg err'; m.textContent=er.message; }
 }
 // UI-74: switch boards in the page (a reload cost /api/boards, ~1 s with many boards, plus the page and every other fetch). It must leave
@@ -4114,21 +4196,307 @@ async function switchBoard(v,push=true){
   $('toasts').replaceChildren(); // an old toast's Undo would PATCH the same id on the new board
   $('board').innerHTML=$('nextUp').innerHTML=''; $('nextUp').className='next'; $('dQ').value=$('cin').value=$('q').value=''; $('q').classList.remove('err'); $('q').title=QT0; renderBulk(); scrollTo(0,0); // state0 already cleared the search
   // the page-load sequence (below), minus /api/boards
-  paintBoards(); loadNeeds(); STOR=m.storage||null; sHtml=null; applyConfig(m.config);
+  paintBoards(); applyCan(); loadNeeds(); STOR=m.storage||null; sHtml=null; applyConfig(m.config);
   urlRead(); readColors(); renderBar(); setView(state.view);
   load(true).then(loadDigest);
 }
-addEventListener('popstate',()=>{ // Back / Forward between boards switched in the page; a hash-only entry of the same board is left alone
-  const v=(new URLSearchParams(location.search).get('board')||BOARD0).replace(/[^a-z0-9_-]/g,'');
+addEventListener('popstate',()=>{ // Back / Forward between boards switched in the page, and to or from the overview; a hash-only entry of the same board is left alone
+  if(GATED) return;
+  const u=new URLSearchParams(location.search), q=(u.get('board')||'').replace(/[^a-z0-9_-]/g,'');
+  if(!q&&(u.has('boards')||OV0)){ if(!OV) showOverview(false); return; } // UI-131: the overview's entry
+  const v=q||BOARD0;
+  if(OV){ hideOverview(); SWTOK++; SWTO=null;
+    if(!BOOTED){ BOARD=v; API=v?`/api/b/${v}`:'/api'; if(v) setBoard(v); bootBoard(true); return; }
+    if(v===BOARD){ load(false); loadNeeds(); return; } // the board under the overview is still there
+    switchBoard(v,false); return; }
   if(v===(SWTO??BOARD)) return; // BUG-1: compare with where the page is going, not where it is: Back then Forward before meta answers must not leave Back's switch to land
   if(v===BOARD){ SWTOK++; SWTO=null; return; } // back on the shown board while a switch waits: drop that switch (nothing of it was applied yet)
   switchBoard(v,false);
 });
-loadBoards().then(loadNeeds);
-fetch(API+'/meta',{cache:'no-store'}).then(r=>{if(r.status===404&&BOARD&&!location.search.includes('board=')){try{localStorage.removeItem('unblockd.board')}catch{} location.search='';}return r.json();}).then(m=>{STOR=m.storage||null;applyConfig(m.config);}).catch(()=>applyConfig()).finally(()=>{
-  urlRead(); readColors(); renderBar(); setView(state.view);
-  load(true).then(loadDigest).then(()=>{const h=location.hash.slice(1);if(h&&BY.has(h))showTicket(h);});
+// ---------- UI-131: sign-in, the board overview, the account menu, Users / Members / keys ----------
+// GET /api/me decides: sign-in off (or an older server: 404) = the app as before, plus the overview and the always-open board menu.
+// Sign-in on: no session = the sign-in screen; must_change = choose a password first; then the overview (or the ?board= the link named).
+const ROLES=['viewer','member','admin'], UACT={'ticket.edit':'member',chat:'member','board.config':'admin','ticket.delete':'admin',members:'admin'}; // the actions the UI hides controls for, with the lowest role that may
+const canCreate=()=>ME.can_create_boards??!ME.users_on; // an older server sends no can_create_boards: sign-in off = it may
+const noFolder=()=>ME.create_boards_off==='no_folder'; // allowed, but the server has no UNBLOCKD_ROOT: say how to turn New board on
+const NOFOLDER='This server has no folder for new boards. Restart it with <code>UNBLOCKD_ROOT</code> set to a folder: each new board goes in <code>&lt;folder&gt;/&lt;id&gt;/tickets</code>.';
+const myRole=b=>!ME.users_on?'':ME.boards?.[b]?.role||(ME.server_admin?'admin':'');
+function can(a,b=curBoard()){ // the actor's `can` list for that board (GET /api/me); a list naming none of UACT = read the role instead
+  if(!ME.users_on||ME.server_admin) return true;
+  const x=ME.boards?.[b]; if(!x) return false;
+  const l=Array.isArray(x.can)?x.can:[];
+  return l.some(n=>n in UACT)?l.includes(a):ROLES.indexOf(x.role)>=ROLES.indexOf(UACT[a]||'admin');
+}
+function applyCan(){ const c=document.body.classList; c.toggle('no-write',!can('ticket.edit')); c.toggle('no-chat',!can('chat')); c.toggle('no-admin',!can('board.config')); } // CSS hides the controls (no dead buttons); a 403 still toasts
+async function loadMe(){
+  let r,j; try{ r=await fetch('/api/me',{cache:'no-store'}); j=await r.json().catch(()=>({})); }catch{ return {users_on:false}; }
+  if(r.status===401&&j.code==='signin') return {users_on:true,user:null};
+  if(r.status===503&&j.code==='users_unavailable') return {users_on:true,down:j.error||'The server cannot read its users right now.'};
+  return r.ok&&j.users_on!=null?j:{users_on:false}; // sign-in off still says can_create_boards; 404 = a server without sign-in; a 401 without code = the shared token (the board says how)
+}
+async function startApp(after){ // after: straight from the sign-in or new-password screen (the overview, unless the link named a board)
+  ME=await loadMe();
+  if(ME.down) return gate('down',ME.down);
+  if(ME.users_on&&!ME.user) return gate('signin');
+  if(ME.must_change) return gate('change');
+  ungate(); paintAcct(); applyCan();
+  const u=new URLSearchParams(location.search), K=['view','q','pillar','owner','me','agent','parent','comp','milestone','priority','show','group','layout','dep'];
+  if(u.has('board')) return bootBoard();
+  await loadBoards();
+  if(!u.has('boards')&&(K.some(k=>u.has(k))||location.hash.length>1)){ // an old link with view params or #ID: the remembered (else the first) board, as before
+    if(BOARD&&!BOARDS.some(b=>b.id===BOARD)){ BOARD=''; API='/api'; } if(!BOARD&&BOARDS[0]) BOARD=BOARDS[0].id; // API '/api' = the first board too
+    if(BOARD){ history.replaceState(null,'','?'+new URLSearchParams([['board',BOARD],...u])+location.hash); chatLoad(); } // every board page names its board: a reload stays on it (urlWrite drops default view params)
+    return bootBoard(true); }
+  if(u.has('boards')||after||BOARDS.length!==1){ OV0=!u.has('boards'); showOverview(false); return; }
+  bootBoard(true); // one board: straight in, as before
+}
+function bootBoard(haveBoards){ // the page-load sequence of one board (BOARD / API)
+  BOOTED=true; applyCan();
+  (haveBoards?Promise.resolve(paintBoards()):loadBoards()).then(()=>{ applyCan(); paintBoards(); loadNeeds(); });
+  fetch(API+'/meta',{cache:'no-store'}).then(r=>{if(r.status===404&&BOARD&&!location.search.includes('board=')){try{localStorage.removeItem('unblockd.board')}catch{} location.search='';}return r.json();}).then(m=>{STOR=m.storage||null;applyConfig(m.config);}).catch(()=>applyConfig()).finally(()=>{
+    urlRead(); readColors(); renderBar(); setView(state.view);
+    load(true).then(loadDigest).then(()=>{const h=location.hash.slice(1);if(h&&BY.has(h))showTicket(h);});
+  });
+  if(store.get('chatOpen',false)&&can('chat')) openChat();
+}
+function openBoard(v){ // from the overview: ?board= pushed, so Back returns to the overview
+  hideOverview();
+  if(!BOOTED){ BOARD=v; API=`/api/b/${v}`; setBoard(v); history.pushState(null,'','?board='+encodeURIComponent(v)); bootBoard(true); return; }
+  if(v===BOARD){ history.pushState(null,'','?board='+encodeURIComponent(v)); urlWrite(); load(false); loadNeeds(); return; }
+  switchBoard(v);
+}
+function showOverview(push=true){
+  if(push) history.pushState(null,'','?boards=all');
+  closeMenus(); if(!$('cmdk').hidden) cmdClose(true); if(!$('kb').hidden) toggleKb(false); if(!$('drawer').hidden) closeDrawer(); if(!$('npanel').hidden) closeNeeds(); if(!$('chat').hidden) closeChat(true);
+  OV=true; document.body.classList.add('ov'); $('ovw').hidden=false; OVSIG='';
+  $('appTitle').textContent='All boards'; document.title='All boards · unblockd';
+  paintBoards(); scrollTo(0,0);
+  if(push||!BLOADED) loadBoards(); // fresh counts (the 15 s poll keeps them)
+  if(push) ($('ovGrid').querySelector('.ovc.cur .ovo')||$('ovGrid').querySelector('.ovo,[data-bd]'))?.focus();
+}
+function hideOverview(){
+  OV=false; document.body.classList.remove('ov'); $('ovw').hidden=true;
+  if(BOOTED){ $('appTitle').textContent=CFG.title; document.title=CFG.title+' · unblockd'; }
+  paintBoards();
+}
+let OVSIG=''; // the overview's last html: a poll that changed nothing touches nothing (the create form keeps what was typed)
+function renderOverview(){
+  const n=BOARDS.length, who=ME.users_on&&ME.user?` · signed in as ${ME.display||ME.user}`:'';
+  $('ovSub').textContent=BLOADED&&n?`${n} board${n===1?'':'s'}${who}`:who.slice(3);
+  const card=b=>{ const r=myRole(b.id)||b.role||'', rc=ME.users_on&&r?`<span class="role ${esc(r)}" title="Your role on this board">${esc(r[0].toUpperCase()+r.slice(1))}</span>`:'';
+    if(b.error) return `<div class="ovc bad"><div class="ovt"><b>${esc(b.title)}</b><span class="k">${esc(b.id)}</span>${rc}</div><p><span class="bx">Can’t open</span> ${bNext(b.error)}</p><p class="bmsg">${esc(b.error)}</p><div><button type="button" class="btn ghost sm" data-bretry="${esc(b.id)}">Retry</button></div></div>`;
+    const nd=b.needs;
+    return `<div class="ovc${BOOTED&&b.id===curBoard()?' cur':''}"><div class="ovt"><button type="button" class="ovo" data-bd="${esc(b.id)}" aria-describedby="ovn-${esc(b.id)}">${esc(b.title)}</button><span class="k">${esc(b.id)}</span>${rc}</div>
+      <div class="ovn" id="ovn-${esc(b.id)}"><span><b>${b.open??0}</b>open</span><span><b>${b.ready??0}</b>ready</span>${nd!=null?`<span${nd?' class="nd"':''}><b>${nd}</b>need${nd===1?'s':''} you</span>`:''}</div></div>`; };
+  let h;
+  if(!BLOADED) h=ldHtml('Loading boards',3);
+  else if(BERR&&!n) h=`<div class="ovmsg" role="alert"><h2>Can’t list the boards</h2><p>${esc(BERR)}</p><p>It tries again every 15 seconds.</p><div><button type="button" class="btn" data-ovretry>Try again</button></div></div>`;
+  else if(!n) h=canCreate()?`<div class="ovfirst"><h2>Create your first board</h2><p>A board is a folder of tickets: one JSON file per ticket, next to the code it describes. ${BFNOTE}</p>${boardFormHtml()}</div>`
+    :noFolder()?`<div class="ovmsg"><h2>No boards yet</h2><p>${NOFOLDER}</p></div>`
+    :`<div class="ovmsg"><h2>No boards for you yet</h2><p>${ME.users_on?'You are not a member of any board. Ask a board’s admin to add you, or a server admin to create a board.':'This server has no boards. Set UNBLOCKD_ROOT to a folder of projects and restart it.'}</p></div>`;
+  else h=BOARDS.map(card).join('')+(canCreate()?`<button type="button" class="ovc add" data-bd="__new"><span class="plus" aria-hidden="true">+</span>New board<span class="hint">a folder of tickets on this server</span></button>`:noFolder()?`<div class="ovc add off" role="note">New board<span class="hint">${NOFOLDER}</span></div>`:'');
+  if(h===OVSIG) return; OVSIG=h;
+  const el=$('ovGrid'), f=document.activeElement, fk=el.contains(f)?(f.dataset.bd||f.dataset.bretry||f.id):null;
+  el.innerHTML=h;
+  if(fk) (el.querySelector(`[data-bd="${CSS.escape(fk)}"],[data-bretry="${CSS.escape(fk)}"]`)||$(fk))?.focus(); // a poll keeps the focus where it was
+}
+$('ovGrid').addEventListener('click',e=>{
+  const r=e.target.closest('[data-bretry]'); if(r){ retryBoard(r.dataset.bretry); return; }
+  if(e.target.closest('[data-ovretry]')){ loadBoards(); return; }
+  const v=e.target.closest('[data-bd]')?.dataset.bd; if(v) boardPick(v);
 });
+$('logo').addEventListener('click',e=>{ if(e.button||e.ctrlKey||e.metaKey||e.shiftKey) return; e.preventDefault(); if(!GATED&&!OV) showOverview(); }); // a real link: a middle click opens the overview in a new tab
+// The sign-in, new-password and "users unavailable" screens: they cover the app (body.gated) and run before any board loads
+function gate(kind,msg){
+  if(GATED&&$('gate').dataset.kind===kind) return; GATED=true; document.body.classList.add('gated'); closeMenus(); if(!$('drawer').hidden) closeDrawer();
+  const g=$('gate'); g.dataset.kind=kind; g.hidden=false;
+  const logo='<div class="logo"><i class="mark" aria-hidden="true"></i>unblockd</div>';
+  if(kind==='signin') g.innerHTML=`<div class="gcard">${logo}<h1 id="gT">Sign in</h1>${msg?`<p class="lead">${esc(msg)}</p>`:''}
+    <form class="gform" id="signinForm" aria-labelledby="gT" novalidate><label for="g-name">Name<input id="g-name" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+    <label for="g-pw">Password<input id="g-pw" name="password" type="password" autocomplete="current-password" required></label>
+    <p class="msg err" id="gMsg" role="alert"></p><button class="btn" type="submit" id="gGo">Sign in</button></form>
+    <details><summary>First time, or forgot your password?</summary><p>The first admin’s password is in the server’s start log and in the file <code>initial-admin-password</code> next to its system database. It works for 24 hours; after that, run <code>python -m unblockd.cli users reset admin</code> on the server.</p><p>Everyone else: ask an admin to reset your password. There is no email reset.</p></details></div>`;
+  else if(kind==='change') g.innerHTML=`<div class="gcard">${logo}<h1 id="gT">Choose a new password</h1><p class="lead">${ME.user?`Signed in as <b>${esc(ME.display||ME.user)}</b>. `:''}Your password was set by an admin or at first run: pick your own before you go on.</p>
+    ${pwFormHtml('gpw')}<div class="gfoot"><span>Not you?</span><button type="button" class="linkbtn" data-signout>Sign out</button></div></div>`;
+  else g.innerHTML=`<div class="gcard">${logo}<h1 id="gT">Sign-in is unavailable</h1><p class="lead">${esc(msg)}</p><p class="hint">Nothing opens until the server can read its users again: every board stays closed rather than open to anyone.</p><button type="button" class="btn" data-gretry>Try again</button></div>`;
+  g.querySelector('input:not([hidden]),button')?.focus();
+}
+function ungate(){ if(!GATED) return; GATED=false; document.body.classList.remove('gated'); $('gate').hidden=true; $('gate').innerHTML=''; delete $('gate').dataset.kind; }
+function needSignin(){ if(GATED) return; GATEAFTER=BOOTED||OV?'reload':''; ME={users_on:true,user:null}; gate('signin','Your session ended. Sign in again to go on.'); } // a session that expired or was signed out elsewhere
+const signedIn=()=>{ if(GATEAFTER==='reload'){ location.reload(); return; } startApp(true); }; // mid-session: a fresh page (every board's state), else on to the overview
+async function submitSignin(){
+  const name=$('g-name').value.trim(), pw=$('g-pw').value, m=$('gMsg'), b=$('gGo');
+  if(!name||!pw){ m.textContent=!name?'Enter your name.':'Enter your password.'; (!name?$('g-name'):$('g-pw')).focus(); return; }
+  b.disabled=true; m.textContent='';
+  try{ const j=await jf('/api/session','POST',{name,password:pw});
+    if(j.must_change){ ME={users_on:true,user:j.user||name,must_change:true}; ungate(); gate('change'); return; }
+    signedIn();
+  }catch(er){
+    if(er.status===429){ let n=Math.max(1,Math.ceil(+er.data?.retry_after_s||30)), t=0; const tick=()=>{ if(!b.isConnected||n<=0){ clearInterval(t); b.disabled=false; if(m.isConnected) m.textContent=''; return; } m.textContent=`Too many tries. Try again in ${n} s.`; n--; }; tick(); t=setInterval(tick,1000); return; }
+    b.disabled=false; m.textContent=er.message; $('g-pw').select();
+  }
+}
+const pwFormHtml=p=>`<form class="gform pwform" id="${p}Form" novalidate><input type="text" name="username" autocomplete="username" value="${esc(ME.user||'')}" hidden>
+  <label for="${p}-old">Current password<input id="${p}-old" name="old" type="password" autocomplete="current-password" required></label>
+  <label for="${p}-new">New password <span class="hint">at least 10 characters</span><input id="${p}-new" name="new" type="password" autocomplete="new-password" minlength="10" required></label>
+  <label for="${p}-rep">Repeat the new password<input id="${p}-rep" name="rep" type="password" autocomplete="new-password" required></label>
+  <p class="msg err" role="alert"></p><button class="btn" type="submit">${GATED?'Save and continue':'Change password'}</button></form>`;
+async function submitPw(f){
+  const v=k=>f.querySelector(`[name=${k}]`).value, m=f.querySelector('.msg'), b=f.querySelector('[type=submit]'), nw=v('new');
+  const bad=!v('old')?'Enter your current password.':nw.length<10?`The new password needs at least 10 characters (it has ${nw.length}).`:nw!==v('rep')?'The two new passwords differ.':nw===v('old')?'Pick a new password, not the current one.':'';
+  if(bad){ m.textContent=bad; return; }
+  b.disabled=true; m.textContent='';
+  try{ await jf('/api/me/password','PUT',{old:v('old'),new:nw}); f.reset();
+    if(GATED){ ME.must_change=false; signedIn(); } else { closeDrawer(); toast('Password changed. Your other sessions are signed out.'); }
+  }catch(er){ b.disabled=false; m.textContent=er.message; }
+}
+async function signOut(){
+  try{ await jf('/api/session','DELETE'); }catch{}
+  location.replace(location.pathname); // a fresh page: no board's state stays behind, and /api/me shows the sign-in screen
+}
+$('gate').addEventListener('submit',e=>{ e.preventDefault(); if(e.target.id==='signinForm') submitSignin(); else if(e.target.matches('.pwform')) submitPw(e.target); });
+$('gate').addEventListener('click',e=>{ if(e.target.closest('[data-signout]')) signOut(); else if(e.target.closest('[data-gretry]')){ ungate(); startApp(); } });
+// The account menu (#upanel, in MENUS): who you are, your password and keys, Users for server admins, Sign out
+function paintAcct(){
+  const on=ME.users_on&&!!ME.user; $('upanel').hidden=!on; if(!on) return;
+  const nm=ME.display||ME.user, s=$('uSum'); s.querySelector('.av').textContent=nm.slice(0,1).toUpperCase(); s.querySelector('.un').textContent=nm;
+  s.title=`Signed in as ${nm}`; s.setAttribute('aria-label',`Account: ${nm}`);
+}
+function renderAcct(){
+  const nm=ME.display||ME.user;
+  $('ubody').innerHTML=`<div class="uhd"><b>${esc(nm)}</b><span class="hint">${esc(ME.user)}${ME.server_admin?' · server admin':''}</span></div>
+    <button type="button" class="bi" data-acct="pw">Change password</button>
+    <button type="button" class="bi" data-acct="keys">Personal keys<span class="hint">agents and the CLI</span></button>
+    ${ME.server_admin?'<button type="button" class="bi" data-acct="users">Users<span class="hint">add, reset, disable</span></button>':''}
+    <div class="bsep" role="separator"></div><button type="button" class="bi" data-acct="out">Sign out</button>`;
+}
+$('ubody').addEventListener('click',e=>{ const k=e.target.closest('[data-acct]')?.dataset.acct; if(!k) return; $('upanel').open=false;
+  if(k==='pw') pwScreen(); else if(k==='keys') keysScreen(); else if(k==='users') usersScreen(); else if(k==='out') signOut(); });
+$('ubody').addEventListener('keydown',e=>{ if(e.key!=='ArrowDown'&&e.key!=='ArrowUp') return; e.preventDefault(); const a=[...$('ubody').querySelectorAll('button')],i=a.indexOf(document.activeElement)+(e.key==='ArrowDown'?1:-1); a[(i+a.length)%a.length].focus(); });
+document.addEventListener('toggle',e=>{ if(e.target.id==='upanel'&&e.target.open){ renderAcct(); $('ubody').querySelector('.bi')?.focus(); } },true);
+// Screens in the drawer (a form over the board, like New board): editing=true keeps the 4 s poll from turning it into a ticket
+let RV=null; // a secret to show once (a new key, a one-time password): only in this screen's memory, gone when another screen opens
+function openScreen(title,body){ RV=null; openId=null; editing=true; openDrawer(`<div class="dhead"><h2 id="dTitle" style="margin:0">${esc(title)}</h2><span class="sp"><button type="button" class="btn ghost" data-close>Close</button></span></div>${body}`); }
+const revealHtml=()=>RV?`<div class="reveal" role="status"><p><b>${esc(RV.what)}</b></p><div class="sec"><input readonly id="rvIn" value="${esc(RV.secret)}" aria-label="${esc(RV.what)}" spellcheck="false"><button type="button" class="btn" data-copy>Copy</button></div><p>${RV.note}</p></div>`:'';
+async function copySecret(){
+  const i=$('rvIn'); if(!i) return;
+  try{ await navigator.clipboard.writeText(i.value); toast('Copied'); }catch{ i.select(); toast(document.execCommand?.('copy')?'Copied':'Select it and copy it by hand'); }
+}
+function pwScreen(){ openScreen('Change password',`<p class="scrnote">Your other sessions are signed out when it changes; this one stays.</p>${pwFormHtml('dpw')}`); $('dpw-old').focus(); }
+const armed=new Map(); // a button that needs a second click (revoke a key, reset a password): it says so for 3 s
+function arm(b,say){ const k=b.dataset.arm; if(armed.get(k)){ armed.delete(k); return true; } const was=b.textContent; armed.set(k,1); b.textContent=say; setTimeout(()=>{ armed.delete(k); if(b.isConnected) b.textContent=was; },3000); return false; }
+// Personal keys: GET /api/me/keys, POST {label} -> {id, label, secret} (the secret only in that reply), DELETE /api/me/keys/<id>
+let KEYL=null, KERR='';
+async function keysScreen(){
+  KEYL=null; KERR='';
+  openScreen('Personal keys',`<p class="scrnote">A key lets an agent or the CLI act as you, with your role on each board. Use it as <code>UNBLOCKD_TOKEN</code> for the CLI, or send <code>Authorization: Bearer &lt;key&gt;</code>. Revoke a key you no longer use.</p>
+    <form class="edit" id="keyForm"><label class="full" for="k-label">Label <span class="hint">where it is used</span><input id="k-label" maxlength="60" placeholder="laptop CLI" required></label>
+    <div class="full formrow"><button class="btn" type="submit">Create key</button><span class="msg" id="kMsg" role="status"></span></div></form><div id="scr">${ldHtml('Loading your keys')}</div>`);
+  await loadKeys();
+}
+async function loadKeys(){ try{ KEYL=await jf('/api/me/keys'); KERR=''; }catch(er){ KERR=er.message; } paintKeys(); }
+function paintKeys(){
+  const el=$('scr'); if(!el||!$('keyForm')) return;
+  const li=k=>`<li><span class="who"><b>${esc(k.label||'(no label)')}</b><span class="hint"><code>ubk_${esc(k.id)}_…</code> · created ${esc(k.created?ago(k.created):'')}${k.last_used?` · used ${esc(ago(k.last_used))}`:' · never used'}</span></span>${k.kind&&k.kind!=='personal'?`<span class="flag">${esc(k.kind)}</span>`:''}<span class="acts"><button type="button" class="btn ghost sm" data-krevoke="${esc(k.id)}" data-arm="k:${esc(k.id)}">Revoke</button></span></li>`;
+  el.innerHTML=revealHtml()+(KERR?`<p class="msg err">${esc(KERR)}</p>`:!KEYL?ldHtml('Loading your keys'):`<ul class="ulist" aria-label="Your keys">${KEYL.length?KEYL.map(li).join(''):'<li class="none">No keys yet. Create one per agent or machine, so you can revoke one without the others.</li>'}</ul>`);
+}
+async function submitKey(){
+  const m=$('kMsg'), label=$('k-label').value.trim(); m.className='msg';
+  if(!label){ m.className='msg err'; m.textContent='Give it a label, so you know which one to revoke later.'; $('k-label').focus(); return; }
+  try{ const j=await jf('/api/me/keys','POST',{label}); $('k-label').value=''; m.textContent='';
+    RV={what:`Key “${j.label||label}”`,secret:j.secret,note:'Copy it now: it won’t be shown again. Anyone with it acts as you.'};
+    await loadKeys(); $('rvIn')?.select();
+  }catch(er){ m.className='msg err'; m.textContent=er.message; }
+}
+async function revokeKey(b){
+  if(!arm(b,'Click again to revoke')) return;
+  const id=b.dataset.krevoke, k=KEYL?.find(x=>x.id===id);
+  try{ await jf('/api/me/keys/'+encodeURIComponent(id),'DELETE'); RV=null; await loadKeys(); toast(`Revoked ${k?.label||id}: whatever used it is signed out.`); }
+  catch(er){ toast(er.message,{err:1}); }
+}
+// Users (server admins): GET /api/users, POST {name, display?, server_admin?} -> {name, password}, PATCH /api/users/<name>
+let USERS=null, UERR='';
+async function usersScreen(){
+  USERS=null; UERR='';
+  openScreen('Users',`<p class="scrnote">People who can sign in. A new user sees no board until a board’s admin adds them (board menu, Members…). Their first password is shown once: they choose their own at first sign-in.</p>
+    <form class="edit" id="userForm"><label for="u-name">Name <span class="hint">a-z 0-9 . _ -</span><input id="u-name" required maxlength="40" autocapitalize="none" spellcheck="false" placeholder="dana"></label>
+    <label for="u-disp">Display name<input id="u-disp" maxlength="80" placeholder="Dana Levi"></label>
+    <label class="full tog"><input type="checkbox" id="u-admin"> Server admin: every board, users, new boards</label>
+    <div class="full formrow"><button class="btn" type="submit">Add user</button><span class="msg" id="uMsg" role="status"></span></div></form><div id="scr">${ldHtml('Loading users')}</div>`);
+  await loadUsers();
+}
+async function loadUsers(){ try{ USERS=await jf('/api/users'); UERR=''; }catch(er){ UERR=er.message; } paintUsers(); }
+function paintUsers(){
+  const el=$('scr'); if(!el||!$('userForm')) return;
+  const bs=u=>{ const e=Object.entries(u.boards||{}); return e.length?e.map(([b,r])=>`${r} of ${b}`).join(', '):'no boards yet'; };
+  const li=u=>{ const me=u.name===ME.user, n=esc(u.name);
+    return `<li><span class="who"><b>${esc(u.display||u.name)}${me?' <span class="hint">(you)</span>':''}</b><span class="hint">${n} · ${esc(bs(u))}</span></span>
+    <span class="flags">${u.server_admin?'<span class="flag">Server admin</span>':''}${u.disabled?'<span class="flag warn">Disabled</span>':''}${u.must_change?'<span class="flag">New password due</span>':''}</span>
+    <span class="acts"><button type="button" class="btn ghost sm" data-ureset="${n}" data-arm="r:${n}">Reset password</button>${me?'':`<button type="button" class="btn ghost sm" data-udis="${n}">${u.disabled?'Enable':'Disable'}</button><button type="button" class="btn ghost sm" data-uadm="${n}">${u.server_admin?'Remove server admin':'Make server admin'}</button>`}</span></li>`; };
+  el.innerHTML=revealHtml()+(UERR?`<p class="msg err">${esc(UERR)}</p>`:!USERS?ldHtml('Loading users'):`<ul class="ulist" aria-label="Users">${USERS.map(li).join('')}</ul>`);
+}
+async function submitUser(){
+  const m=$('uMsg'), name=$('u-name').value.trim(), display=$('u-disp').value.trim(); m.className='msg';
+  if(!/^[a-z0-9][a-z0-9._-]{0,39}$/.test(name)){ m.className='msg err'; m.textContent='Name: start with a-z or 0-9, then a-z 0-9 . _ - (up to 40).'; $('u-name').focus(); return; }
+  try{ const j=await jf('/api/users','POST',{name,...(display?{display}:{}),server_admin:$('u-admin').checked});
+    $('u-name').value=$('u-disp').value=''; $('u-admin').checked=false; m.textContent='';
+    RV={what:`One-time password for ${j.name||name}`,secret:j.password,note:'Give it to them privately; it won’t be shown again. They choose their own password at first sign-in.'};
+    await loadUsers(); $('rvIn')?.select();
+  }catch(er){ m.className='msg err'; m.textContent=er.message; }
+}
+async function patchUser(name,body){
+  try{ return await jf('/api/users/'+encodeURIComponent(name),'PATCH',body); }
+  catch(er){ toast(er.message,{err:1}); return null; }
+  finally{ await loadUsers(); }
+}
+async function userAct(b){
+  if(b.dataset.ureset){ const n=b.dataset.ureset; if(!arm(b,`Click again: new one-time password`)) return;
+    const j=await patchUser(n,{reset_password:true}); if(j?.password){ RV={what:`One-time password for ${n}`,secret:j.password,note:'Give it to them privately; it won’t be shown again. Their sessions are signed out and they choose a new password at sign-in.'}; paintUsers(); $('rvIn')?.select(); } return; }
+  const n=b.dataset.udis||b.dataset.uadm, u=USERS?.find(x=>x.name===n); if(!u) return;
+  const k=b.dataset.udis?'disabled':'server_admin', to=!u[k];
+  if(await patchUser(n,{[k]:to})) toast(k==='disabled'?`${n} ${to?'is disabled: signed out, keys refused':'can sign in again'}`:`${n} ${to?'is a server admin':'is no longer a server admin'}`,{undo:()=>patchUser(n,{[k]:!to})});
+}
+// Members of a board (its admins): GET /api/b/<board>/members, PUT /members/<user> {role}, DELETE /members/<user>
+let MEMS=null, MERR='', MEMB='';
+const ROLEOPT=r=>ROLES.map(x=>`<option value="${x}"${x===r?' selected':''}>${x[0].toUpperCase()+x.slice(1)}</option>`).join('');
+async function membersScreen(b){
+  MEMB=b; MEMS=null; MERR=''; const t=BOARDS.find(x=>x.id===b)?.title||CFG.title||b;
+  openScreen(`Members of ${t}`,`<p class="scrnote">Viewers read the board. Members create and change tickets, answer agents and approve reviews. Admins also change the board’s settings, agent profiles and members. Server admins open every board.</p>
+    <form class="edit" id="memForm"><label for="m-user">User <span class="hint">their sign-in name</span><input id="m-user" required maxlength="40" autocapitalize="none" spellcheck="false" placeholder="dana"></label>
+    <label for="m-role">Role<select id="m-role">${ROLEOPT('member')}</select></label>
+    <div class="full formrow"><button class="btn" type="submit">Add member</button><span class="msg" id="mMsg" role="status"></span></div></form><div id="scr">${ldHtml('Loading members')}</div>`);
+  ddScan($('memForm')); await loadMembers();
+}
+const memUrl=(u='')=>`/api/b/${encodeURIComponent(MEMB)}/members${u?'/'+encodeURIComponent(u):''}`;
+async function loadMembers(){ try{ MEMS=await jf(memUrl()); MERR=''; }catch(er){ MERR=er.message; } paintMembers(); }
+function paintMembers(){
+  const el=$('scr'); if(!el||!$('memForm')) return;
+  const li=m=>`<li><span class="who"><b>${esc(m.display||m.user)}${m.user===ME.user?' <span class="hint">(you)</span>':''}</b><span class="hint">${esc(m.user)}</span></span><span class="acts"><select data-mrole="${esc(m.user)}" aria-label="Role of ${esc(m.user)}">${ROLEOPT(m.role)}</select><button type="button" class="btn ghost sm" data-mrm="${esc(m.user)}">Remove</button></span></li>`;
+  el.innerHTML=MERR?`<p class="msg err">${esc(MERR)}</p>`:!MEMS?ldHtml('Loading members'):`<ul class="ulist" aria-label="Members">${MEMS.length?MEMS.map(li).join(''):'<li class="none">No members yet.</li>'}</ul>`;
+  ddScan(el);
+}
+async function setMember(u,role){ try{ await jf(memUrl(u),'PUT',{role}); return true; }catch(er){ toast(er.message,{err:1}); return false; }finally{ await loadMembers(); } }
+async function submitMember(){
+  const m=$('mMsg'), u=$('m-user').value.trim(), role=$('m-role').value; m.className='msg';
+  if(!u){ m.className='msg err'; m.textContent='Enter their sign-in name.'; $('m-user').focus(); return; }
+  try{ await jf(memUrl(u),'PUT',{role}); $('m-user').value=''; m.textContent=`${u} is ${role==='admin'?'an':'a'} ${role} now.`; await loadMembers(); }
+  catch(er){ m.className='msg err'; m.textContent=er.message; }
+}
+async function removeMember(u){
+  const was=MEMS?.find(x=>x.user===u)?.role||'member';
+  try{ await jf(memUrl(u),'DELETE'); await loadMembers(); toast(`${u} can no longer open this board`,{undo:()=>setMember(u,was)}); }catch(er){ toast(er.message,{err:1}); }
+}
+$('drawer').addEventListener('submit',e=>{ const f=e.target, h={keyForm:submitKey,userForm:submitUser,memForm:submitMember}[f.id]||(f.matches('.pwform')?()=>submitPw(f):null); if(h){ e.preventDefault(); e.stopPropagation(); h(); } });
+$('drawer').addEventListener('click',e=>{
+  if(e.target.closest('[data-copy]')){ copySecret(); return; }
+  const b=e.target.closest('[data-krevoke],[data-ureset],[data-udis],[data-uadm],[data-mrm]'); if(!b) return;
+  if(b.dataset.krevoke) revokeKey(b); else if(b.dataset.mrm) removeMember(b.dataset.mrm); else userAct(b);
+});
+$('drawer').addEventListener('change',e=>{ const s=e.target.closest?.('[data-mrole]'); if(!s) return; const u=s.dataset.mrole, was=MEMS?.find(x=>x.user===u)?.role, to=s.value;
+  setMember(u,to).then(ok=>{ if(ok&&was&&was!==to) toast(`${u} is ${to==='admin'?'an':'a'} ${to} now`,{undo:()=>setMember(u,was)}); }); });
+// Overview poll: every 15 s, only while it shows and the tab is visible (a board's own polls stop meanwhile)
+setInterval(()=>{ if(OV&&!GATED&&document.visibilityState==='visible') loadBoards(); },15000);
+startApp();
 // ---------- chat ----------
 // Ask AI (the chat) about tickets and boards (server: POST /api/chat, read-only tools over the same store).
 // History lives in this browser, per board. #ID / #board/ID / @board become links both ways.
@@ -4350,10 +4718,10 @@ $('drawer').addEventListener('dragover',e=>{if(openId&&!editing&&e.dataTransfer?
 $('drawer').addEventListener('dragleave',e=>{if(e.target===$('drawer'))$('drawer').classList.remove('dropping');});
 $('drawer').addEventListener('drop',e=>{if(!e.dataTransfer?.files?.length||!openId||editing)return;e.preventDefault();$('drawer').classList.remove('dropping');attachFiles([...e.dataTransfer.files]);});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('docv').hidden){e.stopImmediatePropagation();closeDoc();}},true);
-if(store.get('chatOpen',false)) openChat();
-setInterval(()=>{ if(document.visibilityState==='visible') load(false); },4000);
-document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible'){ load(false); loadNeeds(); } }); // back on the tab: fresh at once, not up to 4 s later
-setInterval(()=>{ if(document.visibilityState==='visible'){ loadNeeds(); loadGit(); } },15000); // other boards' questions: no tickets poll covers them // picks up edits made through the MCP
+const pollOn=()=>BOOTED&&!OV&&!GATED&&document.visibilityState==='visible'; // UI-131: no board polls under the overview or the sign-in screen
+setInterval(()=>{ if(pollOn()) load(false); },4000);
+document.addEventListener('visibilitychange',()=>{ if(pollOn()){ load(false); loadNeeds(); } else if(OV&&!GATED&&document.visibilityState==='visible') loadBoards(); }); // back on the tab: fresh at once, not up to 4 s later
+setInterval(()=>{ if(pollOn()){ loadNeeds(); loadGit(); } },15000); // other boards' questions: no tickets poll covers them // picks up edits made through the MCP
 })();
 </script>
 </body>

@@ -1,6 +1,7 @@
 """MCP server over the same boards and Store. `python -m unblockd.mcp_server` = stdio (one process per client);
 `python -m unblockd.mcp_server --http` = Streamable HTTP at /mcp (HOST, default 127.0.0.1; MCP_PORT, default 8788;
-UNBLOCKD_TOKEN = Bearer token; MCP_ALLOWED_HOSTS = extra Host values, comma list, e.g. "myhost:*"; MCP_WAIT_MAX = the claim_next(wait_s=)
+UNBLOCKD_TOKEN = Bearer token, or with sign-in on (users.py) each person's personal key, checked per tool against access.ACTIONS
+(TOOL_ACTIONS); MCP_ALLOWED_HOSTS = extra Host values, comma list, e.g. "myhost:*"; MCP_WAIT_MAX = the claim_next(wait_s=)
 cap, default 30): ONE shared server for every project.
 `--tools worker [--profile P]` (env UNBLOCKD_MCP_TOOLS / UNBLOCKD_PROFILE) = only the worker tools (store.WORKER_TOOLS, the board's
 `worker_tools`, plus profile P's `tools`); `--tools a,b` = those. Worker writes and the human-side answer / approve_ticket / reject / accept_ticket return a short ack (_ack); stdio claims skip board /
@@ -17,8 +18,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import collections
 import functools
+import hashlib
 import hmac
+import inspect
 import json
 import os
 import string
@@ -28,20 +32,23 @@ import time
 from pathlib import Path
 
 try:
-	from mcp.server.mcpserver import MCPServer
+	from mcp.server.mcpserver import Context, MCPServer
 	from mcp.server.mcpserver.exceptions import ToolError
 	from mcp.server.transport_security import TransportSecuritySettings
 except ImportError as e:  # still an ImportError: the tests skip on it
 	raise ImportError(f"unblockd's MCP server needs the mcp package ({e}): pip install \"unblockd[mcp]\" or pip install -r requirements.txt") from e
 
 from . import __version__
+from . import access
 from . import boards as bd
 from . import knowledge as kn
 from . import media
 from . import store as st
 from . import system as sy
+from . import users as us
 
 BOARDS = bd.from_env()
+USERS = None  # users.Users when the --http server runs with sign-in on: every call then comes with a personal key (BearerAuth)
 mcp = MCPServer(
 	"unblockd",
 	version=__version__,  # serverInfo.version in the initialize reply
@@ -107,17 +114,95 @@ def tool(fn=None, *, need: tuple = ()):
 	now optional actor (`agent` / `by`, see _who) needs one in Python, and the store refuses it empty anyway."""
 	if fn is None:
 		return lambda f: tool(f, need=need)
+	sig = inspect.signature(fn, eval_str=True)
+	params = set(sig.parameters)
+
 	@functools.wraps(fn)
-	def wrapper(*a, **kw):
+	def wrapper(*a, mcp_ctx: Context | None = None, **kw):
+		tok = None
 		try:
+			if USERS is not None:  # the --http server with sign-in on: THIS call's key, checked with the same table as the web API
+				tok = access.ACTOR.set(_guard(fn.__name__, params, kw, _caller(mcp_ctx)))
 			return fn(*a, **kw)
 		except st.TicketError as e:
 			raise ToolError(str(e)) from e
+		finally:
+			if tok is not None:
+				access.ACTOR.reset(tok)
+	# the SDK hands each call its request context in mcp_ctx (not part of the tool's advertised arguments)
+	wrapper.__signature__ = sig.replace(parameters=[*sig.parameters.values(), inspect.Parameter(
+		"mcp_ctx", inspect.Parameter.KEYWORD_ONLY, default=None, annotation=Context | None)])
+	wrapper.__annotations__ = {**fn.__annotations__, "mcp_ctx": "Context | None"}
 	out = mcp.tool()(wrapper)
 	if need:
 		ps = mcp._tool_manager.get_tool(fn.__name__).parameters
 		ps["required"] = [*ps.get("required", []), *(n for n in need if n not in ps.get("required", []))]
 	return out
+
+
+# Each tool -> the access.ACTIONS entry it needs when a person calls it through the --http server with sign-in on (tests/test_access.py:
+# every registered tool is listed). list_boards / needs_you without board= list only the person's boards; create_board is a server admin's.
+TOOL_ACTIONS = {
+	"board_info": "read", "work_plan": "read", "next_ready": "read", "list_tickets": "read", "get_ticket": "read", "needs_you": "read",
+	"roadmap": "read", "agents_now": "read", "get_context": "read", "knowledge_graph": "read", "architecture_map": "read", "read_doc": "read",
+	"list_images": "read", "get_image": "read", "list_boards": "read", "create_board": "boards.create",
+	"create_ticket": "ticket.create", "create_tickets": "ticket.create", "update_ticket": "ticket.edit", "update_tickets": "ticket.edit",
+	"split_ticket": "ticket.edit", "delete_ticket": "ticket.delete", "add_note": "ticket.note",
+	"claim_next": "ticket.claim", "claim_ticket": "ticket.claim", "heartbeat": "ticket.claim", "release": "ticket.claim",
+	"ask_human": "ticket.claim", "complete": "ticket.claim", "report_ticket": "ticket.report",
+	"accept_ticket": "ticket.accept", "answer": "ticket.answer", "approve_ticket": "ticket.review", "reject": "ticket.review",
+	"attach_file": "ticket.files", "detach_file": "ticket.files", "attach_image": "ticket.files", "detach_image": "ticket.files",
+	"arch_add_component": "arch.write", "arch_update_component": "arch.write", "arch_set_edge": "arch.write", "arch_remove_edge": "arch.write",
+	"arch_delete_component": "arch.delete", "update_board": "board.config",
+}
+NARROW = ("ticket.answer", "ticket.accept", "ticket.review", "ticket.report", "board.config", "arch.write", "arch.delete")  # by = the person
+
+
+def _caller(ctx) -> access.Actor:
+	"""The person whose personal key sent THIS call (read from the HTTP request that carried it, every call: a key revoked
+	mid-session stops working within seconds; nothing is kept per session)."""
+	try:
+		req = ctx.request_context.request if ctx is not None else None
+	except ValueError:
+		req = None
+	auth = (req.headers.get("authorization") or "") if req is not None else ""
+	key = auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else ""
+	who = USERS.key_actor(key) if key.startswith("ubk_") else None
+	if who is None:
+		raise access.SignIn("unauthorized: this call needs a valid personal key (revoked, or its user is disabled?): make one with keys add")
+	if who.must_change:
+		raise access.SignIn("choose a new password first (sign in on the board)")
+	return who
+
+
+def _guard(name: str, params: set, kw: dict, who: access.Actor) -> access.Actor:
+	"""Sign-in on: check `who` may call `name` on its board (board= missing: their first board), as the web API would, and
+	return the copy of `who` bound to that board (what the Store sees). A human-side tool records the person, unless the name
+	given is worker-shaped (backend-1): then the worker limits apply."""
+	if name in ("list_boards", "create_board") or (name == "needs_you" and not kw.get("board")):
+		return who  # their own checks (the person's boards only; a server admin)
+	board = kw.get("board") or next((b for b in BOARDS.all() if who.role_on(b)), None)
+	if board is None:
+		raise st.NotFound(access.NO_BOARD)
+	action = TOOL_ACTIONS.get(name, "board.config")
+	if name == "delete_ticket" and str(kw.get("reason") or "").strip():
+		action = "ticket.reject_proposal"  # the lowest it may be; Store.delete(proposal_only=) decides under the lock
+	role = access.check(who, board, action)
+	kw["board"] = board
+	if TOOL_ACTIONS.get(name) in NARROW:
+		given = kw.get("agent") or kw.get("by")
+		if not (given and BOARDS.get(board).profile_of(str(given).strip())):
+			if "by" in params:
+				kw["by"] = who.name
+			if "agent" in params:
+				kw["agent"] = None
+	return access.bind(who, board, role)
+
+
+def _visible() -> set | None:
+	"""The boards the signed-in person may see (None = every board: sign-in off, or a server admin)."""
+	who = access.current()
+	return None if who is None or who.server_admin else {b for b in BOARDS.all() if who.role_on(b)}
 
 
 def _who(agent: str | None, by: str | None) -> str:
@@ -217,7 +302,8 @@ def _summary(t: dict) -> dict:
 @tool
 def list_boards() -> list[dict]:
 	"""Every board this server knows: id, title, ticket / open / ready counts."""
-	return BOARDS.summary()
+	seen = _visible()
+	return [r for r in BOARDS.summary() if seen is None or r["id"] in seen]
 
 
 @tool
@@ -226,7 +312,22 @@ def create_board(id: str, title: str = "", root: str | None = None) -> dict:
 	folder, default the first). In Docker a root that is not a mounted volume is refused (the board would vanish with the container).
 	Returns the board plus `path` (and `host_path` in Docker: where it is on the mounted folder) and `agents_md`: a short block to paste into
 	the project's CLAUDE.md / AGENTS.md so every agent session claims, heartbeats and completes (CLI `agents-md --write FILE` appends it)."""
-	return BOARDS.create(id, title, root)
+	who = access.current()
+	if who is None:
+		return BOARDS.create(id, title, root)
+	if not (who.server_admin or (os.environ.get("UNBLOCKD_BOARD_CREATORS") or "").strip().lower() == "everyone"):
+		raise access.Denied("creating boards needs a server admin; ask one")
+	if not st.NAME_RE.match(id or "") or id in BOARDS.all():
+		raise st.TicketError(f"can't create board {str(id)[:60]}: pick another id (lowercase a-z, 0-9, - _, max 40)")
+	USERS.set_member(id, who.name, "admin", by=who.name, new=True)  # the creator is its admin: the row first, the folder second
+	try:
+		out = BOARDS.create(id, title, root if who.server_admin else None)
+	except st.TicketError as e:
+		USERS.remove_member(id, who.name, by=who.name)
+		if who.server_admin:
+			raise
+		raise st.TicketError(f"can't create board {str(id)[:60]}: pick another id (lowercase a-z, 0-9, - _, max 40)") from e
+	return {**out, "role": "admin"}
 
 
 @tool
@@ -382,7 +483,8 @@ def needs_you(board: str | None = None) -> list[dict]:
 	notes (the newest 10), late (notes written after the work finished: on review and late_note items), pr (GitHub PR state of a review), and for stuck: open_blockers, missing_blockers, needs (a missing tool),
 	stale_days, claim_note, attempts / failed. Act on them with answer, approve_ticket, reject, accept_ticket (get_ticket for more);
 	a late_note: reopen with update_ticket(status todo) or leave it for the person to dismiss on the board."""
-	return BOARDS.needs(board)
+	seen = _visible()
+	return [r for r in BOARDS.needs(board) if seen is None or r["id"] in seen]
 
 
 @tool
@@ -433,9 +535,11 @@ def split_ticket(id: str, agent: str | None = None, titles: list[str] | None = N
 
 
 @tool
-def delete_ticket(id: str, agent: str | None = None, board: str | None = None, by: str | None = None) -> dict:
-	"""Delete a ticket file. Prefer status=done for finished work; delete is for mistakes and duplicates. agent = your worker name, by= is accepted too (a ticket another agent holds can't be deleted)."""
-	return BOARDS.get(board).delete(id, agent=_who(agent, by))
+def delete_ticket(id: str, agent: str | None = None, board: str | None = None, by: str | None = None, reason: str = "") -> dict:
+	"""Delete a ticket file. Prefer status=done for finished work; delete is for mistakes and duplicates. agent = your worker name, by= is accepted too (a ticket another agent holds can't be deleted).
+	reason = why a person rejects an agent's proposal (logged); with sign-in on, a board member may delete only a proposal, with a reason."""
+	who = access.current()
+	return BOARDS.get(board).delete(id, agent=_who(agent, by), reason=reason or "", proposal_only=who is not None and not who.is_admin)
 
 
 @tool
@@ -740,25 +844,59 @@ LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
 class BearerAuth:
-	"""ASGI guard: with a token set, every request needs `Authorization: Bearer <token>` (same token as the web API)."""
+	"""ASGI guard: with a token set, every request needs `Authorization: Bearer <token>` (same token as the web API). With sign-in on
+	(users): a personal key instead (`Bearer ubk_...`; the shared token is refused), whose person is access.ACTOR while the call runs."""
 
-	def __init__(self, app, token: str):
-		self.app, self.token = app, token.encode()
+	SESSIONS_MAX = 10_000
+
+	def __init__(self, app, token: str, users=None):
+		self.app, self.token, self.users = app, token.encode(), users
+		self.sessions = collections.OrderedDict()  # mcp-session-id -> sha256 of the Authorization header that opened it
+
+	@staticmethod
+	async def _refuse(send, status: int, msg: str):
+		body = json.dumps({"error": msg}).encode()
+		await send({"type": "http.response.start", "status": status, "headers": [
+			(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()), (b"www-authenticate", b"Bearer")]})
+		await send({"type": "http.response.body", "body": body})
 
 	async def __call__(self, scope, receive, send):
+		if scope["type"] == "http" and self.users is not None:
+			got = dict(scope["headers"]).get(b"authorization", b"").decode("latin-1")
+			key = got.removeprefix("Bearer ").strip() if got.startswith("Bearer ") else ""
+			try:
+				who = self.users.key_actor(key) if key.startswith("ubk_") else None
+			except us.Unavailable as e:
+				return await self._refuse(send, 503, str(e))
+			if who is None:
+				return await self._refuse(send, 401, "unauthorized: send 'Authorization: Bearer <your personal key>' (make one: python -m unblockd.cli "
+				                                    "keys add <user>, or Personal keys on the board) (claude mcp add --transport http unblockd <url> --header \"Authorization: Bearer <key>\")")
+			if who.must_change:
+				return await self._refuse(send, 403, "choose a new password first (sign in on the board)")
+			# each tool call reads its own key again (_caller); here a session only stays with the key that opened it
+			cred = hashlib.sha256(got.encode("latin-1")).hexdigest()
+			sid = dict(scope["headers"]).get(b"mcp-session-id", b"").decode("latin-1")
+			if sid and self.sessions.get(sid, cred) != cred:
+				return await self._refuse(send, 403, "this MCP session was opened with another key: start a new session with yours")
+
+			async def bound(msg):
+				if msg.get("type") == "http.response.start":
+					new = dict(msg.get("headers") or []).get(b"mcp-session-id")
+					if new:
+						self.sessions[new.decode("latin-1")] = cred
+						while len(self.sessions) > self.SESSIONS_MAX:
+							self.sessions.popitem(last=False)
+				await send(msg)
+			return await self.app(scope, receive, bound)
 		if scope["type"] == "http":
 			got = dict(scope["headers"]).get(b"authorization", b"")
 			if not hmac.compare_digest(got, b"Bearer " + self.token):
-				body = json.dumps({"error": "unauthorized: send 'Authorization: Bearer <UNBLOCKD_TOKEN>' "
-				                   "(claude mcp add --transport http unblockd <url> --header \"Authorization: Bearer <token>\")"}).encode()
-				await send({"type": "http.response.start", "status": 401, "headers": [
-					(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()), (b"www-authenticate", b"Bearer")]})
-				await send({"type": "http.response.body", "body": body})
-				return
+				return await self._refuse(send, 401, "unauthorized: send 'Authorization: Bearer <UNBLOCKD_TOKEN>' "
+				                                     "(claude mcp add --transport http unblockd <url> --header \"Authorization: Bearer <token>\")")
 		await self.app(scope, receive, send)
 
 
-def http_app(host: str = "127.0.0.1", token: str = ""):
+def http_app(host: str = "127.0.0.1", token: str = "", users=None):
 	"""The Streamable HTTP ASGI app at /mcp. DNS-rebinding protection stays ON: Host must be loopback (any port, so the
 	compose-mapped one works) or listed in MCP_ALLOWED_HOSTS (comma list, `name:*` = any port)."""
 	extra = [h.strip() for h in os.environ.get("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
@@ -766,7 +904,7 @@ def http_app(host: str = "127.0.0.1", token: str = ""):
 	security = TransportSecuritySettings(enable_dns_rebinding_protection=True, allowed_hosts=hosts,
 	                                     allowed_origins=[f"http://{h}" for h in hosts])
 	app = mcp.streamable_http_app(host=host, transport_security=security)
-	return BearerAuth(app, token) if token else app
+	return BearerAuth(app, token, users) if token or users is not None else app
 
 
 def main():
@@ -783,12 +921,13 @@ def main():
 		return
 	import uvicorn
 	host, port, token = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("MCP_PORT", "8788")), sy.env("UNBLOCKD_TOKEN", "")
-	global WAIT_MAX
+	global WAIT_MAX, USERS
 	WAIT_MAX = min(st.WAIT_MAX, int(os.environ.get("MCP_WAIT_MAX", "30")))  # one shared server: a waiting claim_next holds one of its threads
-	st.refuse_open_bind(host, token)
+	USERS = us.start(BOARDS)  # sign-in on: personal keys only (stdio stays a trusted local process)
+	st.refuse_open_bind(host, token or ("sign-in" if USERS is not None else ""))
 	print(f"unblockd MCP on http://{'localhost' if host in ('0.0.0.0', '127.0.0.1') else host}:{port}/mcp  boards: "
 	      + (", ".join(BOARDS.all()) or "none yet"), flush=True)
-	uvicorn.run(http_app(host, token), host=host, port=port, log_level="warning")
+	uvicorn.run(http_app(host, token, USERS), host=host, port=port, log_level="warning")
 
 
 if __name__ == "__main__":

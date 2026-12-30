@@ -1,5 +1,6 @@
 """Ask Claude about your boards. Stdlib only: the Messages API over urllib, with read-only tools
-over the same Boards/Store the board and MCP use.
+over the same Boards/Store the board and MCP use. With sign-in on, the web server passes an access.Scoped
+boards object, so the tools see only the signed-in person's boards.
 
 Env: ANTHROPIC_API_KEY (required), UNBLOCKD_MODEL (default below), ANTHROPIC_BASE_URL (tests/proxies).
 

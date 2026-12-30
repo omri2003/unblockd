@@ -15,6 +15,7 @@ What it holds (tables prefixed us_, so it may share a database with boards, whos
 - us_boards: the registered boards ({org, id, title, connector, location, settings JSON, created}). connector NULL: location
   is the board's whole location (a folder path or a database URL + #board, no password); connector set: location is the
   board's key in that connector's database.
+- us_users, us_members, us_keys, us_sessions, us_audit (step 2): local users and their per-board roles (users.py, access.py).
 
 Registered boards appear in the board list after the boards found by scanning (UNBLOCKD_ROOT, TICKETS_DIR, UNBLOCKD_BOARDS).
 Connections are per thread (sql._Conn: SQLite in WAL mode, or psycopg), like the SQL connector's.
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import sys
 import threading
 from datetime import datetime, timezone
@@ -43,6 +45,26 @@ STEPS = [
 	CREATE TABLE IF NOT EXISTS us_boards (org TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', connector TEXT,
 		location TEXT NOT NULL, settings TEXT NOT NULL DEFAULT '{}', created TEXT NOT NULL, PRIMARY KEY (org, id));
 	INSERT INTO us_orgs (id, name, created) VALUES ('default', 'Default', '{NOW}') ON CONFLICT (id) DO NOTHING;
+	""",
+	# Local users (users.py): people, their per-board roles, personal keys, browser sessions and the admin log. Secrets are never
+	# stored in clear: passwords as scrypt, keys and session ids as sha256. The user column is `username` (USER is reserved in Postgres).
+	"""
+	CREATE TABLE IF NOT EXISTS us_users (org TEXT NOT NULL, name TEXT NOT NULL, display TEXT NOT NULL DEFAULT '', pw TEXT NOT NULL,
+		server_admin INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0, must_change INTEGER NOT NULL DEFAULT 0,
+		created TEXT NOT NULL, pw_changed TEXT NOT NULL DEFAULT '', pw_expires TEXT NOT NULL DEFAULT '', PRIMARY KEY (org, name));
+	CREATE TABLE IF NOT EXISTS us_members (org TEXT NOT NULL, board TEXT NOT NULL, username TEXT NOT NULL,
+		role TEXT NOT NULL CHECK (role IN ('viewer', 'member', 'admin')), added_by TEXT NOT NULL DEFAULT '', created TEXT NOT NULL,
+		PRIMARY KEY (org, board, username));
+	CREATE TABLE IF NOT EXISTS us_keys (org TEXT NOT NULL, id TEXT NOT NULL, username TEXT NOT NULL, hash TEXT NOT NULL,
+		label TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'personal', created TEXT NOT NULL, last_used TEXT NOT NULL DEFAULT '',
+		revoked TEXT NOT NULL DEFAULT '', PRIMARY KEY (org, id));
+	CREATE INDEX IF NOT EXISTS us_keys_hash ON us_keys (hash);
+	CREATE TABLE IF NOT EXISTS us_sessions (hash TEXT PRIMARY KEY, org TEXT NOT NULL, username TEXT NOT NULL, created TEXT NOT NULL,
+		expires TEXT NOT NULL, last_seen TEXT NOT NULL DEFAULT '');
+	CREATE INDEX IF NOT EXISTS us_sessions_user ON us_sessions (org, username);
+	CREATE TABLE IF NOT EXISTS us_audit (org TEXT NOT NULL, at TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL,
+		target TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '');
+	INSERT INTO us_meta (k, v) VALUES ('users_version', '0') ON CONFLICT (k) DO NOTHING;
 	""",
 ]
 SCHEMA = len(STEPS)
@@ -313,11 +335,15 @@ class System:
 		return next(b for b in self.boards(org) if b["id"] == bid)
 
 	def remove_board(self, bid: str, org: str = ORG) -> dict:
-		"""Unregister: the board's tickets stay where they are."""
+		"""Unregister: the board's tickets stay where they are. Its members go with it (sign-in, users.py), so a board added later
+		under the same id starts with nobody."""
 		with self._tx() as c:
 			if not c.q("SELECT 1 FROM us_boards WHERE org = ? AND id = ?", (org, bid)):
 				raise NotFound(f"no registered board {bid!r}")
 			c.q("DELETE FROM us_boards WHERE org = ? AND id = ?", (org, bid))
+			if c.q("SELECT 1 FROM us_members WHERE org = ? AND board = ?", (org, bid)):
+				c.q("DELETE FROM us_members WHERE org = ? AND board = ?", (org, bid))
+				c.q("INSERT INTO us_meta (k, v) VALUES ('users_version', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", (secrets.token_hex(8),))
 		return {"removed": bid, "note": "only the registration: the board's tickets are untouched"}
 
 

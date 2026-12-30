@@ -44,7 +44,7 @@ Ties go to the simplest thing that works.
 - Schema is strict for agents and guided for humans (warnings, never blocked). [AGENTS: "Schema and proposal gate"]
 - The proposal gate (`agent_tickets: "propose"`) is opt-in. [AGENTS: "Schema and proposal gate"]
 - `pending` is derived. The UI never lets you set it. [AGENTS: "Traps that already bit"]
-- Auth is one shared token. There is no per-user identity yet. [AGENTS: "Auth", "Not built yet"]
+- Auth is one shared token, or sign-in with a role per board when the server has users: the UI hides what your role cannot do. [AGENTS: "Auth"; UI-REFERENCE: "Sign-in, overview, account"]
 - Motion is owner-approved, small, and off under reduced motion. [AGENTS: "Motion"]
 
 ### 2.2 Do not re-propose what exists
