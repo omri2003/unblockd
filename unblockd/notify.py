@@ -51,14 +51,15 @@ class Notifier:
 		self.failing = False
 
 	def poll(self) -> None:
-		for bid, tdir in self.boards.all().items():
+		L = self.boards.listing()  # one listing per pass, not one per board
+		for bid, tdir in L["boards"].items():
 			try:
-				self._board(bid, tdir)
+				self._board(bid, tdir, L)
 			except Exception as e:  # one broken board must not stop the others
 				print(f"notify: {bid}: {e}", flush=True)
 
-	def _board(self, bid: str, tdir) -> None:
-		store = self.boards.get(bid)
+	def _board(self, bid: str, tdir, L: dict | None = None) -> None:
+		store = self.boards._open(bid, tdir, L) if L is not None else self.boards.get(bid)
 		ts = store.list()  # also sweeps expired claims, which logs `expired` even when nobody has the UI open
 		# first sight (no cursor): the connector starts at the end, so history is never replayed; it follows a rotation
 		events, self.offset[store._key] = store.backend.events_after(self.offset.get(store._key))
