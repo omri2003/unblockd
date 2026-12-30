@@ -392,5 +392,71 @@ class UsersPerfTest(unittest.TestCase):
 				self.assertLessEqual(got[path], budget, f"GET {path} (signed in) made {got[path]} filesystem calls, budget {budget} (measured {measured}).")
 
 
+# CORE-170: one archived board and ten small boards next to the big one (state rows exist, so every listing computes the
+# location keys from the paths its scan already resolved; the git-worktree check runs once per folder per process): measured
+# on Windows py3.13. Without that cache it was 1137 / 801 / 304: the two board routes catch a cost per board again.
+ARCHIVED_BUDGETS = {
+	"/api/boards": (1382, "921 / -"),
+	"/api/b/big/tickets": (878, "585 / -"),
+	"/api/b/other/tickets": (132, "88 / -"),
+}
+
+
+class ArchivedPerfTest(unittest.TestCase):
+	@classmethod
+	def setUpClass(cls):
+		from unblockd import system as sy
+		from unblockd import web
+		cls.tmp = tempfile.mkdtemp()
+		root = Path(cls.tmp)
+		make_project(root)
+		other = root / "other" / "tickets"
+		write(other / "unblockd.json", json.dumps({"id": "other", "title": "Other"}))
+		for i in range(1, 6):
+			write(other / f"OT-{i}.json", json.dumps({"id": f"OT-{i}", "title": f"other {i}", "status": "todo"}))
+		for n in range(10):  # ten more small boards: a cost per board per listing shows in every route below
+			d = root / f"small{n}" / "tickets"
+			write(d / "unblockd.json", json.dumps({"id": f"small{n}", "title": f"Small {n}"}))
+			write(d / "S-1.json", json.dumps({"id": "S-1", "title": "one", "status": "todo"}))
+		cls.sys = sy.System(str(root / "sys.db"))
+		cls.web, cls.old = web, web.BOARDS
+		web.BOARDS = Boards([str(root)], system=cls.sys)
+		web.BOARDS.set_state("other", "archived")
+		cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
+		threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+	@classmethod
+	def tearDownClass(cls):
+		cls.srv.shutdown()
+		cls.srv.server_close()
+		cls.web.BOARDS = cls.old
+		cls.sys.close()
+		shutil.rmtree(cls.tmp, ignore_errors=True)
+
+	get = PerfTest.get
+
+	def test_filesystem_calls_with_an_archived_board(self):
+		rows = {b["id"]: b["state"] for b in json.loads(self.get("/api/boards"))}
+		self.assertEqual((len(rows), rows["big"], rows["other"], rows["small0"]), (12, "active", "archived", "active"))
+		for path in ARCHIVED_BUDGETS:
+			self.get(path)
+			self.get(path)
+		counter, got = Counter(), {}
+		with ExitStack() as stack:
+			for p in counter.patches():
+				stack.enter_context(p)
+			for path in ARCHIVED_BUDGETS:
+				counter.n = 0
+				self.get(path)
+				got[path] = counter.n
+		if os.environ.get("UNBLOCKD_PERF_PRINT"):
+			print(f"\nfilesystem calls per warm GET, one archived board ({sys.platform}, Python {sys.version.split()[0]}):", file=sys.stderr)
+			for path, n in got.items():
+				print(f"  {n:6}  {path}", file=sys.stderr)
+		for path, (budget, measured) in ARCHIVED_BUDGETS.items():
+			with self.subTest(route=path):
+				self.assertLessEqual(got[path], budget, f"GET {path} (an archived board) made {got[path]} filesystem calls, budget {budget} (measured {measured}).")
+
+
 if __name__ == "__main__":
 	unittest.main()

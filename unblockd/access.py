@@ -52,6 +52,8 @@ ACTIONS: dict[str, dict] = {
 	"tools.write": {"role": "admin"},
 	"overlaps.reset": {"role": "admin"},
 	"members": {"role": "admin"},
+	"board.archive": {"role": "admin", "human_only": True},   # archive / unarchive the board (read-only while archived)
+	"board.delete": {"role": "admin", "human_only": True},    # delete it (restorable for 24 h), restore it
 }
 SERVER_ACTIONS = ("boards.create", "users")  # not per board: a server admin's (boards.create: or everyone, UNBLOCKD_BOARD_CREATORS)
 TRUSTED_NAMES = ("agents.md", "claude.md")

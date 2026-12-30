@@ -16,6 +16,8 @@ What it holds (tables prefixed us_, so it may share a database with boards, whos
   is the board's whole location (a folder path or a database URL + #board, no password); connector set: location is the
   board's key in that connector's database.
 - us_users, us_members, us_keys, us_sessions, us_audit (step 2): local users and their per-board roles (users.py, access.py).
+- us_board_state (step 3): archived and deleted boards ({org, location, board, state archived|deleting|purging, purge_after,
+  changed, changed_by, error, token (step 4)}); no row = active (boards.py "Archive and delete"). token = the purging process's claim.
 
 Registered boards appear in the board list after the boards found by scanning (UNBLOCKD_ROOT, TICKETS_DIR, UNBLOCKD_BOARDS).
 Connections are per thread (sql._Conn: SQLite in WAL mode, or psycopg), like the SQL connector's.
@@ -24,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -66,7 +69,25 @@ STEPS = [
 		target TEXT NOT NULL DEFAULT '', detail TEXT NOT NULL DEFAULT '');
 	INSERT INTO us_meta (k, v) VALUES ('users_version', '0') ON CONFLICT (k) DO NOTHING;
 	""",
+	# Archived and deleted boards (boards.py "Archive and delete"): one row per board that is not active, keyed by the board's
+	# location (ids are slugs that may change), so a scanned board stays hidden after a rescan. purging = one process is moving it.
+	"""
+	CREATE TABLE IF NOT EXISTS us_board_state (org TEXT NOT NULL, location TEXT NOT NULL, board TEXT NOT NULL,
+		state TEXT NOT NULL CHECK (state IN ('archived', 'deleting', 'purging')), purge_after TEXT NOT NULL DEFAULT '',
+		changed TEXT NOT NULL, changed_by TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', PRIMARY KEY (org, location));
+	""",
 ]
+
+
+def _step_4(c) -> None:
+	"""The purging process's claim token on us_board_state (boards.Boards.purge). Added only when missing."""
+	if c.kind == "postgres":
+		c.q("ALTER TABLE us_board_state ADD COLUMN IF NOT EXISTS token TEXT NOT NULL DEFAULT ''")
+	elif "token" not in {r[1] for r in c.q("PRAGMA table_info(us_board_state)")}:
+		c.q("ALTER TABLE us_board_state ADD COLUMN token TEXT NOT NULL DEFAULT ''")
+
+
+STEPS.append(_step_4)
 SCHEMA = len(STEPS)
 
 
@@ -346,6 +367,96 @@ class System:
 				c.q("INSERT INTO us_meta (k, v) VALUES ('users_version', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", (secrets.token_hex(8),))
 		return {"removed": bid, "note": "only the registration: the board's tickets are untouched"}
 
+	# ---------- archived and deleted boards (boards.py "Archive and delete"; times are UTC ISO with a Z, compared as text) ----------
+	def board_states(self, org: str = ORG) -> dict:
+		"""{location: {board, state, purge_after, changed, changed_by, error}} of every board that is not active: ONE query (the
+		board list reads it on every call; the table holds only archived and deleted boards)."""
+		rows = self.c.q("SELECT location, board, state, purge_after, changed, changed_by, error FROM us_board_state WHERE org = ?", (org,))
+		return {loc: {"board": b, "state": s, "purge_after": p, "changed": ch, "changed_by": by, "error": e} for loc, b, s, p, ch, by, e in rows}
+
+	def set_board_state(self, location: str, board: str, state: str, now: str, by: str = "", purge_after: str = "",
+	                    action: str = "", expect: str | None = None, org: str = ORG) -> None:
+		"""Set one board's state (active = its row goes) and write the us_audit line, in one transaction. The row is read FOR
+		UPDATE on Postgres (SQLite: the transaction already holds the write lock), so a purge claim can't commit in between: a
+		board being moved to the trash (purging) is refused, and so is one whose state is no longer `expect` (what the caller
+		saw: active = no row)."""
+		with self._tx() as c:
+			lock = " FOR UPDATE" if c.kind == "postgres" else ""
+			row = c.q(f"SELECT state FROM us_board_state WHERE org = ? AND location = ?{lock}", (org, location))
+			cur = row[0][0] if row else "active"
+			if cur == "purging":
+				raise TicketError(f"board {board} is being moved to the trash right now: try again in a minute")
+			if expect is not None and cur != expect:
+				raise TicketError(f"board {board} is {cur} now (it changed meanwhile): reload and try again")
+			if state == "active":
+				c.q("DELETE FROM us_board_state WHERE org = ? AND location = ? AND state <> 'purging'", (org, location))
+			else:
+				c.q("INSERT INTO us_board_state (org, location, board, state, purge_after, changed, changed_by, error) VALUES (?, ?, ?, ?, ?, ?, ?, '') "
+				    "ON CONFLICT (org, location) DO UPDATE SET board = excluded.board, state = excluded.state, purge_after = excluded.purge_after, "
+				    "changed = excluded.changed, changed_by = excluded.changed_by, error = '' WHERE us_board_state.state <> 'purging'",
+				    (org, location, board, state, purge_after, now, by or ""))
+			if action:
+				c.q("INSERT INTO us_audit (org, at, actor, action, target, detail) VALUES (?, ?, ?, ?, ?, ?)",
+				    (org, _audit_at(now), by or "", action, board, purge_after and f"purge after {purge_after}"))
+
+	def clear_board_state(self, location: str, org: str = ORG) -> None:
+		"""Forget any state of a location: a NEW board made there (create, a re-registration) must not inherit an old row. A
+		board being moved to the trash there right now is refused (its purge would remove the new board's members)."""
+		with self._tx() as c:
+			lock = " FOR UPDATE" if c.kind == "postgres" else ""
+			if c.q(f"SELECT 1 FROM us_board_state WHERE org = ? AND location = ? AND state = 'purging'{lock}", (org, location)):
+				raise TicketError(f"{location} is being moved to the trash right now: try again in a minute")
+			c.q("DELETE FROM us_board_state WHERE org = ? AND location = ? AND state <> 'purging'", (org, location))
+
+	def _count(self, sql: str, args: tuple) -> int:
+		"""Run one UPDATE / DELETE on its own and return how many rows it changed."""
+		c = self.c
+		return c.db.execute(sql.replace("?", "%s") if c.kind == "postgres" else sql, args).rowcount
+
+	def touch_purge(self, location: str, now: str, token: str, org: str = ORG) -> bool:
+		"""The purge holder is still at work (a long export): its claim is not stale. False = the claim is no longer this
+		process's (another one took it over, or the board was restored): the caller must stop and change nothing."""
+		return self._count("UPDATE us_board_state SET changed = ? WHERE org = ? AND location = ? AND state = 'purging' AND token = ?",
+		                   (now, org, location, token)) == 1
+
+	def claim_purge(self, location: str, now: str, due: str, stale: str, token: str, org: str = ORG) -> bool:
+		"""Take one due board for purging: ONE conditional UPDATE (deleting -> purging where purge_after <= due; or a purging row
+		left by a process that died, changed before `stale`), which stores `token`. Only the process whose UPDATE changed the row
+		purges it, and it checks the token is still its own (touch_purge) right before it moves or drops anything."""
+		return self._count("UPDATE us_board_state SET state = 'purging', changed = ?, token = ? WHERE org = ? AND location = ? AND "
+		                   "((state = 'deleting' AND purge_after <= ?) OR (state = 'purging' AND changed <= ?))",
+		                   (now, token, org, location, due, stale)) == 1
+
+	def purge_failed(self, location: str, error: str, token: str, org: str = ORG) -> None:
+		"""Back to deleting (restorable, tried again later), with the error kept for the listing. Only while the claim is ours."""
+		self.c.q("UPDATE us_board_state SET state = 'deleting', error = ? WHERE org = ? AND location = ? AND state = 'purging' AND token = ?",
+		         (error[:500], org, location, token))
+
+	def purge_done(self, location: str, board: str, now: str, token: str, registered: str | None = None, detail: str = "",
+	               keep_members: bool = False, org: str = ORG) -> bool:
+		"""The board is gone from unblockd: its state row, its members (they are kept while archived or deleting) and, for a
+		registered board, its registration, in one transaction with the audit line. Only when the row is still this purge's
+		(token): else nothing changes and the result is False. keep_members = leave the id's members (a row no listing had, whose id a live board has now)."""
+		with self._tx() as c:
+			lock = " FOR UPDATE" if c.kind == "postgres" else ""
+			if not c.q(f"SELECT 1 FROM us_board_state WHERE org = ? AND location = ? AND state = 'purging' AND token = ?{lock}",
+			           (org, location, token)):
+				return False
+			c.q("DELETE FROM us_board_state WHERE org = ? AND location = ?", (org, location))
+			if registered:
+				c.q("DELETE FROM us_boards WHERE org = ? AND id = ?", (org, registered))
+			if not keep_members and c.q("SELECT 1 FROM us_members WHERE org = ? AND board = ?", (org, board)):
+				c.q("DELETE FROM us_members WHERE org = ? AND board = ?", (org, board))
+				c.q("INSERT INTO us_meta (k, v) VALUES ('users_version', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", (secrets.token_hex(8),))
+			c.q("INSERT INTO us_audit (org, at, actor, action, target, detail) VALUES (?, ?, 'server', 'board.purge', ?, ?)",
+			    (org, _audit_at(now), board, detail[:500]))
+		return True
+
+
+def _audit_at(z: str) -> str:
+	"""A ...Z time as us_audit writes its times (users.py: ISO with microseconds and +00:00), so the log sorts as one."""
+	return datetime.fromisoformat(z.replace("Z", "+00:00")).isoformat(timespec="microseconds")
+
 
 class Broken(str):
 	"""A location that can't be opened; opening it raises its message (boards.Boards.open)."""
@@ -392,6 +503,69 @@ def warn_once(msg: str) -> None:
 	if msg not in _WARNED:
 		_WARNED.add(msg)
 		print(f"unblockd: system database: {msg}", file=sys.stderr, flush=True)
+
+
+def peek_states(url: str | None = None, timeout_s: float = 3, org: str = ORG) -> dict | None:
+	"""us_board_state as {location: row}, read WITHOUT the upgrade check (the local CLI asks this on every command: it must never
+	create, upgrade or wait long on the system database). None = no system database file yet; {} = no table yet (nothing
+	archived). Unreachable or unreadable = TicketError "can't read board states ...": the caller refuses writes."""
+	url = normalize(url or env("UNBLOCKD_SYSTEM_DB") or default_url())
+	q = "SELECT location, board, state, purge_after, changed, changed_by, error FROM us_board_state WHERE org = ?"
+	try:
+		if url.startswith("sqlite:///"):
+			import sqlite3  # noqa: PLC0415
+			from urllib.parse import quote, unquote  # noqa: PLC0415
+			f = Path(unquote(url[len("sqlite:///"):]))
+			if not f.exists():
+				return None
+			def read(opts: str):
+				db = sqlite3.connect(f"file:{quote(f.as_posix())}?{opts}", uri=True, timeout=timeout_s)
+				try:
+					return db.execute(q, (org,)).fetchall()
+				finally:
+					db.close()
+			try:
+				try:
+					rows = read("mode=ro")
+				except sqlite3.OperationalError as e:
+					if "no such table" in str(e) or not re.search(r"unable to open|readonly|read-only", str(e)):
+						raise
+					# mode=ro still writes -shm / -wal beside a WAL database: a folder this user can't write. Read the file as it is,
+					# but only when no change waits in its -wal file (immutable would not see it: an archive could read as active).
+					how = ("this user can't open it (its folder must be writable for SQLite to read it safely); give this user write "
+					       "access to that folder, or run the command through the server (UNBLOCKD_URL)")
+					wal = Path(str(f) + "-wal")
+					try:
+						pending = wal.is_file() and wal.stat().st_size > 0
+					except OSError:
+						pending = True
+					if pending:
+						raise TicketError(f"{e}: {how}") from None
+					try:
+						rows = read("mode=ro&immutable=1")
+					except sqlite3.OperationalError as e2:
+						if "no such table" in str(e2):
+							raise
+						raise TicketError(f"{e2}: {how}") from None
+			except sqlite3.OperationalError as e:
+				if "no such table" in str(e):
+					return {}
+				raise
+		else:
+			try:
+				import psycopg  # noqa: PLC0415
+			except ImportError:
+				raise TicketError("the system database is on Postgres, which needs the psycopg package") from None
+			with psycopg.connect(url, autocommit=True, connect_timeout=max(1, int(timeout_s))) as db:
+				try:
+					rows = db.execute(q.replace("?", "%s"), (org,)).fetchall()
+				except psycopg.errors.UndefinedTable:
+					return {}
+	except TicketError as e:
+		raise TicketError(f"can't read board states from the system database {_redact(url)}: {e}") from None
+	except Exception as e:  # noqa: BLE001 - any driver error: unknown state, so writes are refused
+		raise TicketError(f"can't read board states from the system database {_redact(url)}: {type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}") from None
+	return {loc: {"board": b, "state": s, "purge_after": p, "changed": ch, "changed_by": by, "error": e} for loc, b, s, p, ch, by, e in rows}
 
 
 def from_env() -> System:

@@ -185,6 +185,8 @@ class Remote:
 		except (TimeoutError, ConnectionError) as e:  # the server went away mid-reply, or hangs
 			raise self.down(e)
 
+	def board_state(self, bid, state, by=None):  # PATCH /api/boards/<id> (never under /b/<board>)
+		return Remote(self.origin, self.token)._call("PATCH", "/boards/" + urllib.parse.quote(bid, safe=""), {"state": state, **({"by": by} if by else {})})
 	def list(self, **f): return self._call("GET", "/tickets", **{**f, **({"ids": ",".join(f["ids"])} if isinstance(f.get("ids"), (list, tuple)) else {})})
 	def next_ready(self, **f): return self._call("GET", "/next", **f)
 	def roadmap(self): return self._call("GET", "/roadmap")
@@ -317,7 +319,7 @@ def _system(a) -> dict | list:
 	if a.scmd == "add-board":
 		return b.register(a.id, a.location, a.connector, a.title)
 	if a.scmd == "remove-board":
-		return sysdb.remove_board(a.id)
+		return b.unregister(a.id)
 	if a.scmd == "connectors":
 		return sysdb.connectors()
 	if a.scmd == "add-connector":
@@ -326,12 +328,30 @@ def _system(a) -> dict | list:
 		if a.clear == a.password_stdin:
 			raise st.TicketError("pass --password-stdin (and the password on stdin) or --clear")
 		return sysdb.set_password(a.name, None if a.clear else _stdin_password())
+	if a.scmd == "purge":
+		if a.now and not a.yes:
+			raise st.TicketError(f"--now moves {a.now} to the trash at once, with no undo in unblockd: add --yes if you mean it")
+		return b.purge_due(a.now, force=bool(a.now))
 	if a.scmd == "check-bucket":
 		from . import s3  # noqa: PLC0415
 		bk = s3.bucket(a.name)
 		bk.check()
 		return {"connector": a.name, "bucket": bk.bucket, "host": bk.host, "ok": True}
 	return sysdb.remove_connector(a.name)
+
+
+BOARD_STATES = {"archive": "archived", "unarchive": "active", "delete": "deleting", "restore": "active"}
+
+
+def _boards(a) -> dict:
+	"""boards archive | unarchive | delete | restore ID: on the server named by UNBLOCKD_URL (as the key's person), else here,
+	straight on the system database (trusted, like `users`)."""
+	state = BOARD_STATES[a.bcmd]
+	by = a.agent or a.by  # a worker-shaped name (an agent profile's) is refused: a person's action
+	url = os.environ.get("UNBLOCKD_URL")
+	if url:
+		return Remote(url, sy.env("UNBLOCKD_TOKEN")).board_state(a.id, state, by)
+	return bd.from_env().set_state(a.id, state, by=by or "cli")
 
 
 def _users(a) -> dict | list:
@@ -610,6 +630,18 @@ def main(argv: list[str] | None = None) -> int:
 	sp_.add_argument("--clear", action="store_true", help="remove the stored password")
 	ss.add_parser("remove-connector", help="refused while a registered board uses it").add_argument("name")
 	ss.add_parser("check-bucket", help="an s3 connector: does the bucket answer with its keys (HEAD bucket)").add_argument("name")
+	x = ss.add_parser("purge", help="move every deleted board past its 24 h to the trash now (the web and HTTP MCP servers do it every 5 min; for cron)")
+	x.add_argument("--now", metavar="ID", help="this deleted board, without waiting for its 24 h (on the server only; needs --yes)")
+	x.add_argument("--yes", action="store_true", help="confirm --now: no undo in unblockd after it")
+	bp = sub.add_parser("boards", help="archive a board (read-only), delete it (hidden, restorable for 24 h, then moved to the trash) or restore it")
+	bs = bp.add_subparsers(dest="bcmd", required=True)
+	for name, what in (("archive", "read-only: every write refused until unarchived"), ("unarchive", "writable again"),
+	                   ("delete", "hidden now; restore it within 24 h, after that its tickets folder moves to <root>/.unblockd-trash"),
+	                   ("restore", "undo delete (members kept)")):
+		x = bs.add_parser(name, help=what)
+		x.add_argument("id")
+		x.add_argument("--by", help="who does it (recorded in the audit list); a worker's name is refused")
+		x.add_argument("--agent", help="the same as --by")
 	usp = sub.add_parser("users", help="local users who sign in to the web board (the system database; trusted: no sign-in here)")
 	uss = usp.add_subparsers(dest="ucmd", required=True)
 	x = uss.add_parser("add", help="a new user with a one-time password (printed once)")
@@ -672,6 +704,14 @@ def main(argv: list[str] | None = None) -> int:
 		print(json.dumps(out, indent=2, ensure_ascii=False))
 		return 0
 
+	if a.cmd == "boards":  # a board's state in the system database (--dir is not used)
+		try:
+			out = _boards(a)
+		except st.TicketError as e:
+			return _fail(e, as_json)
+		print(json.dumps(out, indent=2, ensure_ascii=False))
+		return 0
+
 	if a.cmd == "system":  # unblockd's own data, not a board (--dir is not used)
 		try:
 			out = _system(a)
@@ -684,6 +724,10 @@ def main(argv: list[str] | None = None) -> int:
 		return _print_usage(a, a.since, as_json)
 	if a.cmd == "migrate":  # needs no board of its own (--dir is not used)
 		try:
+			if (row := bd.state_for(a.dst)) is not None:
+				raise st.TicketError(f"{connectors.describe(a.dst)} is board {row['board']}, which is {row['state']}: "
+				                     f"{'unarchive' if row['state'] == 'archived' else 'restore'} it first (python -m unblockd.cli boards "
+				                     f"{'unarchive' if row['state'] == 'archived' else 'restore'} {row['board']})")
 			out = connectors.migrate(a.src, a.dst, force=a.force)
 		except st.TicketError as e:
 			return _fail(e, as_json)
@@ -696,6 +740,15 @@ def main(argv: list[str] | None = None) -> int:
 			                     "(in a git worktree, the main checkout's). To start a new board, create the folder first.")
 		s = Remote(url, sy.env("UNBLOCKD_TOKEN"), os.environ.get("UNBLOCKD_BOARD")) if url else \
 			st.Store(a.dir, [p for p in os.environ.get("UNBLOCKD_LEGACY", "").split(os.pathsep) if p])
+		if not url:  # archived: read-only; deleted: no board; states unreadable: read-only (CORE-170)
+			try:
+				row = bd.state_for(a.dir)
+			except st.TicketError as e:
+				row, s.archived = None, f"{e}: writes are refused until it can be read"
+			if row is not None and row["state"] != "archived":
+				raise st.TicketError(bd.deleted_msg(row["board"], row["purge_after"]))
+			if row is not None:
+				s.archived = bd.archived_msg(row["board"])
 		ctx = s.context if url else lambda tid: kn.context(s, tid)
 		ses = os.environ.get("UNBLOCKD_SESSION") or None  # CORE-88: the worker session's id; unset = no session check (one command per process)
 		with_ctx = lambda got: {**got, "context": ctx(got["id"])} if "id" in got else got  # no id = {ticket: null, reason, counts}

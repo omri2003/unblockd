@@ -301,9 +301,14 @@ def _summary(t: dict) -> dict:
 
 @tool
 def list_boards() -> list[dict]:
-	"""Every board this server knows: id, title, ticket / open / ready counts."""
+	"""Every board this server knows: id, title, ticket / open / ready counts, state (active, or archived = read-only: every
+	write is refused until an admin unarchives it). A deleted board (state deleting, restorable until purge_after) is listed
+	only to who may restore it (its admins) and can't be used."""
+	who = access.current()
 	seen = _visible()
-	return [r for r in BOARDS.summary() if seen is None or r["id"] in seen]
+	restorer = lambda b: who is None or who.server_admin or who.role_on(b) == "admin"  # noqa: E731
+	return [r for r in BOARDS.summary(deleting=True)
+	        if (restorer(r["id"]) if r.get("state") == "deleting" else seen is None or r["id"] in seen)]
 
 
 @tool
@@ -317,7 +322,7 @@ def create_board(id: str, title: str = "", root: str | None = None) -> dict:
 		return BOARDS.create(id, title, root)
 	if not (who.server_admin or (os.environ.get("UNBLOCKD_BOARD_CREATORS") or "").strip().lower() == "everyone"):
 		raise access.Denied("creating boards needs a server admin; ask one")
-	if not st.NAME_RE.match(id or "") or id in BOARDS.all():
+	if not st.NAME_RE.match(id or "") or id in BOARDS.taken():  # a deleted board's id too: its members are kept for a restore
 		raise st.TicketError(f"can't create board {str(id)[:60]}: pick another id (lowercase a-z, 0-9, - _, max 40)")
 	USERS.set_member(id, who.name, "admin", by=who.name, new=True)  # the creator is its admin: the row first, the folder second
 	try:
@@ -925,6 +930,7 @@ def main():
 	WAIT_MAX = min(st.WAIT_MAX, int(os.environ.get("MCP_WAIT_MAX", "30")))  # one shared server: a waiting claim_next holds one of its threads
 	USERS = us.start(BOARDS)  # sign-in on: personal keys only (stdio stays a trusted local process)
 	st.refuse_open_bind(host, token or ("sign-in" if USERS is not None else ""))
+	bd.start_purger(BOARDS)  # deleted boards past their 24 h, in a thread of its own (never inside a tool call)
 	print(f"unblockd MCP on http://{'localhost' if host in ('0.0.0.0', '127.0.0.1') else host}:{port}/mcp  boards: "
 	      + (", ".join(BOARDS.all()) or "none yet"), flush=True)
 	uvicorn.run(http_app(host, token, USERS), host=host, port=port, log_level="warning")

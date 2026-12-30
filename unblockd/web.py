@@ -1,6 +1,10 @@
 """Board UI + REST API. Stdlib only: `python -m unblockd.web`.
 
-GET    /api/boards                       every board (with sign-in on: yours): id, title, ticket counts, needs (items waiting on a person), role (sign-in on)
+GET    /api/boards                       every board (with sign-in on: yours): id, title, ticket counts, needs (items waiting on a person), role (sign-in on),
+                                         state: active | archived | deleting; deleting rows ({id, title, state, purge_after}) only for who may restore them
+PATCH  /api/boards/<id>                  {"state": "archived" | "active" | "deleting"} -> {id, state, purge_after?, trash? | unregister?} (board.archive /
+                                         board.delete: a board admin or a server admin, never a worker; needs the system database). deleting = hidden
+                                         now, restorable (state active) until purge_after (24 h), then moved to <root>/.unblockd-trash (boards.py)
 POST   /api/boards                       {"id": "my-game", "title": "My game", "root"?}  (needs UNBLOCKD_ROOT; sign-in on: a server admin, or anyone with
                                          UNBLOCKD_BOARD_CREATORS=everyone; the creator becomes the board's admin)
 GET    /api/needs                        every board's tickets that wait on a person (read-only, for the UI's Needs you panel):
@@ -266,7 +270,8 @@ def _needs_body(board: str | None = None, allowed: frozenset | None = None) -> t
 	None = every board; each request kind has its own entry, so one board's body never answers another's request.
 	allowed = the boards the signed-in person may see (None = every board: sign-in off, or a server admin): part of the cache
 	key, so one person's body never answers another's."""
-	boards, key, every = [], [], BOARDS.all()
+	L = BOARDS.listing()
+	boards, key, every = [], [], L["boards"]
 	if allowed is not None:
 		every = {k: v for k, v in every.items() if k in allowed}
 	if board is not None:
@@ -274,6 +279,9 @@ def _needs_body(board: str | None = None, allowed: frozenset | None = None) -> t
 			raise st.NotFound(access.NO_BOARD if allowed is not None else f"no board {board!r}. Boards: {', '.join(every)}")
 		every = {board: every[board]}
 	for bid, path in every.items():
+		if bid in L["archived"]:  # read-only: nothing on it can be answered
+			key.append((bid, "archived"))
+			continue
 		try:
 			s = BOARDS.open(path)
 			part, prs = _inputs(bid, s)
@@ -296,21 +304,28 @@ def _boards_body(actor: access.Actor | None = None) -> tuple[bytes, str]:
 	"""GET /api/boards: Boards.summary's rows plus `needs` (how many items wait on a person, as /api/needs lists them) and, with
 	sign-in on, `role`; only the boards the person may see. Reused while every listed board's Needs-you inputs are unchanged
 	(the overview polls it). Someone who is not a server admin gets no folder paths and a generic error for a broken board."""
-	every = BOARDS.all()
-	reg = set(BOARDS._from_system)
+	L = BOARDS.listing()
+	every, reg, archived, deleting = L["boards"], L["registered"], L["archived"], L["deleting"]
 	plain = actor is not None and not actor.server_admin  # no paths, no error text
-	roles = {b: actor.role_on(b) for b in every if actor.role_on(b)} if actor is not None else None
-	ids = [b for b in every if roles is None or b in roles]
+	roles = {b: actor.role_on(b) for b in L["order"] if actor.role_on(b)} if actor is not None else None
+	# a deleted board: listed only to who may restore it (board.delete: its admins, server admins; sign-in off: everyone)
+	ids = [b for b in L["order"] if (roles is None or b in roles) and (b not in deleting or roles is None or roles[b] == "admin")]
 	rows_in, key = [], []
 	for bid in ids:
+		if bid in deleting:
+			p, row = deleting[bid]
+			key.append((bid, "deleting", row["purge_after"], row.get("error") or ""))
+			rows_in.append((bid, p, "deleting", row))
+			continue
 		p = every[bid]
+		state = "archived" if bid in archived else "active"
 		try:
-			s = BOARDS._open(bid, p)
+			s = BOARDS._open(bid, p, L)
 			part, prs = _inputs(bid, s)
-			key.append(part)
+			key.append(None if part is None else (*part, state))
 			rows_in.append((bid, p, s, prs))
 		except st.TicketError as e:
-			key.append((bid, "broken", str(e)))
+			key.append((bid, "broken", str(e), state))
 			rows_in.append((bid, p, e, None))
 	ck = (tuple(sorted(roles.items())) if roles is not None else None, plain)
 	key = None if None in key else tuple(key)
@@ -322,6 +337,10 @@ def _boards_body(actor: access.Actor | None = None) -> tuple[bytes, str]:
 		extra = {"registered": True} if bid in reg else {}
 		if roles is not None:
 			extra["role"] = roles[bid]
+		if isinstance(s, str):  # "deleting"; prs = its state row
+			rows.append({"id": bid, "title": BOARDS._title(bid, p, L), "state": "deleting", "purge_after": prs["purge_after"], **extra})
+			continue
+		extra["state"] = "archived" if bid in archived else "active"
 		if isinstance(s, st.TicketError):
 			row = {"id": bid, "title": bid, "path": "" if isinstance(p, sy.Broken) else connectors.describe(str(p)), "error": str(s), **extra}
 		else:
@@ -329,7 +348,7 @@ def _boards_body(actor: access.Actor | None = None) -> tuple[bytes, str]:
 				ts = s.list()
 				row = {"id": bid, "title": s.config["title"], "path": connectors.describe(str(p)), "tickets": len(ts),
 				       "open": sum(t["status"] != "done" for t in ts), "ready": sum(t["effective_status"] == "todo" for t in ts),
-				       **extra, "needs": len(s.needs(prs))}
+				       **extra, "needs": 0 if bid in archived else len(s.needs(prs))}  # archived: read-only, nothing to answer
 			except st.TicketError as e:
 				row = {"id": bid, "title": bid, "path": connectors.describe(str(p)), "error": str(e), **extra}
 		if plain:
@@ -704,7 +723,7 @@ class Handler(BaseHTTPRequestHandler):
 		nope = f"can't create board {bid[:60]}: pick another id (lowercase a-z, 0-9, - _, max 40)"
 		if not st.NAME_RE.match(bid):
 			raise st.TicketError(nope if plain else f"bad board id {bid[:60]!r}: lowercase a-z, 0-9, - _ (max 40)")
-		if bid in BOARDS.all():
+		if bid in BOARDS.taken():  # a deleted board's id too: its members are kept for a restore
 			raise st.TicketError(nope if plain else f"board {bid} already exists")
 		USERS.set_member(bid, a.name, "admin", by=a.name, new=True)  # new: rows left by an earlier board of that id go first
 		try:
@@ -718,6 +737,39 @@ class Handler(BaseHTTPRequestHandler):
 				raise st.TicketError(nope) from None
 			raise e
 		return self._send(201, {**out, "role": "admin"})
+
+	def _board_state(self, bid: str, b: dict):
+		"""PATCH /api/boards/<id> {"state"}: archive / unarchive (board.archive), delete / restore (board.delete). A person's action:
+		a worker-shaped `by` (an agent profile's name) is refused. A deleted board is "no such board" to everyone who may not
+		restore it."""
+		bad = set(b) - {"state", "by"}
+		if bad:
+			raise st.TicketError(f"unknown key(s) {', '.join(sorted(bad))}: send state (and by)")
+		state = b.get("state")
+		if state not in bd.STATES:
+			raise st.TicketError(f"state must be one of {', '.join(bd.STATES)}")
+		L = BOARDS.listing()
+		a = self.actor
+		if bid in L["deleting"]:
+			p, cur = L["deleting"][bid][0], "deleting"
+		elif bid in L["boards"]:
+			p, cur = L["boards"][bid], "archived" if bid in L["archived"] else "active"
+		else:
+			raise st.NotFound(access.NO_BOARD if a is not None else f"no board {bid!r}. Boards: {', '.join(L['boards'])}")
+		action = "board.archive" if {cur, state} <= {"active", "archived"} else "board.delete"
+		if a is not None:
+			if cur == "deleting" and a.role_on(bid) != "admin":
+				raise st.NotFound(access.NO_BOARD)  # only who may restore it knows it is there
+			self._check(bid, action)
+		try:
+			store = BOARDS.open(p)
+		except st.TicketError:
+			store = None
+		by = self._who(store, b.get("by")) if store is not None else (a.name if a is not None else str(b.get("by") or "human"))
+		out = BOARDS.set_state(bid, state, str(by))  # refuses a worker-shaped by
+		if a is not None and not a.server_admin:  # no server paths for someone who is not a server admin
+			out = {k: v for k, v in out.items() if k not in ("trash", "note")}
+		return self._send(200, out)
 
 	def _route(self, method: str):
 		"""One request: _dispatch, with the signed-in person (sign-in on) as access.ACTOR while it runs (the Store reads it)."""
@@ -750,7 +802,7 @@ class Handler(BaseHTTPRequestHandler):
 				return self._send(404, {"error": "not found"})
 			if bad := self._write_refused(method, raw_ok=len(parts) >= 4 and parts[-1] == "media" and parts[-3] == "tickets"):
 				return self._send(bad[0], {"error": bad[1]})
-			if parts[1:2] in (["boards"], ["needs"], ["chat"]) and len(parts) > 2:  # /api/needs/x: no such route (never a board route)
+			if parts[1:2] in (["boards"], ["needs"], ["chat"]) and len(parts) > 2 and not (parts[1] == "boards" and len(parts) == 3 and method == "PATCH"):  # /api/needs/x: no such route
 				return self._send(404, {"error": "not found"})
 			board, rest = (parts[2], parts[3:]) if parts[1:2] == ["b"] and len(parts) > 2 else (None, parts[1:])
 			if USERS is None:  # sign-in off: as before; the sign-in routes do not exist
@@ -778,6 +830,8 @@ class Handler(BaseHTTPRequestHandler):
 					self._check(board, self._floor(method, route_of(rest), q))
 					if rest[:1] == ["members"]:
 						return self._members(board, method, rest)
+			if parts[1] == "boards" and len(parts) == 3:  # PATCH: archive / delete / restore (CORE-170)
+				return self._board_state(unquote(parts[2]), self._body())
 			if parts == ["api", "boards"]:
 				if method == "GET":
 					self._checked = True  # only the person's boards
@@ -810,7 +864,12 @@ class Handler(BaseHTTPRequestHandler):
 					except chat.ChatError as e:
 						return self._send(503, {"error": str(e)})
 				return self._send(405, {"error": "method not allowed"})
-			store = BOARDS.get(board)
+			try:
+				store = BOARDS.get(board)
+			except st.NotFound:
+				if self.actor is not None:  # signed in: never name the other boards (a deleted board is "no such board" too)
+					raise st.NotFound(access.NO_BOARD) from None
+				raise
 			if self.actor is not None:
 				key = route_of(rest)
 				floor = self._floor(method, key, q)
@@ -1031,6 +1090,8 @@ def main():
 		print("notifications: webhook on", flush=True)
 	if github.start(BOARDS):
 		print("github: syncing PRs of tickets in review", flush=True)
+	if bd.start_purger(BOARDS):
+		print("purge: deleted boards move to the trash 24 h after their delete (checked now and every 5 min)", flush=True)
 	if branches.start(BOARDS):
 		print("branches: reading unmerged branches from git (UNBLOCKD_GIT=0 turns it off)", flush=True)
 	ThreadingHTTPServer((host, port), Handler).serve_forever()

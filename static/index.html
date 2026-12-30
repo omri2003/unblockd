@@ -986,6 +986,17 @@ body.ov :is(#viewSeg,#needsBadge,#chatBtn,#newBtn,#apanel),body.ov #mbody :is([d
 .ovc.add:hover,.ovc.add:focus-visible{background:var(--surface);border-color:var(--jade);box-shadow:var(--sh1)} .ovc.add.off{cursor:default;color:var(--muted)} .ovc.add.off:hover{background:transparent;border-color:var(--line);box-shadow:none} .ovc.add .plus{font-size:1.6rem;line-height:1} .ovc.add .hint{font-weight:400}
 .ovmsg,.ovfirst{grid-column:1/-1;max-width:560px;display:grid;gap:10px} .ovmsg p,.ovfirst p{margin:0;color:var(--muted)} .ovmsg h2,.ovfirst h2{font-size:1.2rem}
 .ovfirst{background:var(--surface);border:1px solid var(--line);border-radius:var(--rc);box-shadow:var(--sh1);padding:20px 22px}
+/* CORE-170: archive and delete. The card's ⋯ sits above the card-wide open button (.ovo::after); an open menu lifts its card over the next one */
+.ovt .ovf{flex:none;align-self:center;margin:-8px -10px -8px auto;z-index:1} .ovt .role~.ovf{margin-left:2px} .ovt .ovf>summary{min-width:var(--ctl);justify-content:center;padding:0 8px;box-shadow:none;border-color:transparent;background:transparent;color:var(--muted)} .ovt .ovf>summary:hover,.ovt .ovf[open]>summary{background:var(--sunk);color:var(--ink)} /* flat on the card: only the card floats */
+.ovc:has(.ovf[open]){z-index:4} .ovc .ovm{min-width:180px} @media (pointer:coarse){.ovc .ovm button{min-height:44px}}
+.ovsec{grid-column:1/-1;display:flex;align-items:baseline;gap:8px;margin:10px 0 -4px;font-size:.95rem;color:var(--muted)} .ovsec .hint{font-weight:400;font-size:.82rem}
+.ovc.arc{background:var(--sunk);box-shadow:none;min-height:0} .ovc.arc .ovo,.ovc.arc .ovn b{color:var(--muted)} .ovc.arc:has(.ovo):hover{box-shadow:var(--sh1)}
+.ovdel{grid-column:1/-1;list-style:none;margin:0;padding:0;display:grid;border:1px solid var(--line);border-radius:var(--rc)}
+.ovdel li{display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;padding:8px 8px 8px 16px;min-width:0} .ovdel li+li{border-top:1px solid var(--line)}
+.ovdel .dl{flex:1 1 220px;min-width:0;overflow-wrap:anywhere} .ovdel .dl b{font-weight:650} .ovdel .k{font:.78rem var(--mono);color:var(--muted)} .ovdel .hint{font-size:.85rem}
+.bi.dz{color:var(--cinnabar)}
+.arcb{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:0 0 14px;padding:8px 8px 8px 14px;background:var(--sunk);border:1px solid var(--line);border-radius:var(--rc);font-size:.9rem}
+.arcb svg{flex:none;color:var(--muted)} .arcb span{flex:1 1 200px;min-width:0} .arcb .btn{flex:none}
 #bbody .bsep,#ubody .bsep{height:1px;background:var(--line);margin:4px 6px}
 #upanel .sbody{width:min(300px,calc(100vw - 32px));gap:2px;padding:6px} #uSum{gap:8px;padding-inline:8px 12px}
 .av{width:24px;height:24px;border-radius:50%;background:var(--jade-soft);color:var(--jade);display:grid;place-items:center;font:700 .78rem var(--display);font-style:normal;flex:none}
@@ -1020,6 +1031,7 @@ body.no-write :is(#newBtn,.qa,[data-new],.mv,[data-edit],[data-setstatus],[data-
       <div class="seg" id="setMe" data-l="I am" role="group" aria-label="I am" title="Signs your answers, approvals and notes with this name. Only the board's human owners." hidden></div>
       <p class="hint">Saved in this browser only.</p></div></details><button class="btn ghost q" id="kbBtn" type="button" aria-label="Keyboard shortcuts" title="Shortcuts (?)">?</button></div>
   </header>
+  <div class="arcb" id="arcBan" role="status" hidden></div>
   <section class="ovw" id="ovw" hidden aria-labelledby="ovT"><div class="ovh"><h2 id="ovT">Your boards</h2><span class="hint" id="ovSub" aria-live="polite"></span></div><div class="ovg" id="ovGrid"></div></section>
   <div class="bar" id="bar" role="search">
     <div class="qw"><input type="search" id="q" placeholder="Search, an ID, or /regex/" title="Search (/). Words, an ID like BUG-10 (Enter opens it), or a regex like /^CMB-|BUG-10/" data-tip="Search (/). Words, an ID like BUG-10 (Enter opens it), or a regex like /^CMB-|BUG-10/" aria-label="Search tickets" aria-describedby="qn" enterkeyhint="go"><span class="qn" id="qn" aria-live="polite" hidden></span></div>
@@ -2886,7 +2898,7 @@ function cmdClose(run){ $('cmdk').hidden=true; $('cmdScrim').hidden=true; if(!ru
 function cmdList(q){
   const words=q.toLowerCase().split(/\s+/).filter(Boolean),hit=s=>words.every(w=>s.toLowerCase().includes(w)),out=[];
   const bcmds=()=>[...(canCreate()?[{g:'Board',l:'New board…',k:'create add board',run:()=>boardPick('__new')}]:[]),...(!OV&&BOOTED&&ME.users_on&&can('members')?[{g:'Board',l:'Members of this board',k:'members users roles access people',run:()=>boardPick('__members')}]:[])];
-  if(OV){ const o=[...BOARDS.filter(b=>!b.error).map(b=>({g:'Board',l:`Open ${b.title}`,k:'board open switch '+b.id,run:()=>openBoard(b.id)})),...bcmds()]; return words.length?o.filter(c=>hit(c.l+' '+c.k)):o; } // UI-131: the overview: its boards, New board
+  if(OV){ const o=[...LIVE().filter(b=>!b.error).map(b=>({g:'Board',l:`Open ${b.title}`,k:'board open switch '+b.id,run:()=>openBoard(b.id)})),...bcmds()]; return words.length?o.filter(c=>hit(c.l+' '+c.k)):o; } // UI-131: the overview: its boards, New board
   const t=CMD.ctx&&BY.get(CMD.ctx);
   if(t){ for(const [k,n] of COLS) if(k!=='pending'&&k!==t.status) out.push({g:t.id,l:`Move ${t.id} to ${n}`,k:'status '+n,key:KEYS[k],run:()=>moveTo(t.id,k)});
     for(const [v,l] of PLAB) if((v||null)!==(t.priority||null)) out.push({g:t.id,l:`Priority: ${l}`,k:'priority '+(v||'none'),key:[KEYS.prio,v?v.slice(1):'-'],run:()=>setPrio(t.id,v||null)}); }
@@ -2896,7 +2908,7 @@ function cmdList(q){
   if(state.view==='board'&&foldOn()&&foldable().length) out.push({g:'View',l:allFolded(foldable())?'Unfold all epics':'Fold all epics',k:'fold unfold all epics parents parts collapse expand',key:'⇧Z',run:foldAll}); // UI-118
   if(state.view==='board') out.push({g:'View',l:state.layout==='list'?'Show as columns':'Show as list',k:'layout list columns rows table l',key:KEYS.list,run:()=>setBoardLayout(state.layout==='list'?'cols':'list')});
   out.push({g:'Panel',l:'Needs you',k:'questions reviews proposals inbox',key:KEYS.needs,run:openNeeds},...(can('chat')?[{g:'Panel',l:'Ask AI about this board',k:'chat ask question ai claude',key:KEYS.chat,run:()=>openChat()}]:[]));
-  for(const b of BOARDS) if(b.id!==curBoard()) out.push({g:'Board',l:`Switch to ${b.title}`,k:'board '+b.id,run:()=>switchBoard(b.id)});
+  for(const b of LIVE()) if(b.id!==curBoard()) out.push({g:'Board',l:`Switch to ${b.title}`,k:'board '+b.id,run:()=>switchBoard(b.id)});
   out.push(...bcmds());
   const cmds=words.length?out.filter(c=>hit(c.l+' '+c.k)):out.filter(c=>c.g===CMD.ctx||c.g==='Create'||c.g==='View');
   const id=q.trim().toUpperCase(),score=x=>x.id===id?-1:(x.id.startsWith(id)?0:2)+(x.status==='done'?1:0); // the exact id first, then open before done
@@ -4098,7 +4110,11 @@ $('newBtn').addEventListener('click',()=>{openId=null;editForm(null);});
 $('q').addEventListener('input',e=>{setQ(e.target.value);render();});
 $('q').addEventListener('keydown',e=>{ if(e.key!=='Enter'||e.isComposing) return; const t=qId(); if(t){ e.preventDefault(); showTicket(t.id); } }); // UI-11: an exact id + Enter opens it (the search stays, so Esc back shows the same board)
 let BOARDS=[];
-const curBoard=()=>BOARD||BOARDS[0]?.id||'';
+const curBoard=()=>BOARD||LIVE()[0]?.id||'';
+// CORE-170: a board's state from GET /api/boards (active | archived | deleting); deleting boards are listed only to who may restore them
+const bState=b=>BOARDS.find(x=>x.id===b)?.state||'active';
+const LIVE=()=>BOARDS.filter(b=>b.state!=='deleting'); // every list but the overview's Deleted section
+const ARO=new Set(['ticket.edit','board.config','ticket.delete']); // what an archived board refuses
 async function loadBoards(){ // the board menu and the overview read BOARDS; a failed list keeps the last one (BERR says why)
   try{BOARDS=await jf('/api/boards'); BERR='';}catch(er){ BERR=er.message; }
   BLOADED=true;
@@ -4121,16 +4137,19 @@ async function retryBoard(id){
 }
 function paintBoards(){ // the board menu from BOARDS (fetched once per page: a switch only moves aria-current). Always a button (UI-131: with one board it was inert, so New board… was out of reach)
   const cur=OV?'':curBoard(), mem=!OV&&BOOTED&&ME.users_on&&can('members');
-  $('bbody').innerHTML=BOARDS.map(b=>`<button type="button" class="bi" data-bd="${esc(b.id)}" aria-current="${b.id===cur}"${b.error?` aria-describedby="bie-${esc(b.id)}"`:''}><span>${esc(b.title)}${b.error?' <span class="bx">Can’t open</span>':''}</span>${b.error?'':`<span class="hint">${b.open} open, ${b.ready} ready</span>`}</button>`
+  const shown=BOARDS.filter(b=>!b.state||b.state==='active'||b.id===cur&&b.state==='archived'), cb=!OV&&BOOTED&&BOARDS.find(b=>b.id===cur), acts=cb?bActs(cb):[]; // CORE-170: archived boards live in the overview's Archived section (the open one stays listed); deleting ones only there
+  $('bbody').innerHTML=shown.map(b=>`<button type="button" class="bi" data-bd="${esc(b.id)}" aria-current="${b.id===cur}"${b.error?` aria-describedby="bie-${esc(b.id)}"`:''}><span>${esc(b.title)}${b.error?' <span class="bx">Can’t open</span>':''}</span>${b.error?'':`<span class="hint">${b.state==='archived'?'archived, read-only':`${b.open} open, ${b.ready} ready`}</span>`}</button>`
     +(b.error?`<div class="bie" id="bie-${esc(b.id)}"><p class="bnext">${bNext(b.error)}</p><p class="bmsg">${esc(b.error)}</p><button type="button" class="btn ghost sm" data-bretry="${esc(b.id)}">Retry</button></div>`:'')).join('')
-    +(BOARDS.length?'<div class="bsep" role="separator"></div>':'')+'<button type="button" class="bi" data-bd="__all" aria-current="'+OV+'">All boards</button>'
+    +(shown.length?'<div class="bsep" role="separator"></div>':'')+'<button type="button" class="bi" data-bd="__all" aria-current="'+OV+'">All boards</button>'
     +(mem?'<button type="button" class="bi" data-bd="__members">Members…<span class="hint">who can open this board</span></button>':'')
-    +(canCreate()?'<button type="button" class="bi" data-bd="__new">New board…</button>':'');
+    +(canCreate()?'<button type="button" class="bi" data-bd="__new">New board…</button>':'')
+    +(acts.length?'<div class="bsep" role="separator"></div>'+acts.map(([k,l])=>`<button type="button" class="bi${k==='delete'?' dz':''}" data-bact="${k}" data-b="${esc(cur)}">${l}</button>`).join(''):'');
   if(OV) renderOverview();
   return BOARDS;
 }
 $('bbody').addEventListener('click',e=>{
   const r=e.target.closest('[data-bretry]'); if(r){retryBoard(r.dataset.bretry);return;} // the menu stays open
+  const a=e.target.closest('[data-bact]'); if(a){ $('bpanel').open=false; boardAct(a.dataset.bact,a.dataset.b); return; }
   const v=e.target.closest('[data-bd]')?.dataset.bd; if(!v)return;
   $('bpanel').open=false;
   boardPick(v);
@@ -4216,18 +4235,19 @@ addEventListener('popstate',()=>{ // Back / Forward between boards switched in t
 // ---------- UI-131: sign-in, the board overview, the account menu, Users / Members / keys ----------
 // GET /api/me decides: sign-in off (or an older server: 404) = the app as before, plus the overview and the always-open board menu.
 // Sign-in on: no session = the sign-in screen; must_change = choose a password first; then the overview (or the ?board= the link named).
-const ROLES=['viewer','member','admin'], UACT={'ticket.edit':'member',chat:'member','board.config':'admin','ticket.delete':'admin',members:'admin'}; // the actions the UI hides controls for, with the lowest role that may
+const ROLES=['viewer','member','admin'], UACT={'ticket.edit':'member',chat:'member','board.config':'admin','ticket.delete':'admin',members:'admin','board.archive':'admin','board.delete':'admin'}; // the actions the UI hides controls for, with the lowest role that may
 const canCreate=()=>ME.can_create_boards??!ME.users_on; // an older server sends no can_create_boards: sign-in off = it may
 const noFolder=()=>ME.create_boards_off==='no_folder'; // allowed, but the server has no UNBLOCKD_ROOT: say how to turn New board on
 const NOFOLDER='This server has no folder for new boards. Restart it with <code>UNBLOCKD_ROOT</code> set to a folder: each new board goes in <code>&lt;folder&gt;/&lt;id&gt;/tickets</code>.';
 const myRole=b=>!ME.users_on?'':ME.boards?.[b]?.role||(ME.server_admin?'admin':'');
 function can(a,b=curBoard()){ // the actor's `can` list for that board (GET /api/me); a list naming none of UACT = read the role instead
+  if(ARO.has(a)&&bState(b)==='archived') return false; // CORE-170: an archived board is read-only for everyone (the server refuses its writes)
   if(!ME.users_on||ME.server_admin) return true;
   const x=ME.boards?.[b]; if(!x) return false;
   const l=Array.isArray(x.can)?x.can:[];
   return l.some(n=>n in UACT)?l.includes(a):ROLES.indexOf(x.role)>=ROLES.indexOf(UACT[a]||'admin');
 }
-function applyCan(){ const c=document.body.classList; c.toggle('no-write',!can('ticket.edit')); c.toggle('no-chat',!can('chat')); c.toggle('no-admin',!can('board.config')); } // CSS hides the controls (no dead buttons); a 403 still toasts
+function applyCan(){ const c=document.body.classList; c.toggle('no-write',!can('ticket.edit')); c.toggle('no-chat',!can('chat')); c.toggle('no-admin',!can('board.config')); paintArc(); } // CSS hides the controls (no dead buttons); a 403 still toasts
 async function loadMe(){
   let r,j; try{ r=await fetch('/api/me',{cache:'no-store'}); j=await r.json().catch(()=>({})); }catch{ return {users_on:false}; }
   if(r.status===401&&j.code==='signin') return {users_on:true,user:null};
@@ -4244,10 +4264,10 @@ async function startApp(after){ // after: straight from the sign-in or new-passw
   if(u.has('board')) return bootBoard();
   await loadBoards();
   if(!u.has('boards')&&(K.some(k=>u.has(k))||location.hash.length>1)){ // an old link with view params or #ID: the remembered (else the first) board, as before
-    if(BOARD&&!BOARDS.some(b=>b.id===BOARD)){ BOARD=''; API='/api'; } if(!BOARD&&BOARDS[0]) BOARD=BOARDS[0].id; // API '/api' = the first board too
+    if(BOARD&&!LIVE().some(b=>b.id===BOARD)){ BOARD=''; API='/api'; } if(!BOARD&&LIVE()[0]) BOARD=LIVE()[0].id; // API '/api' = the first board too
     if(BOARD){ history.replaceState(null,'','?'+new URLSearchParams([['board',BOARD],...u])+location.hash); chatLoad(); } // every board page names its board: a reload stays on it (urlWrite drops default view params)
     return bootBoard(true); }
-  if(u.has('boards')||after||BOARDS.length!==1){ OV0=!u.has('boards'); showOverview(false); return; }
+  if(u.has('boards')||after||LIVE().length!==1){ OV0=!u.has('boards'); showOverview(false); return; }
   bootBoard(true); // one board: straight in, as before
 }
 function bootBoard(haveBoards){ // the page-load sequence of one board (BOARD / API)
@@ -4277,16 +4297,19 @@ function showOverview(push=true){
 function hideOverview(){
   OV=false; document.body.classList.remove('ov'); $('ovw').hidden=true;
   if(BOOTED){ $('appTitle').textContent=CFG.title; document.title=CFG.title+' · unblockd'; }
-  paintBoards();
+  paintBoards(); applyCan(); // the board may have been archived or unarchived from the overview
 }
 let OVSIG=''; // the overview's last html: a poll that changed nothing touches nothing (the create form keeps what was typed)
+let OVDUE=false; // a poll that came while a card's ⋯ menu was open: rendered when it closes (a re-render would shut the menu)
 function renderOverview(){
-  const n=BOARDS.length, who=ME.users_on&&ME.user?` · signed in as ${ME.display||ME.user}`:'';
-  $('ovSub').textContent=BLOADED&&n?`${n} board${n===1?'':'s'}${who}`:who.slice(3);
+  if($('ovGrid').querySelector('.ovf[open]')){ OVDUE=true; return; } OVDUE=false;
+  const n=BOARDS.length, nl=LIVE().length, who=ME.users_on&&ME.user?` · signed in as ${ME.display||ME.user}`:'';
+  $('ovSub').textContent=BLOADED&&nl?`${nl} board${nl===1?'':'s'}${who}`:who.slice(3);
   const card=b=>{ const r=myRole(b.id)||b.role||'', rc=ME.users_on&&r?`<span class="role ${esc(r)}" title="Your role on this board">${esc(r[0].toUpperCase()+r.slice(1))}</span>`:'';
-    if(b.error) return `<div class="ovc bad"><div class="ovt"><b>${esc(b.title)}</b><span class="k">${esc(b.id)}</span>${rc}</div><p><span class="bx">Can’t open</span> ${bNext(b.error)}</p><p class="bmsg">${esc(b.error)}</p><div><button type="button" class="btn ghost sm" data-bretry="${esc(b.id)}">Retry</button></div></div>`;
+    const ac=bActs(b), mn=ac.length?`<details class="ovf"><summary class="btn ghost" aria-label="Board actions: ${esc(b.title)}" title="Archive or delete">⋯</summary><div class="ovm">${ac.map(([k,l])=>`<button type="button"${k==='delete'?' class="dz"':''} data-bact="${k}" data-b="${esc(b.id)}">${l}</button>`).join('')}</div></details>`:'';
+    if(b.error) return `<div class="ovc bad"><div class="ovt"><b>${esc(b.title)}</b><span class="k">${esc(b.id)}</span>${rc}${mn}</div><p><span class="bx">Can’t open</span> ${bNext(b.error)}</p><p class="bmsg">${esc(b.error)}</p><div><button type="button" class="btn ghost sm" data-bretry="${esc(b.id)}">Retry</button></div></div>`;
     const nd=b.needs;
-    return `<div class="ovc${BOOTED&&b.id===curBoard()?' cur':''}"><div class="ovt"><button type="button" class="ovo" data-bd="${esc(b.id)}" aria-describedby="ovn-${esc(b.id)}">${esc(b.title)}</button><span class="k">${esc(b.id)}</span>${rc}</div>
+    return `<div class="ovc${b.state==='archived'?' arc':''}${BOOTED&&b.id===curBoard()?' cur':''}"><div class="ovt"><button type="button" class="ovo" data-bd="${esc(b.id)}" aria-describedby="ovn-${esc(b.id)}">${esc(b.title)}</button><span class="k">${esc(b.id)}</span>${rc}${mn}</div>
       <div class="ovn" id="ovn-${esc(b.id)}"><span><b>${b.open??0}</b>open</span><span><b>${b.ready??0}</b>ready</span>${nd!=null?`<span${nd?' class="nd"':''}><b>${nd}</b>need${nd===1?'s':''} you</span>`:''}</div></div>`; };
   let h;
   if(!BLOADED) h=ldHtml('Loading boards',3);
@@ -4294,17 +4317,74 @@ function renderOverview(){
   else if(!n) h=canCreate()?`<div class="ovfirst"><h2>Create your first board</h2><p>A board is a folder of tickets: one JSON file per ticket, next to the code it describes. ${BFNOTE}</p>${boardFormHtml()}</div>`
     :noFolder()?`<div class="ovmsg"><h2>No boards yet</h2><p>${NOFOLDER}</p></div>`
     :`<div class="ovmsg"><h2>No boards for you yet</h2><p>${ME.users_on?'You are not a member of any board. Ask a board’s admin to add you, or a server admin to create a board.':'This server has no boards. Set UNBLOCKD_ROOT to a folder of projects and restart it.'}</p></div>`;
-  else h=BOARDS.map(card).join('')+(canCreate()?`<button type="button" class="ovc add" data-bd="__new"><span class="plus" aria-hidden="true">+</span>New board<span class="hint">a folder of tickets on this server</span></button>`:noFolder()?`<div class="ovc add off" role="note">New board<span class="hint">${NOFOLDER}</span></div>`:'');
+  else h=BOARDS.filter(b=>!b.state||b.state==='active').map(card).join('')+(canCreate()?`<button type="button" class="ovc add" data-bd="__new"><span class="plus" aria-hidden="true">+</span>New board<span class="hint">a folder of tickets on this server</span></button>`:noFolder()?`<div class="ovc add off" role="note">New board<span class="hint">${NOFOLDER}</span></div>`:'')+ovRest(card);
   if(h===OVSIG) return; OVSIG=h;
-  const el=$('ovGrid'), f=document.activeElement, fk=el.contains(f)?(f.dataset.bd||f.dataset.bretry||f.id):null;
+  const el=$('ovGrid'), f=document.activeElement, fk=el.contains(f)?(f.dataset.bd||f.dataset.bretry||f.dataset.brestore||f.id):null;
   el.innerHTML=h;
-  if(fk) (el.querySelector(`[data-bd="${CSS.escape(fk)}"],[data-bretry="${CSS.escape(fk)}"]`)||$(fk))?.focus(); // a poll keeps the focus where it was
+  if(fk) (el.querySelector(`[data-bd="${CSS.escape(fk)}"],[data-bretry="${CSS.escape(fk)}"],[data-brestore="${CSS.escape(fk)}"]`)||$(fk))?.focus(); // a poll keeps the focus where it was
 }
 $('ovGrid').addEventListener('click',e=>{
   const r=e.target.closest('[data-bretry]'); if(r){ retryBoard(r.dataset.bretry); return; }
+  const a=e.target.closest('[data-bact]'); if(a){ closeMenus(); boardAct(a.dataset.bact,a.dataset.b); return; }
+  const rs=e.target.closest('[data-brestore]'); if(rs){ boardAct('restore',rs.dataset.brestore,rs); return; }
   if(e.target.closest('[data-ovretry]')){ loadBoards(); return; }
   const v=e.target.closest('[data-bd]')?.dataset.bd; if(v) boardPick(v);
 });
+// ---------- CORE-170: archive (read-only, any time back), delete (hidden at once, 24 h to restore), restore ----------
+// PATCH /api/boards/<id> {state: archived | active | deleting} -> {id, state, purge_after?}. board.archive / board.delete: board admins.
+const untilTxt=v=>{ const d=new Date(v); return isNaN(d)?'':d.toLocaleDateString([],{weekday:'short'})+' '+hm(d); }; // "Tue 23:40" in the viewer's time; a fixed time, so an idle poll changes nothing
+const bTitle=id=>BOARDS.find(b=>b.id===id)?.title||(id===BOARD&&BOOTED?CFG.title:'')||id;
+const bActs=b=>{ const st=b.state||'active', o=[]; if(st==='deleting') return o; // the board menu's and a card's ⋯ items, for who may
+  if(can('board.archive',b.id)) o.push(st==='archived'?['unarchive','Unarchive board']:['archive','Archive board…']);
+  if(can('board.delete',b.id)) o.push(['delete','Delete board…']);
+  return o; };
+const delNote=b=>/^[a-z][a-z0-9+.-]*:\/\//i.test(b?.path||'')?'after that it is exported to the server’s trash folder and its tickets leave the database.' // what the purge does: a database board is exported first
+  :b?.registered?'after that it leaves unblockd: its tickets folder moves to <code>.unblockd-trash</code> on the server, or stays where it is when it sits outside the server’s project folder.'
+  :'after that its tickets folder moves to <code>.unblockd-trash</code> on the server.';
+const ARCI='<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.75" y="2.5" width="12.5" height="3.5" rx="1"/><path d="M3 6v6.5a1 1 0 001 1h8a1 1 0 001-1V6M6.5 8.75h3"/></svg>';
+function ovRest(card){ // below the active cards: Archived (muted cards that still open, read-only) and Deleted (restore until), each only when it has boards
+  const arc=BOARDS.filter(b=>b.state==='archived'), del=BOARDS.filter(b=>b.state==='deleting');
+  return (arc.length?`<h3 class="ovsec">Archived <span class="hint">read-only</span></h3>${arc.map(card).join('')}`:'')
+    +(del.length?`<h3 class="ovsec">Deleted <span class="hint">hidden; restore within 24 hours</span></h3><ul class="ovdel" aria-label="Deleted boards">${del.map(b=>`<li><span class="dl"><b>${esc(b.title)}</b> <span class="k">${esc(b.id)}</span><span class="hint" title="${esc(b.purge_after?new Date(b.purge_after).toLocaleString():'')}"> · restore until ${esc(untilTxt(b.purge_after))}</span></span><button type="button" class="btn ghost" data-brestore="${esc(b.id)}">Restore</button></li>`).join('')}</ul>`:'');
+}
+const ovFocus=sel=>{ if(OV) $('ovGrid').querySelector(sel)?.focus(); };
+function boardAct(k,id,btn){ // archive / delete ask first in the drawer (like New board); unarchive and restore act at once
+  if(k==='unarchive'||k==='restore') return flipBoard(id,'active',btn);
+  const del=k==='delete';
+  openId=null; editing=true;
+  openDrawer(`<div class="dhead"><h2 id="dTitle" style="margin:0">${del?'Delete':'Archive'} ${esc(bTitle(id))}?</h2><span class="sp"><button type="button" class="btn ghost" data-close>Cancel</button></span></div>
+    <p class="scrnote">${del?`Hidden now for everyone, agents too. Restore it until <b>${esc(untilTxt(Date.now()+864e5))}</b>; ${delNote(BOARDS.find(b=>b.id===id))}`:'Read-only and moved to Archived; unarchive any time. Agents can’t claim or change its tickets meanwhile; nothing on disk changes.'}</p>
+    <div class="formrow"><button type="button" class="btn${del?' danger':''}" data-bgo="${k}" data-b="${esc(id)}">${del?'Delete board':'Archive board'}</button><span class="msg" id="bgMsg" role="status"></span></div>`); // focus starts on Cancel
+}
+async function boardGo(b){
+  const k=b.dataset.bgo, id=b.dataset.b, t=bTitle(id), m=$('bgMsg'), del=k==='delete';
+  b.disabled=true; m.className='msg'; m.textContent=del?'Deleting…':'Archiving…';
+  let j; try{ j=await jf('/api/boards/'+encodeURIComponent(id),'PATCH',{state:del?'deleting':'archived'}); }
+  catch(er){ b.disabled=false; m.className='msg err'; m.textContent=er.message; return; } // a refusal (env-listed board, no system database, a role) shows here, in the server's words
+  closeDrawer(); await loadBoards(); applyCan();
+  if(del){ if(!OV&&id===curBoard()){ history.replaceState(null,'','?boards=all'); showOverview(false); } // its page is gone: Back must not land on it
+    toast(`Deleted ${t}: restore until ${untilTxt(j?.purge_after||Date.now()+864e5)}`,{undo:()=>flipBoard(id,'active')}); ovFocus(`[data-brestore="${CSS.escape(id)}"]`); }
+  else{ toast(`Archived ${t}: read-only until you unarchive it`,{undo:()=>flipBoard(id,'active')}); ovFocus(`.ovo[data-bd="${CSS.escape(id)}"]`); }
+}
+async function flipBoard(id,state,b){ // unarchive, restore, and every Undo: one PATCH, then the fresh list
+  const t=bTitle(id), was=bState(id); if(b) b.disabled=true;
+  try{ await jf('/api/boards/'+encodeURIComponent(id),'PATCH',{state}); }
+  catch(er){ if(b?.isConnected) b.disabled=false; toast(er.message,{err:1}); return; }
+  await loadBoards(); applyCan();
+  if(state==='archived') toast(`Archived ${t}: read-only until you unarchive it`,{undo:()=>flipBoard(id,'active')});
+  else if(was==='deleting') toast(`Restored ${t}`);
+  else toast(`Unarchived ${t}: it takes changes again`,{undo:()=>flipBoard(id,'archived')});
+  ovFocus(`.ovo[data-bd="${CSS.escape(id)}"]`);
+}
+function paintArc(){ // inside an archived board: one line under the header; applyCan has hidden every write control as for a viewer
+  const el=$('arcBan'), id=curBoard(), on=BOOTED&&!OV&&bState(id)==='archived';
+  if(!on){ el.hidden=true; return; }
+  const h=`${ARCI}<span><b>Archived:</b> read-only. Its tickets can’t be changed or claimed until it is unarchived.</span>${can('board.archive')?`<button type="button" class="btn ghost" data-bact="unarchive" data-b="${esc(id)}">Unarchive</button>`:''}`;
+  if(el.innerHTML!==h) el.innerHTML=h; el.hidden=false;
+}
+$('arcBan').addEventListener('click',e=>{ const a=e.target.closest('[data-bact]'); if(a) boardAct(a.dataset.bact,a.dataset.b,a); });
+$('drawer').addEventListener('click',e=>{ const b=e.target.closest('[data-bgo]'); if(b&&!b.disabled) boardGo(b); });
+document.addEventListener('toggle',e=>{ if(OVDUE&&e.target.matches?.('#ovGrid .ovf')&&!e.target.open) renderOverview(); },true); // the poll that waited for the ⋯ menu
 $('logo').addEventListener('click',e=>{ if(e.button||e.ctrlKey||e.metaKey||e.shiftKey) return; e.preventDefault(); if(!GATED&&!OV) showOverview(); }); // a real link: a middle click opens the overview in a new tab
 // The sign-in, new-password and "users unavailable" screens: they cover the app (body.gated) and run before any board loads
 function gate(kind,msg){
@@ -4506,7 +4586,7 @@ const chatLoad=()=>{CH.log=store.get(chatKey(),[]);};
 const chatSave=()=>store.set(chatKey(),CH.log.slice(-40));
 function chatHtml(text){ // the one renderer, plus cross-board refs as links; same-board #IDs are linked by md() itself
   return bodyHtml(text,{none:'',pre:(t,put)=>t.replace(/(^|[^\w/#])#([a-z0-9][a-z0-9_-]*)\/([A-Z0-9]+-\d+[a-z]?)\b/g,(m,a,b,id)=>b===curBoard()?`${a}${id}`:a+put(`<a class="ref" href="?board=${encodeURIComponent(b)}#${encodeURIComponent(id)}">${esc(b)}/${esc(id)}</a>`))
-    .replace(/(^|[^\w@])@([a-z0-9][a-z0-9_-]*)\b/g,(m,a,b)=>BOARDS.some(o=>o.id===b)?a+put(`<a class="ref bref" href="?board=${encodeURIComponent(b)}">@${esc(b)}</a>`):m)
+    .replace(/(^|[^\w@])@([a-z0-9][a-z0-9_-]*)\b/g,(m,a,b)=>LIVE().some(o=>o.id===b)?a+put(`<a class="ref bref" href="?board=${encodeURIComponent(b)}">@${esc(b)}</a>`):m)
     .replace(/(^|[^\w/])#([A-Z0-9]+-\d+[a-z]?)\b/g,'$1$2')}); // "#BUG-10" -> "BUG-10", which md() links
 }
 function renderChat(){
@@ -4580,7 +4660,7 @@ async function updateAc(){
   if(!m){hideAc();return;}
   const [,,sym,bpart,word]=m,start=pos-(m[0].length-m[1].length);let items=[];
   const w=word.toLowerCase();
-  if(sym==='@'){items=BOARDS.filter(o=>o.id.includes(w)).map(o=>({ins:'@'+o.id,id:'@'+o.id,lt:o.title}));}
+  if(sym==='@'){items=LIVE().filter(o=>o.id.includes(w)).map(o=>({ins:'@'+o.id,id:'@'+o.id,lt:o.title}));}
   else{const b=bpart?bpart.slice(0,-1):null;const list=b?await otherTickets(b):T;
     const rank=t=>{const id=t.id.toLowerCase();return (id.startsWith(w)?0:id.includes(w)?1:2)*2+(t.status==='done');};
     items=list.filter(t=>t.id.toLowerCase().includes(w)||t.title.toLowerCase().includes(w))
