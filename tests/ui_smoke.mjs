@@ -51,6 +51,34 @@ const watchErrors = (page, errs, skip) => {
 		errs.push('console.error: ' + t);
 	});
 };
+// Upper limit of one wait, not a delay: a healthy step returns at once. A busy machine once needed more than the 5 s this used to be (UI-128)
+const WAIT = 20000;
+// page.waitForFunction takes a promise as "true" and never waits for it (even a promise of false), so a condition that must ask the
+// server is polled from here (UI-128; tests/test_smoke_waits.py refuses fetch / async inside waitForFunction)
+const until = async (page, what, fn, arg) => {
+	for (const end = Date.now() + WAIT; !(await page.evaluate(fn, arg));) { if (Date.now() > end) throw new Error(`waited ${WAIT / 1000} s for: ${what}`); await new Promise((r) => setTimeout(r, 50)); }
+};
+// UI-128: a toast lives 4 s; checks between it and the click on its Undo can take longer. The page remembers each toast's button, so undo()
+// clicks it for real while it shows and calls the same button once it is gone. text = the toast's own words (never "the newest one")
+const rememberUndo = () => document.addEventListener('DOMContentLoaded', () => {
+	window.__undo = []; const box = document.getElementById('toasts'); if (!box) return;
+	new MutationObserver((ms) => { for (const m of ms) for (const el of m.addedNodes) { const b = el.querySelector?.('button'); if (b) window.__undo.push({ text: el.textContent, b }); } }).observe(box, { childList: true });
+});
+const undo = async (page, text) => {
+	await page.waitForFunction((t) => window.__undo.some((u) => u.text.includes(t)), text);
+	const b = await page.evaluateHandle((t) => { const i = window.__undo.findLastIndex((u) => u.text.includes(t)); return window.__undo.splice(i, 1)[0].b; }, text);
+	if (await b.evaluate((x) => x.isConnected) && await b.click({ timeout: 1000 }).then(() => true, () => false)) return;
+	await b.evaluate((x) => x.click());
+};
+// focus an element and press a key: a poll's redraw between the two drops the focus and the key goes nowhere, so press again until done(arg)
+// is true in the page. Only for a key whose effect shows at once (z) or that does nothing the second time (a status)
+const pressOn = async (page, sel, key, done, arg) => {
+	for (const end = Date.now() + WAIT; ;) {
+		await page.focus(sel); await page.keyboard.press(key);
+		if (await page.waitForFunction(done, arg, { timeout: 2000 }).then(() => true, () => false)) return;
+		if (Date.now() > end) throw new Error(`${key} on ${sel} did nothing`);
+	}
+};
 const t0 = Date.now();
 let server, browser, lastPage;
 const die = async (msg) => { console.error('UI SMOKE FAIL: ' + msg); if (process.env.DEBUG && lastPage) { console.error(JSON.stringify(lastPage.viewportSize())); await lastPage.screenshot({ path: process.env.DEBUG + '/fail.png' }).catch(() => {}); } if (process.env.DEBUG && lastPage) console.error(await lastPage.evaluate(() => 'TOASTS: ' + document.getElementById('toasts').innerText + '\nPANEL: ' + document.getElementById('npanel').innerText.slice(0, 600)).catch(() => '')); await cleanup(); process.exit(1); };
@@ -130,18 +158,19 @@ try {
 
 	// 3+4. every viewport x theme
 	browser = await PW[ENGINE].launch(ENGINE === 'chromium' && process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}); // PW_CHANNEL=chrome: an installed Chrome instead of Playwright's own build
+	{ const nc = browser.newContext.bind(browser); browser.newContext = async (o) => { const c = await nc(o); await c.addInitScript(rememberUndo); return c; }; }
 	if (ENGINE === 'firefox') { const nc = browser.newContext.bind(browser); browser.newContext = ({ isMobile, ...o } = {}) => nc(o); } // Firefox has no isMobile: touch (hasTouch) stays
 	for (const [w, h] of [[1400, 900], [390, 844]]) for (const theme of ['light', 'dark']) {
 		const tag = `${w}px/${theme}`;
 		const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme });
 		await ctx.addInitScript((t) => { try { localStorage.setItem('theme', JSON.stringify(t)); } catch {} }, theme);
 		const page = await ctx.newPage();
-		page.setDefaultTimeout(5000); lastPage = page;
+		page.setDefaultTimeout(WAIT); lastPage = page;
 		const errs = [];
 		const ok = (c, msg) => { if (!c) throw new Error(msg + (errs.length ? '\n  browser errors so far:\n  ' + errs.join('\n  ') : '')); };
 		watchErrors(page, errs);
 		const pill = async (sel) => { if (w <= 600 && await page.evaluate(() => document.getElementById('fpanel').open)) await page.click('#fpanel > summary'); await page.click(sel); }; // UI-12: on a phone the pills have their own row, which the open Filters panel covers by design (UI-25)
-		const visible = async (sel, what) => ok(await page.locator(sel).first().waitFor({ timeout: 3000 }).then(() => true, () => false), `[${tag}] ${what} (${sel}) not visible`);
+		const visible = async (sel, what) => ok(await page.locator(sel).first().waitFor().then(() => true, () => false), `[${tag}] ${what} (${sel}) not visible`);
 		const noOverflow = async (view) => { // panels animate in, so give it a moment to settle
 			await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth, null, { timeout: 1500 }).catch(() => {});
 			const sw = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
@@ -279,7 +308,7 @@ try {
 			// a component change refetches the architecture (Component filter) and Needs you, git stays on its own poll.
 			// Waits for the real 4 s poll (refresh() fires visibilitychange, which asks for needs itself); a 15 s poll in the window asks for needs AND git, so needs is counted beyond git
 			const hits = { needs: 0, git: 0, architecture: 0 }; const onReq = (r) => { const m = /\/api\/(?:b\/[^/]+\/)?(needs|git|architecture)(\?|$)/.exec(r.url()); if (m) hits[m[1]]++; }; page.on('request', onReq);
-			const poll = async () => { await page.waitForResponse((r) => /\/api\/tickets$/.test(r.url()) && r.status() === 200, { timeout: 8000 }); await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50)))); };
+			const poll = async () => { await page.waitForResponse((r) => /\/api\/tickets$/.test(r.url()) && r.status() === 200, { timeout: WAIT }); await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50)))); };
 			const mine = (await page.evaluate(() => fetch('/api/tickets').then((r) => r.json()))).find((t) => t.claim?.agent === 'backend-1');
 			await new Promise((r) => setTimeout(r, 1100)); // the stamp has 1 s resolution
 			const hb = JSON.parse(cli('heartbeat', mine.id, '--agent', 'backend-1').toString()).claim.heartbeat_at;
@@ -287,7 +316,7 @@ try {
 			await page.waitForFunction(([i, h]) => document.querySelector(`#board .card[data-open="${i}"] time[data-hb]`)?.dataset.hb === h, [mine.id, hb]);
 			ok(!hits.architecture && hits.needs === hits.git, `[${tag}] a heartbeat-only change refetched ${JSON.stringify(hits)}`);
 			const comp = (await page.evaluate(() => fetch('/api/architecture').then((r) => r.json()))).components[0].key; hits.architecture = 0;
-			const arch = page.waitForResponse((r) => /\/api\/architecture$/.test(r.url()), { timeout: 8000 });
+			const arch = page.waitForResponse((r) => /\/api\/architecture$/.test(r.url()), { timeout: WAIT });
 			cli('update', mine.id, '--component', comp, '--agent', 'backend-1');
 			await poll(); await arch;
 			ok(hits.architecture >= 1 && hits.needs > hits.git, `[${tag}] a component change should refetch architecture + needs, not git: ${JSON.stringify(hits)}`);
@@ -323,14 +352,13 @@ try {
 			const rt = ts.find((t) => t.status === 'todo' && t.effective_status === 'todo' && !t.claim && !t.proposed_by), id = rt.id, card = `#board .card[data-open="${id}"]`;
 			const st = () => page.evaluate((i) => fetch('/api/tickets/' + i).then((r) => r.json()), id);
 			if (w > 600) { // a phone shows one column: the moved card leaves the tab (the drawer part below covers 390 px)
-				await page.focus(card); await page.keyboard.press('2');
-				await page.waitForFunction((i) => document.querySelector(`#board [data-col="doing"] .card[data-open="${i}"]`), id);
+				await pressOn(page, card, '2', (i) => document.querySelector(`#board [data-col="doing"] .card[data-open="${i}"]`), id);
 				ok(await page.evaluate((i) => document.activeElement?.dataset.open === i, id), `[${tag}] UI-7: 2 moved the card to In progress and kept it focused`);
 				await page.keyboard.press('1'); await page.waitForFunction((i) => document.querySelector(`#board [data-col="todo"] .card[data-open="${i}"]`), id);
 			}
 			if (rt.owner === 'Me') { await page.evaluate((i) => fetch('/api/tickets/' + i, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ owner: 'Claude' }) }), id); rt.owner = 'Claude'; await refresh(); }
-			await page.focus(card); await page.keyboard.press('o'); await page.waitForFunction((i) => fetch('/api/tickets/' + i).then((r) => r.json()).then((t) => t.owner === 'Me'), id);
-			await page.click('#toasts button:has-text("Undo")'); await page.waitForFunction(([i, o]) => fetch('/api/tickets/' + i).then((r) => r.json()).then((t) => t.owner === o), [id, rt.owner]);
+			await page.focus(card); await page.keyboard.press('o'); await until(page, 'o makes me the owner', (i) => fetch('/api/tickets/' + i).then((r) => r.json()).then((t) => t.owner === 'Me'), id);
+			await undo(page, `${id} assigned to Me`); await until(page, 'Undo gives the owner back', ([i, o]) => fetch('/api/tickets/' + i).then((r) => r.json()).then((t) => t.owner === o), [id, rt.owner]);
 			for (let i = 0; i < 3; i++) { // Undo's refresh may redraw the card between focus and key: the key then goes nowhere, so focus again
 				await page.focus(card); await page.keyboard.press('e');
 				if (await page.locator('#editForm #f-title').first().waitFor({ timeout: 1500 }).then(() => true, () => false)) break;
@@ -372,8 +400,7 @@ try {
 			await page.fill('#q', ''); await page.waitForFunction((c) => !document.querySelector(c), part(parts[9]));
 			await page.reload(); if (tab) await page.click('#tabs [data-tab="todo"]'); await page.waitForSelector(chip);
 			ok(await page.getAttribute(chip, 'aria-expanded') === 'false' && await page.locator(part(parts[5])).count() === 0, `[${tag}] UI-100: the fold is remembered after a reload`);
-			await page.focus(`#board .card[data-open="${E}"]`); await page.keyboard.press('z');
-			await page.waitForFunction((c) => document.querySelector(c)?.getAttribute('aria-expanded') === 'true', chip);
+			await pressOn(page, `#board .card[data-open="${E}"]`, 'z', (c) => document.querySelector(c)?.getAttribute('aria-expanded') === 'true', chip);
 			ok(await page.locator(part(parts[5])).count() === 1 && await page.evaluate(() => document.activeElement?.dataset.fold) !== undefined, `[${tag}] UI-100: z on the focused parent unfolds it and keeps focus on its chip`);
 			ok((await page.locator('#kb kbd[data-k="fold"]').textContent()) === 'z', `[${tag}] UI-100: z is in the ? sheet`);
 			if (w <= 600) ok(!(await page.locator('#foldAllBtn').isVisible()), `[${tag}] UI-118: no Fold all next to search on a phone`);
@@ -398,7 +425,7 @@ try {
 				await page.waitForFunction((e) => /All 10 parts done/.test(document.querySelector(`#board .card[data-open="${e}"] .why.pdn`)?.textContent || ''), E);
 				await page.click(`#board .card[data-open="${E}"]`); await page.waitForSelector('#drawer .pcue [data-closeparent]');
 				await page.click('#drawer .pcue [data-closeparent]');
-				await page.waitForFunction((e) => fetch('/api/tickets/' + e).then((r) => r.json()).then((t) => t.status === 'done'), E);
+				await until(page, 'Close it closes the parent', (e) => fetch('/api/tickets/' + e).then((r) => r.json()).then((t) => t.status === 'done'), E);
 				const res = await page.evaluate((e) => fetch('/api/tickets/' + e).then((r) => r.json()).then((t) => t.result), E);
 				ok(/^All 10 parts done:/.test(res?.summary || '') && res.by === 'unblockd', `[${tag}] UI-101: Close it moves the parent to done with the 'All 10 parts done' result: ${JSON.stringify(res)?.slice(0, 120)}`);
 				await page.keyboard.press('Escape');
@@ -417,7 +444,7 @@ try {
 		await page.reload(); await page.waitForSelector('.card', { state: 'attached' });
 		await visible('#digest [data-dgtoggle]', 'digest bar');
 		await page.click('#digest [data-dgtoggle]');
-		await page.waitForFunction(() => document.querySelector('#digest .dg-body').getBoundingClientRect().height > 0 && document.querySelector('[data-dgtoggle]')?.getAttribute('aria-expanded') === 'true', null, { timeout: 2000 }).catch(() => ok(false, `[${tag}] digest did not expand`));
+		await page.waitForFunction(() => document.querySelector('#digest .dg-body').getBoundingClientRect().height > 0 && document.querySelector('[data-dgtoggle]')?.getAttribute('aria-expanded') === 'true', null, { timeout: WAIT }).catch(() => ok(false, `[${tag}] digest did not expand`));
 		{ // CORE-83 (UI-79): the hand-closed HND-1 is counted in the digest head, marked on its Done card (the age makes room: title >= 120px at 1400) and in the List layout
 			ok((await page.locator('#digest .dg-u').allInnerTexts()).join() === '1 without a summary', `[${tag}] digest: want "1 without a summary", got ${await page.locator('#digest .dg-u').allInnerTexts()}`);
 			const dn = page.locator('#board .card.dc[data-open="HND-1"]');
@@ -460,9 +487,9 @@ try {
 			ok(mo, `[${tag}] UI-82: the smoke digest needs a section with "+N more"`);
 			if (mo) {
 				await page.click(`#digest [data-dgmore="${mo}"]`); ok(!(await page.$(`#digest [data-dgmore="${mo}"]`)), `[${tag}] "+N more" did not show the ${mo} section in full`);
-				await page.click('#digest [data-dgtoggle]'); await page.waitForFunction((s) => !!document.querySelector(`#digest [data-dgmore="${s}"]`), mo, { timeout: 2000 }).catch(() => ok(false, `[${tag}] UI-82: collapsing the digest did not put "+N more" back in ${mo}`));
+				await page.click('#digest [data-dgtoggle]'); await page.waitForFunction((s) => !!document.querySelector(`#digest [data-dgmore="${s}"]`), mo, { timeout: WAIT }).catch(() => ok(false, `[${tag}] UI-82: collapsing the digest did not put "+N more" back in ${mo}`));
 				ok(await page.evaluate(() => document.activeElement?.matches('[data-dgtoggle]')), `[${tag}] UI-82: the rebuild after collapsing lost focus on Expand`);
-				await page.click('#digest [data-dgtoggle]'); await page.waitForFunction(() => document.querySelector('#digest .dg-body').getBoundingClientRect().height > 0, null, { timeout: 2000 });
+				await page.click('#digest [data-dgtoggle]'); await page.waitForFunction(() => document.querySelector('#digest .dg-body').getBoundingClientRect().height > 0, null, { timeout: WAIT });
 			}
 		}
 		{ // API-7: the server groups the digest (GET digest?since=); the bar's window chips ask it again; an empty window picked by hand keeps the bar
@@ -471,23 +498,23 @@ try {
 			const asked = []; const onD = (r) => /\/digest\?since=/.test(r.url()) && asked.push(r.url()); page.on('request', onD);
 			const rows0 = (await page.$$('#digest .dg-r')).length;
 			await page.click('#digest [data-dgsince="mon"]');
-			await page.waitForFunction(() => document.querySelector('#digest [data-dgsince="mon"]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 3000 }).catch(() => ok(false, `[${tag}] Since Mon did not press`));
+			await page.waitForFunction(() => document.querySelector('#digest [data-dgsince="mon"]')?.getAttribute('aria-pressed') === 'true', null, { timeout: WAIT }).catch(() => ok(false, `[${tag}] Since Mon did not press`));
 			ok(asked.length === 1 && !isNaN(Date.parse(new URL(asked[0]).searchParams.get('since'))), `[${tag}] Since Mon should ask digest?since=<ISO> once: ${asked}`);
 			ok((await page.$$('#digest .dg-r')).length > 0, `[${tag}] Since Mon shows no rows (it had ${rows0} since 2020)`);
 			await page.route('**/digest?*', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ since: new Date().toISOString(), truncated: false, sections: [], counts: {} }) }));
 			await page.click('#digest [data-dgsince="24h"]');
-			await page.waitForSelector('#digest .dg-none', { timeout: 3000 }).catch(() => ok(false, `[${tag}] an empty window picked by hand should keep the bar and say so`));
+			await page.waitForSelector('#digest .dg-none', { timeout: WAIT }).catch(() => ok(false, `[${tag}] an empty window picked by hand should keep the bar and say so`));
 			ok(await page.evaluate(() => !document.getElementById('digest').hidden && document.querySelector('#digest [data-dgtoggle]').hidden), `[${tag}] empty window: bar shown, Expand hidden`);
 			await noOverflow('digest, empty window');
 			await page.unroute('**/digest?*');
 			await page.click('#digest [data-dgsince="seen"]');
-			await page.waitForFunction((n) => document.querySelectorAll('#digest .dg-r').length === n, rows0, { timeout: 3000 }).catch(() => ok(false, `[${tag}] Last visit did not bring the ${rows0} rows back`));
+			await page.waitForFunction((n) => document.querySelectorAll('#digest .dg-r').length === n, rows0, { timeout: WAIT }).catch(() => ok(false, `[${tag}] Last visit did not bring the ${rows0} rows back`));
 			page.off('request', onD);
 		}
 		for (const id of dgExtra) cli('delete', id);
 		await refresh();
 		await page.click('#digest [data-dgtoggle]');
-		await page.waitForFunction(() => document.querySelector('#digest .dg-body').getBoundingClientRect().height === 0, null, { timeout: 2000 }).catch(() => ok(false, `[${tag}] digest did not collapse`));
+		await page.waitForFunction(() => document.querySelector('#digest .dg-body').getBoundingClientRect().height === 0, null, { timeout: WAIT }).catch(() => ok(false, `[${tag}] digest did not collapse`));
 		await page.click('#digest [data-dgdismiss]'); await page.waitForSelector('#digest', { state: 'hidden' });
 
 		const title0 = await page.locator('#appTitle').innerText(); // board switcher: the title is the menu
@@ -564,7 +591,7 @@ try {
 		ok((await page.locator('#kb').innerText()).includes('Shift'), `[${tag}] ? sheet should mention Shift-click select`);
 		const sp = await browser.newPage({ viewport: { width: w, height: h } }); // fresh page: an unknown board names itself
 		await sp.goto(base + '?board=nope');
-		ok(await sp.waitForSelector('#toasts .toast:has-text("nope")', { timeout: 3000 }).then(() => true, () => false), `[${tag}] an unknown board's toast should name it`);
+		ok(await sp.waitForSelector('#toasts .toast:has-text("nope")', { timeout: WAIT }).then(() => true, () => false), `[${tag}] an unknown board's toast should name it`);
 		await sp.close();
 		await page.keyboard.press('Escape');
 		{ // command palette (UI-44): Ctrl+K, an id, Enter opens that ticket; Esc closes the palette and nothing else
@@ -671,7 +698,7 @@ try {
 				ok(chips.length && chips.every((t) => !/^(⚠ )?0 /.test(t)) && dok.length <= 1 && dok.every((t) => t.startsWith('✓ ')), `[${tag}] UI-91: docs chips only for problems with a count, one all-clear line: ${chips.join(' / ')} | ${dok.join()}`);
 				const how = page.locator('#docsWrap details[data-how="docs"]'), leg = page.locator('#docsWrap details[data-how="docs"] .dleg');
 				ok(!(await how.evaluate((d) => d.open)) && await leg.isHidden() && (await how.locator('summary').innerText()) === 'How to read this view', `[${tag}] UI-91: docs legend starts folded`);
-				const kept = (v) => page.waitForFunction((x) => localStorage.getItem('how.docs') === x, v, { timeout: 2000 }).then(() => true, () => false); // the toggle event comes a task after the click
+				const kept = (v) => page.waitForFunction((x) => localStorage.getItem('how.docs') === x, v, { timeout: WAIT }).then(() => true, () => false); // the toggle event comes a task after the click
 				await how.locator('summary').click(); await leg.waitFor();
 				ok(await kept('true'), `[${tag}] UI-91: opening the docs legend is remembered`);
 				await how.locator('summary').click(); await leg.waitFor({ state: 'hidden' });
@@ -723,10 +750,10 @@ try {
 				await sec.locator('.dsr', { hasText: 'Part two' }).locator('input').check();
 				await page.locator('#dT .dsec').first().locator('.dsr', { hasText: 'Part three' }).locator('input').check();
 				await page.click('#dT [data-dsecgo]');
-				await page.waitForFunction(() => { const c = document.querySelector('#dT .dctx')?.innerText || ''; return [...document.querySelectorAll('#dT .dsc')].map((x) => x.textContent).join('|') === 'Part two|Part three'; }, null, { timeout: 8000 }).catch(() => ok(false, `[${tag}] docs: the two ticked sections are not one big.md row with two chips in UI-2's preview`));
+				await page.waitForFunction(() => { const c = document.querySelector('#dT .dctx')?.innerText || ''; return [...document.querySelectorAll('#dT .dsc')].map((x) => x.textContent).join('|') === 'Part two|Part three'; }, null, { timeout: WAIT }).catch(() => ok(false, `[${tag}] docs: the two ticked sections are not one big.md row with two chips in UI-2's preview`));
 				ok((await page.locator('#dT .dsec summary').first().innerText()) === 'Change sections' && (await page.locator('#dT .dcard .dsrc.k-ticket').count()) >= 1, `[${tag}] docs: a doc with picked sections is a ticket card + Change sections`);
-				await page.click('#toasts button:has-text("Undo")');
-				await page.waitForFunction(() => { const c = document.querySelector('#dT .dctx')?.innerText || ''; return c.includes('big.md') && !document.querySelector('#dT .dsc'); }, null, { timeout: 8000 }).catch(() => ok(false, `[${tag}] docs: Undo did not take the sections back`)); await page.waitForSelector('#toasts :text("docs restored")'); // Undo's reload is done
+				await undo(page, 'sections of big.md');
+				await page.waitForFunction(() => { const c = document.querySelector('#dT .dctx')?.innerText || ''; return c.includes('big.md') && !document.querySelector('#dT .dsc'); }, null, { timeout: WAIT }).catch(() => ok(false, `[${tag}] docs: Undo did not take the sections back`)); await page.waitForSelector('#toasts :text("docs restored")'); // Undo's reload is done
 			}
 			{ // UI-72: a doc that did not fit gets "Didn't fit" under its head and Pick sections IN the head, where a sent doc's Sections button is (owner, 2026-11-17)
 				const card = page.locator('#dT .dcard:has(.dstrip)').first();
@@ -746,7 +773,7 @@ try {
 				await page.click('#dT .dsb[data-dsecopen$="|docs/mid.md"]'); await page.waitForSelector('#dT .dsec .dsr');
 				ok((await page.locator('#dT .dsb[data-dsecopen$="|docs/mid.md"]').getAttribute('aria-expanded')) === 'true' && (await page.locator('#dT .dsec .dsr').count()) === 3, `[${tag}] docs: the Sections button opens mid.md's tree`);
 				await page.click('#dT .dsb[data-dsecopen$="|docs/small.md"]');
-				await page.waitForFunction(() => document.querySelectorAll('#dT .dsec .dsr').length === 6, null, { timeout: 5000 }).catch(() => ok(false, `[${tag}] docs: small.md's Sections button did not open its 3 headings (UI-75)`));
+				await page.waitForFunction(() => document.querySelectorAll('#dT .dsec .dsr').length === 6, null, { timeout: WAIT }).catch(() => ok(false, `[${tag}] docs: small.md's Sections button did not open its 3 headings (UI-75)`));
 				await page.click(`[data-dsel="t:${nid}"]`); cli('delete', nid); await page.click('[data-drefresh]'); await page.waitForFunction((id) => !document.querySelector(`[data-dsel="t:${id}"]`), nid);
 				await page.click('[data-dsel="t:UI-2"]'); await page.waitForSelector('#dT .dctx .dcard');
 			}
@@ -760,14 +787,14 @@ try {
 				await visible('#toasts .toast:has-text("Added docs/release.md")', 'added toast');
 				await page.waitForFunction(() => !document.querySelector('[data-dsel="t:DOC-1"] .tag.sug') && !document.querySelector('#dT .dsug'));
 				ok(JSON.parse(cli('get', 'DOC-1')).docs.includes('docs/release.md'), `[${tag}] docs: Add saved the doc on DOC-1`);
-				await page.click('#toasts .toast:has-text("Added docs/release.md") button');
-				await page.waitForFunction(() => document.querySelector('[data-dsel="t:DOC-1"] .tag.sug') && document.querySelector('#dT .dsug'), null, { timeout: 8000 }).catch(() => ok(false, `[${tag}] docs: Undo did not bring the suggestion back`));
+				await undo(page, 'Added docs/release.md');
+				await page.waitForFunction(() => document.querySelector('[data-dsel="t:DOC-1"] .tag.sug') && document.querySelector('#dT .dsug'), null, { timeout: WAIT }).catch(() => ok(false, `[${tag}] docs: Undo did not bring the suggestion back`));
 				ok(!(JSON.parse(cli('get', 'DOC-1')).docs || []).includes('docs/release.md'), `[${tag}] docs: Undo took it off`);
 				// a doc bigger than the budget with headings comes after the ones that fit, marked, and its button opens the section picker
 				const rows = await page.locator('#dT .dsug .dcard').evaluateAll((cs) => cs.map((c) => c.querySelector('.dl').textContent + (c.classList.contains('bad') ? '!' : '') + '|' + (c.querySelector('.dsc.out')?.textContent || '') + '|' + c.querySelector('[data-dadd]').textContent));
 				ok(rows.join(' / ') === 'docs/release.md||Add to DOC-1 / docs/releasing.md!|too big: pick sections|Pick sections', `[${tag}] docs: release.md fits and comes first, releasing.md is too big (red mark, Pick sections), flat.md (no headings) is not offered: ${rows.join(' / ')}`);
 				await page.click('#dT .dsug [data-path="docs/releasing.md"]');
-				await page.waitForSelector('#dT .dsec.miss[open] .dsr', { timeout: 8000 }).catch(() => ok(false, `[${tag}] docs: Pick sections did not open releasing.md's section tree`));
+				await page.waitForSelector('#dT .dsec.miss[open] .dsr', { timeout: WAIT }).catch(() => ok(false, `[${tag}] docs: Pick sections did not open releasing.md's section tree`));
 				ok((await page.locator('#dT .dcard:has(.dsec.miss[open]) .dstrip').innerText()).includes("Didn't fit") && (await page.locator('#dT .dcard:has(.dsec.miss[open]) .dsb.pk').getAttribute('aria-expanded')) === 'true' && (await page.locator('#dT .dsec.miss[open] .dsr').count()) === 3, `[${tag}] docs: the picker is the usual "Didn't fit" fold with releasing.md's 3 headings`);
 				ok(JSON.parse(cli('get', 'DOC-1')).docs.includes('docs/releasing.md'), `[${tag}] docs: Pick sections put releasing.md on DOC-1`);
 				{ // the sections that name scripts/release.sh start ticked, so the picker shows why the doc was offered
@@ -776,15 +803,15 @@ try {
 					ok(!(await page.locator('#dT .dsec.miss[open] [data-dsecreset]').count()), `[${tag}] docs: no Reset while the ticks are the suggested ones`);
 					// unticking keeps the line but rewords it (owner, 2026-11-16: it must not say "ticked for you" over an empty box); Reset ticks it again
 					await page.locator('#dT .dsec.miss[open] input[data-dsbox][value="scripts-release-sh"]').click();
-					await page.waitForFunction(() => /^Suggested: .*Reset ticks it again/.test(document.querySelector('#dT .dsec.miss[open] .sugpk')?.textContent || ''), null, { timeout: 4000 }).catch(() => ok(false, `[${tag}] docs: unticking the suggested section did not reword the line`));
+					await page.waitForFunction(() => /^Suggested: .*Reset ticks it again/.test(document.querySelector('#dT .dsec.miss[open] .sugpk')?.textContent || ''), null, { timeout: WAIT }).catch(() => ok(false, `[${tag}] docs: unticking the suggested section did not reword the line`));
 					ok(!(await page.locator('#dT .dsec.miss[open] input[data-dsbox]:checked').count()) && (await page.locator('#dT .dsec.miss[open] [data-dsecreset]').count()) === 1, `[${tag}] docs: after unticking nothing is ticked and Reset is offered`);
 					await page.click('#dT .dsec.miss[open] [data-dsecreset]');
-					await page.waitForFunction(() => document.querySelector('#dT .dsec.miss[open] input[data-dsbox][value="scripts-release-sh"]')?.checked && /^Ticked for you/.test(document.querySelector('#dT .dsec.miss[open] .sugpk')?.textContent || ''), null, { timeout: 4000 }).catch(() => ok(false, `[${tag}] docs: Reset did not bring the suggested tick back`));
+					await page.waitForFunction(() => document.querySelector('#dT .dsec.miss[open] input[data-dsbox][value="scripts-release-sh"]')?.checked && /^Ticked for you/.test(document.querySelector('#dT .dsec.miss[open] .sugpk')?.textContent || ''), null, { timeout: WAIT }).catch(() => ok(false, `[${tag}] docs: Reset did not bring the suggested tick back`));
 					ok(JSON.parse(cli('get', 'DOC-1')).docs.join(',') === 'docs/releasing.md', `[${tag}] docs: unticking and Reset changed nothing on the ticket`);
 				}
 				await noOverflow('docs with a too-big suggestion picked');
-				await page.click('#toasts .toast:has-text("Added docs/releasing.md") button');
-				await page.waitForFunction(() => document.querySelector('#dT .dsug [data-path="docs/releasing.md"]'), null, { timeout: 8000 }).catch(() => ok(false, `[${tag}] docs: Undo did not bring releasing.md back as a suggestion`));
+				await undo(page, 'Added docs/releasing.md');
+				await page.waitForFunction(() => document.querySelector('#dT .dsug [data-path="docs/releasing.md"]'), null, { timeout: WAIT }).catch(() => ok(false, `[${tag}] docs: Undo did not bring releasing.md back as a suggestion`));
 				ok(!(JSON.parse(cli('get', 'DOC-1')).docs || []).length, `[${tag}] docs: Undo took releasing.md off`);
 				await noOverflow('docs with a suggestion');
 				await page.click('[data-dsel="t:UI-2"]'); await page.waitForSelector('#dT .dctx .dcard');
@@ -1051,7 +1078,7 @@ try {
 			await ddPick('#bulk [data-bulk="components"]', 'store');
 			await visible('#toasts .toast:has-text("2 updated")', 'bulk component toast');
 			ok(sel.every((id) => JSON.parse(cli('get', id)).components.includes('store')), `[${tag}] bulk should add store to ${sel}`);
-			await page.click('#toasts .toast button');
+			await undo(page, '2 updated');
 			await visible('#toasts .toast:has-text("Reverted")', 'bulk component undo');
 			ok(sel.every((id) => !JSON.parse(cli('get', id)).components.includes('store')), `[${tag}] Undo should take it off again`);
 			await page.keyboard.press('Escape');
@@ -1093,7 +1120,7 @@ try {
 			if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/form-sugc-${w}-${theme}.png` });
 			await page.click('#fSugC [data-sugc="docs"]');
 			ok((await page.locator('#f-comp .pc').evaluateAll((c) => c.map((x) => x.dataset.id))).join() === 'docs' && await page.evaluate(() => document.getElementById('fMore').open), `[${tag}] the clicked suggestion joins Components, which comes into view`);
-			await page.waitForFunction(() => document.getElementById('fSugC').hidden, null, { timeout: 5000 }); // mapped now: no more suggestions
+			await page.waitForFunction(() => document.getElementById('fSugC').hidden, null, { timeout: WAIT }); // mapped now: no more suggestions
 			await page.click('#drawer [data-close]'); await page.waitForFunction(() => document.getElementById('drawer').hidden);
 		}
 		await toggle('#spanel', 'Settings panel');
@@ -1112,7 +1139,7 @@ try {
 				await page.waitForTimeout(4500);
 				ok(await page.locator('#apanel .alist[data-keep]').count() === 1, `[${tag}] UI-53: an idle poll re-rendered the live list`);
 				cli('heartbeat', mine.id, '--agent', 'backend-1', '--note', 'smoke: panel follows');
-				await page.waitForFunction(() => [...document.querySelectorAll('#apanel .aln q')].some((q) => q.textContent === 'smoke: panel follows'), null, { timeout: 9000 });
+				await page.waitForFunction(() => [...document.querySelectorAll('#apanel .aln q')].some((q) => q.textContent === 'smoke: panel follows'), null, { timeout: WAIT });
 				await page.click(`#apanel .alt[data-open="${mine.id}"]`);
 				await page.waitForFunction((t) => !document.getElementById('apanel').open && !document.getElementById('drawer').hidden && document.querySelector('#drawer #dTitle')?.textContent === t, mine.title);
 				await page.keyboard.press('Escape'); await page.waitForFunction(() => document.getElementById('drawer').hidden);
@@ -1151,7 +1178,7 @@ try {
 			ok(await page.evaluate(() => fetch('/api/meta').then((r) => r.json()).then((m) => m.config.agents.find((a) => a.name === 'researcher')?.instructions === 'Cite sources.')), `[${tag}] profiles: saved to unblockd.json`);
 			ok(/1 ticket matches two profiles|tickets match two profiles/.test(await page.locator('#apanel .tlbox').first().innerText()), `[${tag}] profiles: the list warns on a double match`);
 			await page.click('#apanel [data-pfedit="researcher"]'); await page.click('#apanel [data-pfdel]');
-			await page.waitForFunction(() => fetch('/api/meta').then((r) => r.json()).then((m) => !m.config.agents.some((a) => a.name === 'researcher')));
+			await until(page, 'the profile is deleted', () => fetch('/api/meta').then((r) => r.json()).then((m) => !m.config.agents.some((a) => a.name === 'researcher')));
 			await visible('#toasts .toast:has-text("Deleted profile researcher")', 'profile delete toast');
 			await page.waitForSelector('#toasts .toast:has(button)', { state: 'detached', timeout: 12000 }); // their Undo buttons must not catch a later step's click
 			await page.click('#apanel [data-aptab="stats"]');
@@ -1179,7 +1206,7 @@ try {
 		await visible('#toasts .toast:has-text("2 updated")', 'bulk update toast');
 		ok(patches.length === 1 && /\/tickets$/.test(patches[0]), `[${tag}] bulk edit should send ONE PATCH tickets, sent ${JSON.stringify(patches)}`);
 		ok(bsel.length === 2 && bsel.every((id) => JSON.parse(cli('get', id)).priority === 'P3'), `[${tag}] bulk should set P3 on ${bsel}`);
-		await page.click('#toasts .toast:has-text("2 updated") button');
+		await undo(page, '2 updated');
 		await visible('#toasts .toast:has-text("Reverted")', 'bulk undo toast');
 		ok(patches.length === 2, `[${tag}] bulk Undo should be ONE request, sent ${patches.length - 1}`);
 		ok(bsel.every((id, i) => JSON.parse(cli('get', id)).priority === bprio[i]), `[${tag}] bulk Undo should restore ${bprio}`);
@@ -1232,7 +1259,7 @@ try {
 		ok(ifm.length === 1 && /^\d+$/.test(ifm[0] || ''), `[${tag}] the blocker PATCH should send If-Match: <rev>, sent ${JSON.stringify(ifm)}`);
 		await page.waitForFunction(() => document.querySelector('#drawer .links [data-open="API-1"]'));
 		await noOverflow('drawer blocker picker');
-		await page.click('#toasts .toast:has-text("API-1 now blocks UI-2") button');
+		await undo(page, 'API-1 now blocks UI-2');
 		await page.waitForFunction(() => !document.querySelector('#drawer .links [data-open="API-1"]'));
 		ok(bkOf('UI-2') === ui2, `[${tag}] Undo should put UI-2's blockers back: ${bkOf('UI-2')}`);
 		page.off('request', onIfm);
@@ -1301,7 +1328,7 @@ try {
 		await refresh();
 		await page.waitForFunction(() => document.querySelector('#needsBadge .n')?.textContent === '2'); // this board only: the second board's question is not counted here
 		ok(/needs? you/.test(await page.locator('#needsBadge').textContent()), `[${tag}] Needs badge is in words`);
-		await page.waitForFunction(() => [...document.querySelectorAll('[data-col=pending] .lane')].some((l) => /^parked/i.test(l.innerText)), null, { timeout: 5000 }).catch(() => {}); // the badge can count 2 from a poll that left before the hand-parked ticket was written
+		await page.waitForFunction(() => [...document.querySelectorAll('[data-col=pending] .lane')].some((l) => /^parked/i.test(l.innerText)), null, { timeout: WAIT }).catch(() => {}); // the badge can count 2 from a poll that left before the hand-parked ticket was written
 		{ const wl = await page.locator('[data-col=pending] .lane').allInnerTexts(); // the agent question and the hand-parked ticket land in their own Waiting sections
 			ok(['on you', 'on other work', 'parked'].every((x) => wl.some((y) => y.toLowerCase().startsWith(x))), `[${tag}] Waiting sections On you / On other work / Parked: ${wl}`); }
 		ok((await page.getAttribute('#needsBadge', 'title')) === 'Needs you (i)', `[${tag}] badge tooltip`);
@@ -1381,7 +1408,7 @@ try {
 			await page.keyboard.press('Escape'); await page.locator('#npanel').waitFor({ state: 'hidden' });
 			await page.keyboard.press('Control+k'); await page.fill('#cmdQ', qid); await page.keyboard.press('Enter');
 			await page.waitForFunction((x) => document.querySelector('#drawer .dhead .tid')?.textContent === x, qid);
-			await page.waitForFunction(() => [...document.querySelectorAll('#drawer h3')].some((h) => /^Questions\s+1 open/.test(h.innerText)), null, { timeout: 5000 }).catch(() => {}); // the drawer can open on the poll before the one that carries the new question
+			await page.waitForFunction(() => [...document.querySelectorAll('#drawer h3')].some((h) => /^Questions\s+1 open/.test(h.innerText)), null, { timeout: WAIT }).catch(() => {}); // the drawer can open on the poll before the one that carries the new question
 			const hs = await page.locator('#drawer h3').allInnerTexts();
 			ok(hs.some((h) => /^Questions\s+1 open · 1 answered/.test(h)) && !hs.includes('Question'), `[${tag}] UI-96: Questions heading with its counts: ${hs}`);
 			ok((await page.locator('#drawer .qmeta').innerText()).startsWith('backend-1 asked') && (await page.locator('#drawer .qmeta + .nd-q').innerText()) === 'And the colour?', `[${tag}] UI-96: the open question, who and when`);
@@ -1497,7 +1524,7 @@ try {
 			const aid = mk('approve me'), xid = mk('reject me');
 			await open(aid); await noOverflow('review drawer with decide');
 			await page.click('#drawer [data-approve]'); await page.waitForFunction(() => /Approved/.test(document.querySelector('#toasts')?.textContent || ''));
-			ok(await page.waitForSelector('#toasts button:has-text("Undo")', { timeout: 3000 }).then(() => true, () => false) && (await st(aid)).status === 'done', `[${tag}] Approve from the drawer: done, with Undo`);
+			ok(await page.waitForSelector('#toasts button:has-text("Undo")', { timeout: WAIT }).then(() => true, () => false) && (await st(aid)).status === 'done', `[${tag}] Approve from the drawer: done, with Undo`);
 			await open(xid);
 			await page.click('#drawer [data-nform=reject] .rqd > summary'); await page.fill('#drawer [data-nform=reject] textarea', 'needs tests'); await page.click('#drawer [data-nform=reject] button[type=submit]');
 			for (let n = 0; n < 50 && (await st(xid)).status !== 'todo'; n++) await page.waitForTimeout(100);
@@ -1703,10 +1730,10 @@ try {
 		// CORE-77: a title like an open ticket's names that ticket above the form before Save (POST tickets/hints, nothing written)
 		const twin = await page.evaluate(() => fetch('/api/b/zsecond/tickets').then((r) => r.json()).then((a) => a.find((t) => t.status !== 'done' && /^\w+ \w+ \w+/.test(t.title))));
 		await page.fill('#f-title', twin.title);
-		await page.waitForFunction((id) => !document.getElementById('fSim').hidden && document.getElementById('fSim').textContent.includes(id), twin.id, { timeout: 5000 });
+		await page.waitForFunction((id) => !document.getElementById('fSim').hidden && document.getElementById('fSim').textContent.includes(id), twin.id, { timeout: WAIT });
 		// form pickers: suggest existing docs/tags, but a typed value (a glob, a path that does not exist yet) is kept too
 		await page.fill('#f-title', 'picker ticket');
-		await page.waitForFunction((id) => !document.getElementById('fSim').textContent.includes(id), twin.id, { timeout: 5000 }); // (an earlier pass's "picker ticket" may be named now)
+		await page.waitForFunction((id) => !document.getElementById('fSim').textContent.includes(id), twin.id, { timeout: WAIT }); // (an earlier pass's "picker ticket" may be named now)
 		await page.fill('#f-docs .pq', 'guide'); await visible('#f-docs .pl li[data-pk="docs/guide.md"]', 'docs suggestion');
 		await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter'); // picks the suggestion
 		await page.fill('#f-docs .pq', 'docs/new/**/*.md'); await page.keyboard.press('Enter'); // typed, not in the list
@@ -1752,7 +1779,7 @@ try {
 		await page.click(`#f-blocked .pc[data-id="${bl[0][0]}"] [data-pkrm]`);
 		ok((await page.locator('#f-blocked .pc').evaluateAll((c) => c.map((x) => x.dataset.id))).join() === bl[1][0], `[${tag}] removing a blocker line leaves the other`);
 		await page.press('#f-done', 'Control+Enter'); // UI-10: Ctrl+Enter saves from a textarea
-		await page.waitForFunction(() => document.querySelector('#drawer h2')?.textContent !== 'New ticket', null, { timeout: 5000 });
+		await page.waitForFunction(() => document.querySelector('#drawer h2')?.textContent !== 'New ticket', null, { timeout: WAIT });
 		const made = await page.evaluate(() => fetch('/api/b/zsecond/tickets').then((r) => r.json()).then((a) => a.find((t) => t.title === 'picker ticket')));
 		ok(made && made.docs.join() === 'docs/guide.md,docs/new/**/*.md,AGENT_POLICY.md' && made.touches.join() === 'src/not-yet.py,docs/guide.md' && made.tags.join() === 'chore,fresh,tag', `[${tag}] saved lists: ${JSON.stringify(made)}`);
 		{ const mine = await page.evaluate(() => fetch('/api/b/zsecond/tickets/' + document.querySelector('#drawer .tid').textContent).then((r) => r.json())); // this pass's ticket
@@ -1760,14 +1787,14 @@ try {
 			ok(mine.status === 'todo' && mine.priority === 'P2' && mine.blocked_by.join() === bl[1][0], `[${tag}] the new ticket is todo, P2, blocked by the line that stayed: ${mine.status} ${mine.priority} ${mine.blocked_by}`); }
 		const madeG = await page.evaluate(() => fetch('/api/b/zsecond/tickets/' + document.querySelector('#drawer .tid').textContent).then((r) => r.json()).then((t) => t.guidelines)); // this pass's ticket (the 390px pass makes a second one)
 		ok(JSON.stringify(madeG) === '["Work in branch feat/x","Run lint before each push"]', `[${tag}] saved guidelines: ${JSON.stringify(madeG)}`);
-		await page.waitForFunction(() => document.querySelectorAll('#drawer .dw.gl li').length === 2, null, { timeout: 5000 }); // the drawer lists them under Guidelines
+		await page.waitForFunction(() => document.querySelectorAll('#drawer .dw.gl li').length === 2, null, { timeout: WAIT }); // the drawer lists them under Guidelines
 		ok((await page.locator('#drawer h3:has(+ .dw.gl)').innerText()) === 'Guidelines', `[${tag}] drawer heading for guidelines`);
 		await noOverflow('drawer with guidelines');
 		await page.$eval('#drawer [data-edit]', (b) => b.click()); // (the created toast may sit over it at 390px) the edit form shows them one per line and saves a change
 		ok((await page.inputValue('#f-guide')) === 'Work in branch feat/x\nRun lint before each push', `[${tag}] edit form guidelines`);
 		await page.fill('#f-guide', 'Work in branch feat/y');
 		await page.$eval('#editForm button[type=submit]', (b) => b.click());
-		await page.waitForFunction(() => document.querySelector('#drawer .dw.gl li')?.textContent === 'Work in branch feat/y', null, { timeout: 5000 });
+		await page.waitForFunction(() => document.querySelector('#drawer .dw.gl li')?.textContent === 'Work in branch feat/y', null, { timeout: WAIT });
 		await page.keyboard.press('Escape');
 		await page.keyboard.press('n'); await visible('#f-prefix-dd', 'new ticket form again');
 		ok(await page.inputValue('#f-prefix') === 'ZQ', `[${tag}] the prefix of the last ticket made is remembered (UI-10)`);
@@ -1781,7 +1808,7 @@ try {
 		const ok0 = (c, msg) => { if (!c) throw new Error(msg); };
 		const W = async (page, f, what) => page.waitForFunction(f).catch(async () => { throw new Error('url: ' + what + ' (search=' + await page.evaluate(() => location.search) + ')'); });
 		const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-		const page = await ctx.newPage(); page.setDefaultTimeout(5000);
+		const page = await ctx.newPage(); page.setDefaultTimeout(WAIT);
 		const errs = []; watchErrors(page, errs);
 		await page.goto(base + '?q=a&priority=P0,P9&view=graph&group=nope&pillar=zzz');
 		await W(page, () => !document.getElementById('graphWrap').hidden, 'wait');
@@ -1805,7 +1832,7 @@ try {
 		const ok0 = (c, msg) => { if (!c) throw new Error(`url 390/${theme}: ${msg}`); };
 		const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: theme, hasTouch: true, isMobile: true });
 		await ctx.addInitScript((t) => { try { localStorage.setItem('theme', JSON.stringify(t)); } catch {} }, theme);
-		const page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page;
+		const page = await ctx.newPage(); page.setDefaultTimeout(WAIT); lastPage = page;
 		const errs = []; watchErrors(page, errs);
 		await page.goto(base + '?parent=DOC-1&layout=list');
 		await page.waitForSelector('#board .lrow');
@@ -1843,12 +1870,12 @@ try {
 	{
 		const ok0 = (c, msg) => { if (!c) throw new Error('mobile: ' + msg); };
 		const heights = (page) => page.evaluate(() => ['.btn', '.chip', '#bsum', '.vico', '.tab'].flatMap((s) => [...document.querySelectorAll(s)].filter((e) => e.offsetParent).map((e) => { const r = e.getBoundingClientRect(); return [s, Math.round(r.width), Math.round(r.height)]; })));
-		const D = await browser.newContext({ viewport: { width: 1400, height: 900 } }), dp = await D.newPage(); dp.setDefaultTimeout(5000);
+		const D = await browser.newContext({ viewport: { width: 1400, height: 900 } }), dp = await D.newPage(); dp.setDefaultTimeout(WAIT);
 		await dp.goto(home); await dp.waitForSelector('#nextBtn:not([hidden])');
 		ok0(await dp.evaluate(() => document.getElementById('nextUp').classList.contains('m-c')), 'desktop Next up should also start collapsed with empty storage');
 		const dh = await heights(dp); ok0(dh.some(([s, , h]) => s === '.btn' && h < 44), 'desktop .btn grew to 44px');
 		await D.close();
-		const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), page = await ctx.newPage(); page.setDefaultTimeout(5000);
+		const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), page = await ctx.newPage(); page.setDefaultTimeout(WAIT);
 		const errs = []; watchErrors(page, errs);
 		await page.goto(home); await page.waitForSelector('#nextBtn:not([hidden])');
 		ok0(await page.evaluate(() => document.getElementById('nextUp').classList.contains('m-c')), 'Next up should start collapsed at 390 with empty storage');
@@ -1869,7 +1896,7 @@ try {
 	// 5. motion: a ticket moved behind the page's back slides (WAAPI) and ends in its new column with no leftover transform; under reduced motion nothing animates and everything still works
 	for (const reducedMotion of ['no-preference', 'reduce']) {
 		const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, reducedMotion });
-		const page = await ctx.newPage(); page.setDefaultTimeout(8000);
+		const page = await ctx.newPage(); page.setDefaultTimeout(WAIT);
 		const errs = []; page.on('pageerror', (e) => errs.push(e.message));
 		await page.addInitScript(() => { window.__anim = 0; const o = Element.prototype.animate; Element.prototype.animate = function (...a) { window.__anim++; return o.apply(this, a); }; });
 		await page.goto(home); await page.waitForSelector('.card', { state: 'attached' });
@@ -1892,7 +1919,7 @@ try {
 	// 6. chat proposals that reference each other: "#1" waits until card 1 is created, then resolves to its id
 	{
 		const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-		const page = await ctx.newPage(); page.setDefaultTimeout(8000);
+		const page = await ctx.newPage(); page.setDefaultTimeout(WAIT);
 		const errs = []; page.on('pageerror', (e) => errs.push(e.message));
 		await page.route('**/api/chat', (r) => r.request().method() === 'POST'
 			? r.fulfill({ json: { reply: 'plan', tools: [], refs: [], proposals: [{ title: 'Alpha' }, { title: 'Beta', blocked_by: ['#1'] }] } })
@@ -1911,7 +1938,7 @@ try {
 	// 6a. the chat and the ticket drawer never stack (UI-58): opening one closes the other, in both orders; Esc closes it and focus comes back
 	for (const [w, h] of [[1400, 900], [390, 844]]) {
 		const ctx = await browser.newContext({ viewport: { width: w, height: h } });
-		const page = await ctx.newPage(); page.setDefaultTimeout(8000);
+		const page = await ctx.newPage(); page.setDefaultTimeout(WAIT);
 		const errs = []; page.on('pageerror', (e) => errs.push(e.message));
 		await page.route('**/api/chat', (r) => r.request().method() === 'POST'
 			? r.fulfill({ json: { reply: 'Look at API-1 first.', tools: [], refs: [], proposals: [] } })
@@ -1953,7 +1980,7 @@ try {
 		const tag = `i-am/${w}px/${theme}`;
 		const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme });
 		await ctx.addInitScript((t) => { try { localStorage.setItem('theme', JSON.stringify(t)); } catch {} }, theme);
-		const page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page;
+		const page = await ctx.newPage(); page.setDefaultTimeout(WAIT); lastPage = page;
 		const errs = [];
 		watchErrors(page, errs);
 		const ok = (c, msg) => { if (!c) throw new Error(`[${tag}] ${msg}` + (errs.length ? '\n  browser errors so far:\n  ' + errs.join('\n  ') : '')); };
@@ -2016,7 +2043,7 @@ try {
 	await mkdir(join(root, 'zempty/tickets'), { recursive: true });
 	await writeFile(join(root, 'zempty/tickets/unblockd.json'), JSON.stringify({ id: 'zempty', title: 'Empty board' }));
 	{ // UI-94: a board with no tickets and nothing remembered: the New ticket form's prefix is empty with a placeholder, marked required, and saving asks for it
-		const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page;
+		const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } }), page = await ctx.newPage(); page.setDefaultTimeout(WAIT); lastPage = page;
 		await page.goto(base + '?board=zempty'); await page.waitForSelector('#board .empty');
 		await page.keyboard.press('n'); await page.waitForSelector('#f-prefix');
 		const p = await page.evaluate(() => { const i = document.getElementById('f-prefix'); return { v: i.value, ph: i.placeholder, req: i.required, mark: !!i.closest('label').querySelector('.rq'), amber: i.closest('label').classList.contains('rqe') }; });
@@ -2036,7 +2063,7 @@ try {
 		await rm(join(root, 'zempty/docs'), { recursive: true, force: true });
 		const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: 'dark' });
 		await ctx.addInitScript(() => { try { localStorage.setItem('theme', JSON.stringify('dark')); } catch {} });
-		const page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page;
+		const page = await ctx.newPage(); page.setDefaultTimeout(WAIT); lastPage = page;
 		const errs = [];
 		watchErrors(page, errs, /status of 400/); // the refusals this part provokes (duplicate key, delete while a ticket lists it) are 400s on purpose
 		const ok = (c, msg) => { if (!c) throw new Error(`[${tag}] ${msg}` + (errs.length ? '\n  browser errors so far:\n  ' + errs.join('\n  ') : '')); };
@@ -2134,7 +2161,7 @@ try {
 	// 7b. loading states: slow /tickets and /api/needs (held until released) show skeleton bars, never "No tickets yet" or "Nothing needs you";
 	// a slow write you started shows the top bar; a failed /api/needs says so
 	for (const [w, h] of [[1400, 900], [390, 844]]) {
-		const tag = `loading/${w}px`, ctx = await browser.newContext({ viewport: { width: w, height: h } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page;
+		const tag = `loading/${w}px`, ctx = await browser.newContext({ viewport: { width: w, height: h } }), page = await ctx.newPage(); page.setDefaultTimeout(WAIT); lastPage = page;
 		const errs = []; watchErrors(page, errs, /status of 500/);
 		const ok = (c, msg) => { if (!c) throw new Error(`[${tag}] ${msg}` + (errs.length ? '\n  browser errors:\n  ' + errs.join('\n  ') : '')); };
 		const hold = () => { let go; const p = new Promise((r) => { go = r; }); return { p, go }; };
@@ -2189,7 +2216,7 @@ try {
 			{ name: 'refactor', sha: 'b'.repeat(40), at: now, author: 'Cloud Worker', commits: 1, tickets: { 'G-2': ['commit'] }, edits: {} }] }));
 	for (const [w, h] of [[1400, 900], [390, 844]]) {
 		await rm(join(root, 'zgit/tickets/.unblockd/branches_ignored.json'), { force: true }); // the wide pass dismissed G-1's branch
-		const tag = `branches/${w}px`, ctx = await browser.newContext({ viewport: { width: w, height: h } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page;
+		const tag = `branches/${w}px`, ctx = await browser.newContext({ viewport: { width: w, height: h } }), page = await ctx.newPage(); page.setDefaultTimeout(WAIT); lastPage = page;
 		const errs = []; watchErrors(page, errs);
 		const ok = (c, msg) => { if (!c) throw new Error(`[${tag}] ${msg}` + (errs.length ? '\n  browser errors:\n  ' + errs.join('\n  ') : '')); };
 		const noOver = async (what) => { const sw = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]); ok(sw[0] <= sw[1], `${what}: horizontal overflow ${sw[0]} > ${sw[1]}`); };
@@ -2357,7 +2384,7 @@ try {
 			await page.waitForFunction(() => /wrong name or password/.test(document.getElementById('gMsg').textContent));
 			await page.fill('#g-pw', 'slow'); await page.click('#gGo');
 			await page.waitForFunction(() => /Try again in \d+ s/.test(document.getElementById('gMsg').textContent) && document.getElementById('gGo').disabled);
-			await page.waitForFunction(() => !document.getElementById('gGo').disabled, null, { timeout: 5000 }); // retry_after_s 2: the button comes back
+			await page.waitForFunction(() => !document.getElementById('gGo').disabled, null, { timeout: WAIT }); // retry_after_s 2: the button comes back
 			await page.fill('#g-pw', 'right-password'); await page.click('#gGo');
 			await page.waitForSelector('#gate #gpwForm');
 			ok(/Choose a new password/.test(await page.locator('#gate h1').innerText()) && /at least 10 characters/.test(await page.locator('#gate').innerText()), `[${tag}] must_change: the new-password screen with its rule`);
@@ -2453,7 +2480,7 @@ try {
 			ok((await page.locator('#ovGrid .ovc:has(.ovo[data-bd="zsecond"]) .ovm').innerText()).replace(/\s+/g, ' ').trim() === 'Unarchive board Delete board…', `[${tag}] an archived card's ⋯ offers Unarchive and Delete`);
 			await page.click('#ovGrid .ovc:has(.ovo[data-bd="example"]) .ovf>summary'); // opening one closes the other (MENUS)
 			ok(await page.locator('#ovGrid .ovf[open]').count() === 1 && (await page.locator('#ovGrid .ovf[open] .ovm').innerText()).replace(/\s+/g, ' ').trim() === 'Archive board… Delete board…', `[${tag}] an active card's ⋯ offers Archive and Delete, one menu open at a time`);
-			{ const bx = await page.locator('#ovGrid .ovf[open]>summary').boundingBox(); ok(bx.width >= 36 && bx.height >= 36, `[${tag}] the ⋯ button is a full control: ${JSON.stringify(bx)}`); }
+			{ const bx = await page.locator('#ovGrid .ovf[open]>summary').boundingBox(); ok(Math.round(bx.width) >= 36 && Math.round(bx.height) >= 36, `[${tag}] the ⋯ button is a full control: ${JSON.stringify(bx)}`); }
 			await noOver('card menu'); await shot('card-menu');
 			// Delete: the drawer form says what happens and until when; a refusal shows there in the server's words; then hidden, toast with Undo
 			await page.click('#ovGrid .ovf[open] [data-bact="delete"]'); await page.waitForSelector('#drawer:not([hidden]) [data-bgo="delete"]');

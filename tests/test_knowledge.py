@@ -5,6 +5,7 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from unblockd import knowledge as kn
 from unblockd.store import Store, TicketError
@@ -127,6 +128,27 @@ class KnowledgeTest(unittest.TestCase):
 			cfg["docs_by_tag"] = bad
 			(self.s.dir / "unblockd.json").write_text(json.dumps(cfg), encoding="utf-8")
 			with self.assertRaisesRegex(TicketError, msg):
+				Store(self.s.dir).config
+
+	def test_graph_expands_an_unchanged_doc_once(self):  # CORE-175: the CORE-63 memo is used, and a changed file is read again
+		def expanded():
+			with mock.patch.object(kn, "expand", wraps=kn.expand) as x:
+				g = kn.graph(self.s)
+			return [c.args[1] for c in x.call_args_list].count("docs/MEMO.md"), next(d["size"] for d in g["docs"] if d["path"] == "docs/MEMO.md")
+		p = self.repo / "docs" / "MEMO.md"
+		p.write_text("12345", encoding="utf-8")
+		self.s.create({"title": "memo", "pillar": "COMBAT", "docs": ["docs/MEMO.md"]}, tid="CMB-9")
+		self.assertEqual(expanded(), (1, 5))
+		self.assertEqual(expanded(), (0, 5))
+		p.write_text("1234567", encoding="utf-8")
+		self.assertEqual(expanded(), (1, 7))
+
+	def test_docs_must_be_a_list_of_paths(self):  # CORE-175: a bare string would be read one letter at a time
+		p = self.s.dir / "unblockd.json"
+		cfg = json.loads(p.read_text(encoding="utf-8"))
+		for bad in ("docs/MAP.md", ["AGENTS.md", 1], {"AGENTS.md": True}):
+			p.write_text(json.dumps({**cfg, "docs": bad}), encoding="utf-8")
+			with self.subTest(docs=bad), self.assertRaisesRegex(TicketError, "docs is a list of repo paths"):
 				Store(self.s.dir).config
 
 	def test_complete_stores_a_result_and_dependents_get_it_as_upstream(self):
