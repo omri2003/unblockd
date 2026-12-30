@@ -83,6 +83,24 @@ class ToolDocsTest(unittest.TestCase):
 			mcp_server.BOARDS = old
 		self.assertEqual(info["limits"]["fields"]["done_when"], {"items": 20, "chars": 200})
 
+	def test_board_info_lists_the_components_a_ticket_can_take(self):  # CORE-175
+		try:
+			from unblockd import mcp_server
+		except ImportError:
+			self.skipTest("mcp not installed")
+		from unblockd.boards import Boards
+		self.addCleanup(setattr, mcp_server, "BOARDS", mcp_server.BOARDS)
+		with tempfile.TemporaryDirectory() as tmp:
+			arch, tickets = Path(tmp) / "docs" / "arch", Path(tmp) / "tickets"
+			arch.mkdir(parents=True)
+			tickets.mkdir()
+			(arch / "api.md").write_text("# HTTP API\n\nRoutes.\n", encoding="utf-8")
+			(tickets / "unblockd.json").write_text(json.dumps({"architecture": "docs/arch"}), encoding="utf-8")
+			mcp_server.BOARDS = Boards(dirs=[str(tickets)])
+			self.assertEqual(mcp_server.board_info().get("components"), [{"key": "api", "title": "HTTP API"}])
+			(arch / "api.md").unlink()
+			self.assertNotIn("components", mcp_server.board_info())  # no notes: the key is left out, not empty
+
 
 if __name__ == "__main__":
 	unittest.main()
