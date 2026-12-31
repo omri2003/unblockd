@@ -77,10 +77,46 @@ class MilestoneTest(unittest.TestCase):
 		self.assertEqual([t["id"] for t in self.s.list(milestone="v0.1")], ["A-1", "A-2", "A-3"])
 		self.assertEqual([t["id"] for t in self.s.list(milestone="-")], ["A-5"])
 
-	def test_closing_moves_next_and_all_done_is_a_cue(self):
+	def test_all_done_is_passed_over_never_closed(self):
+		"""CORE-117: roadmap said next = M0 while M0-M3 were all done and the work was in M4."""
 		self.s.create({"title": "a", "milestone": "v0.1", "status": "done"}, tid="A-1")
-		self.assertTrue(self.s.roadmap()["milestones"][0]["all_done"])
-		self.assertEqual(self.s.roadmap()["next"], "v0.1")  # a human closes it, not the last ticket
+		self.s.create({"title": "c", "milestone": "v0.3"}, tid="A-3")
+		r = self.s.roadmap()
+		self.assertEqual((r["next"], [m["next"] for m in r["milestones"]]), ("v0.3", [False, False, True]))  # v0.2 has no tickets: v0.3 has the work
+		self.assertEqual([(m["all_done"], m["closed"]) for m in r["milestones"]], [(True, False), (False, False), (False, False)])  # a person closes it
+		self.s.update("A-3", {"status": "done"})
+		self.assertEqual(self.s.roadmap()["next"], "v0.2")  # no open ticket anywhere: the one still to be planned
+		self.s.create({"title": "late", "milestone": "v0.1"}, tid="A-4")
+		self.assertEqual(self.s.roadmap()["next"], "v0.1")  # work added to it brings it back
+
+	def test_in_review_is_not_done(self):
+		s = board(self.tmp.name, review=True)
+		s.create({"title": "a", "milestone": "v0.1"}, tid="A-1")
+		s.create({"title": "b", "milestone": "v0.2"}, tid="A-2")
+		s.claim("w", tid="A-1")
+		self.assertEqual(s.complete("A-1", "w", "built")["status"], "review")
+		self.assertEqual(s.roadmap()["next"], "v0.1")
+
+	def test_nothing_left_has_no_next(self):
+		for i, m in enumerate(MS):
+			self.s.create({"title": "x", "milestone": m["key"], "status": "done"}, tid=f"A-{i + 1}")
+		self.assertIsNone(self.s.roadmap()["next"])
+		self.assertNotIn("warnings", self.s.create({"title": "loose"}, tid="A-9"))  # no next to name
+
+	def test_create_without_a_milestone_names_the_next(self):
+		self.s.create({"title": "a", "milestone": "v0.1", "status": "done"}, tid="A-1")
+		self.assertNotIn("warnings", self.s.create({"title": "b", "milestone": "v0.2"}, tid="A-2"))
+		want = "has no milestone: the next one is v0.2 (set milestone, or leave it out for the backlog)"
+		self.assertEqual(self.s.create({"title": "loose"}, tid="A-3")["warnings"], [f"A-3 {want}"])
+		self.assertEqual(self.s.get("A-3")["title"], "loose")  # a warning, never a refusal
+		got = self.s.create_many([{"id": "A-4", "title": "x"}, {"id": "A-5", "title": "y", "milestone": "v0.2"}])
+		self.assertEqual(got["warnings"], {"#1": [f"A-4 {want}"]})
+		plain = board(tempfile.mkdtemp(dir=self.tmp.name), milestones=[])
+		self.assertNotIn("warnings", plain.create({"title": "a"}, tid="A-1"))
+
+	def test_closing_moves_next(self):
+		self.s.create({"title": "a", "milestone": "v0.1"}, tid="A-1")
+		self.assertEqual(self.s.roadmap()["next"], "v0.1")
 		s = board(self.tmp.name, milestones=[{**MS[0], "closed": True}, *MS[1:]])
 		self.assertEqual(s.roadmap()["next"], "v0.2")
 
@@ -89,6 +125,9 @@ class MilestoneTest(unittest.TestCase):
 		self.s.create({"title": "now", "milestone": "v0.1", "priority": "P2"}, tid="A-2")
 		self.s.create({"title": "urgent later", "milestone": "v0.3", "priority": "P0"}, tid="A-3")
 		self.assertEqual([t["id"] for t in self.s.next_ready()], ["A-3", "A-2", "A-1"])
+		self.s.update("A-2", {"status": "done"})
+		self.s.create({"title": "backlog, older id", "priority": "P2"}, tid="A-0")
+		self.assertEqual([t["id"] for t in self.s.next_ready()], ["A-3", "A-1", "A-0"])  # v0.1 is all done: v0.2 wins the tie now (CORE-117)
 		self.assertEqual(self.s.claim("w")["id"], "A-3")
 
 	def test_split_children_keep_the_milestone(self):
