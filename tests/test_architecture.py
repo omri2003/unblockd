@@ -1,6 +1,11 @@
 """Architecture notes: parsing, ticket -> component mapping, context(), the budget order, problems, REST."""
+import contextlib
+import io
 import json
+import os
 import re
+import shutil
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -8,6 +13,7 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 from unblockd import knowledge as kn
 from unblockd.boards import Boards
@@ -237,6 +243,212 @@ class ArchTest(unittest.TestCase):
 				body = json.loads(r.read())
 			self.assertEqual((r.status, body["folder"], len(body["components"])), (200, "docs/arch", 4))
 			self.assertIn("problems", body)
+
+
+REPO = Path(__file__).resolve().parent.parent
+ARCH = REPO / "docs" / "arch"
+
+
+def _repo_notes() -> dict:
+	"""This repo's own notes, parsed by the same parser the Map uses: {key: _scan result}."""
+	keys = {p.stem for p in ARCH.glob("*.md")}
+	resolve = lambda raw, wiki: (k if (k := Path(raw).stem if not wiki else raw.strip()) in keys else None)
+	return {p.stem: kn._scan(p.read_text(encoding="utf-8"), p.stem, resolve) for p in sorted(ARCH.glob("*.md"))}
+
+
+class RepoArchTest(unittest.TestCase):
+	"""This repo's docs/arch: every module has a note, every note has an edge (DOCS-30)."""
+
+	def test_every_module_has_a_note(self):
+		from unblockd.store import _overlap
+		globs = [g for sc in _repo_notes().values() for g in sc["paths"]]
+		missing = []
+		for f in sorted((REPO / "unblockd").rglob("*.py")):
+			rel = f.relative_to(REPO).as_posix()
+			if f.name != "__init__.py" and not any(_overlap(rel, g) for g in globs):
+				missing.append(f"{rel}: add docs/arch/<name>.md with paths: {rel}")
+		if missing:
+			self.fail(f"{len(missing)} modules no architecture note covers:\n" + "\n".join(missing))
+
+	def test_every_note_has_an_edge(self):
+		notes = _repo_notes()
+		linked = set()
+		for key, sc in notes.items():
+			for _, _, targets, _ in sc["links"]:
+				if targets:
+					linked |= {key, *targets}
+		if alone := sorted(set(notes) - linked):
+			self.fail(f"docs/arch notes with no Connections edge in or out: {', '.join(alone)}: add a `- [name](name.md) — contract` line")
+
+	def test_map_shows_no_problems(self):
+		"""What the Map would flag on this repo's notes: an edge with no contract text, a `paths` glob that matches no file, a link to no note."""
+		with tempfile.TemporaryDirectory() as d:
+			s = Store(Path(d) / "tickets")
+			with mock.patch.object(s.backend, "project_root", return_value=REPO):
+				v = kn.architecture(s)
+		self.assertEqual(v["folder"], "docs/arch")
+		self.assertGreater(len(v["components"]), 20)
+		p = v["problems"]
+		self.assertEqual({k: p[k] for k in ("no_contract", "dead_paths", "broken_links")}, {"no_contract": [], "dead_paths": [], "broken_links": []})
+
+
+def _drift():
+	"""scripts/arch_drift.py, loaded the way CI runs it (a script, not a package module)."""
+	import importlib.util
+	spec = importlib.util.spec_from_file_location("arch_drift", REPO / "scripts" / "arch_drift.py")
+	m = importlib.util.module_from_spec(spec)
+	spec.loader.exec_module(m)
+	return m
+
+
+HAS_GIT = bool(shutil.which("git"))
+GIT_ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@example.com", "GIT_TERMINAL_PROMPT": "0"}
+STORE_NOTE = "---\npaths: pkg/store.py\n---\n# Store\nRules.\n\n## Connections\n- [files](files.md) — {line}\n\n## Notes\n{prose}\n"
+FILES_NOTE = "---\npaths: pkg/files.py\n---\n# Files\n\n## Connections\n- [store](store.md) — Store calls its methods\n"
+STORE_PY = "from . import files\n\n\nclass Store:\n\tdef get(self):\n\t\treturn self.backend.read()\n"
+
+
+@unittest.skipUnless(HAS_GIT, "needs the git binary")
+class DriftTest(unittest.TestCase):
+	"""scripts/arch_drift.py: new cross-module symbols with no Connections line, warn-only."""
+
+	def setUp(self):
+		self.tmp = tempfile.TemporaryDirectory()
+		self.addCleanup(self.tmp.cleanup)
+		self.r = Path(self.tmp.name)
+		self.d = _drift()
+		self.git("init", "-q")
+		self.write({"pkg/__init__.py": "", "pkg/store.py": STORE_PY, "pkg/files.py": "def read():\n\treturn 1\n", "pkg/media.py": "def resolve():\n\tpass\n",
+		            "docs/arch/store.md": STORE_NOTE.format(line="Store calls read", prose=""), "docs/arch/files.md": FILES_NOTE})
+		self.base = self.commit("base")
+
+	def git(self, *a):
+		return subprocess.run(["git", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", *a],
+		                      cwd=self.r, env=GIT_ENV, check=True, capture_output=True, text=True).stdout
+
+	def write(self, files):
+		for k, v in files.items():
+			(self.r / k).parent.mkdir(parents=True, exist_ok=True)
+			(self.r / k).write_text(v, encoding="utf-8", newline="\n")
+
+	def commit(self, msg):
+		self.git("add", "-A")
+		self.git("commit", "-q", "-m", msg)
+		return self.git("rev-parse", "HEAD").strip()
+
+	def run_(self):
+		return self.d.hits(self.r, self.base)
+
+	def test_lazy_import_of_a_module_with_no_note(self):
+		self.write({"pkg/store.py": STORE_PY + "\n\tdef pic(self):\n\t\tfrom . import media\n\t\treturn media.resolve()\n"})
+		self.commit("media")
+		r = self.run_()
+		self.assertEqual([(h["frm"], h["to"], h["symbol"], h["kind"]) for h in r["hits"]],
+		                 [("store", "media", "media", "import"), ("store", "media", "media.resolve", "import")])
+		self.assertEqual(self.d.line(r["hits"][1]), "store -> media: new media.resolve in pkg/store.py; media.py has no note")
+		self.assertEqual(r["unchecked"], [])
+		self.assertEqual([self.d.line(g) for g in self.d.grouped(r["hits"])],  # the checklist: one line per edge
+		                 ["store -> media: new media, media.resolve in pkg/store.py; media.py has no note"])
+		out = io.StringIO()
+		with contextlib.redirect_stdout(out):
+			self.assertEqual(self.d.main(["--root", str(self.r), "--base", self.base]), 0)
+		self.assertEqual(out.getvalue().count("- [ ] "), 1)
+
+	def test_imports_between_files_no_note_covers_are_not_drift(self):
+		self.write({"tests/__init__.py": "", "tests/test_a.py": "GIF = 1\n", "tests/test_b.py": "from .test_a import GIF\nfrom . import test_a\n"})
+		self.commit("tests import tests")
+		self.assertEqual(self.run_(), {"base": self.base, "edges": [], "hits": [], "unchecked": []})
+
+	def test_renamed_file_compares_with_its_old_path(self):
+		self.git("mv", "pkg/store.py", "pkg/rules.py")
+		self.commit("rename")
+		self.assertEqual(self.run_()["edges"], [])  # before: `files` and `read` read as new, the old path's content was never read
+
+	def test_backend_attribute_word_boundary(self):
+		self.write({"pkg/store.py": STORE_PY + "\n\tdef root(self):\n\t\treturn self.backend.project_root()\n"})
+		self.commit("root")
+		h = self.run_()["hits"]
+		self.assertEqual([(x["symbol"], x["kind"], x["to"]) for x in h], [("project_root", "backend", "backend")])
+		self.assertEqual(self.d.line(h[0]), "store -> backend: new project_root in pkg/store.py: not named in docs/arch/store.md Connections")
+		self.write({"docs/arch/store.md": STORE_NOTE.format(line="Store calls read and project_rooted", prose="project_root is new")})
+		self.commit("prose and a longer word only")
+		self.assertEqual([x["symbol"] for x in self.run_()["hits"]], ["project_root"])  # \b: project_rooted does not count; Notes prose does not either
+		self.write({"docs/arch/store.md": STORE_NOTE.format(line="Store calls read and `project_root`", prose="")})
+		self.commit("named in Connections")
+		r = self.run_()
+		self.assertEqual((r["hits"], [(e["symbol"], e["note_has_it"]) for e in r["edges"]]), ([], [("project_root", True)]))
+
+	def test_moved_import_is_not_new(self):
+		self.write({"pkg/store.py": "\n\nclass Store:\n\tdef get(self):\n\t\tfrom . import files\n\t\treturn self.backend.read()\n"})
+		self.commit("move")
+		self.assertEqual(self.run_(), {"base": self.base, "edges": [], "hits": [], "unchecked": []})
+
+	def test_unknown_base_and_parse_error_are_unchecked_and_exit_0(self):
+		r = self.d.hits(self.r, "no-such-branch")
+		self.assertEqual(r["hits"], [])
+		self.assertIn("merge-base", r["unchecked"][0])
+		out = io.StringIO()
+		with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+			self.assertEqual(self.d.main(["--root", str(self.r), "--base", "no-such-branch"]), 0)
+			self.assertEqual(self.d.main(["--bogus"]), 0)  # warn-only, even when called wrong
+		self.assertIn("- unchecked: git merge-base", out.getvalue())
+		self.assertTrue(out.getvalue().rstrip().endswith("not seen: importlib / getattr imports"))
+		self.write({"pkg/store.py": "def (:\n"})
+		self.commit("broken")
+		r = self.run_()
+		self.assertEqual((r["hits"], len(r["unchecked"])), ([], 1))
+		self.assertIn("pkg/store.py: cannot parse", r["unchecked"][0])
+
+	def test_no_notes_at_head_is_unchecked_not_clean(self):
+		self.write({"pkg/store.py": STORE_PY + "\n\tdef pic(self):\n\t\tfrom . import media\n\t\treturn media.resolve()\n"})
+		self.commit("media")
+		r = self.d.hits(self.r, self.base, arch="doc/arch")  # a wrong --arch: before, every edge was dropped and the list read "0 new"
+		self.assertEqual((r["hits"], r["edges"]), ([], []))
+		self.assertEqual(len(r["unchecked"]), 1)
+		self.assertTrue(r["unchecked"][0].startswith("no notes at doc/arch on HEAD"), r["unchecked"])
+		self.git("rm", "-q", "docs/arch/store.md", "docs/arch/files.md")
+		self.write({"docs/arch/README.txt": "notes moved\n"})
+		self.commit("folder with no .md")
+		self.assertEqual(self.d.hits(self.r, self.base)["unchecked"], ["no notes at docs/arch on HEAD"])
+
+	def test_failed_read_is_unchecked_not_absent(self):
+		self.write({"pkg/store.py": STORE_PY + "\n\tdef pic(self):\n\t\tfrom . import media\n\t\treturn media.resolve()\n"})
+		self.commit("media")
+		git = self.d._git
+
+		def slow(root, *a):  # the merge-base read of store.py times out
+			if a[0] == "show" and a[1] == f"{self.base}:pkg/store.py":
+				raise self.d.GitError("git show: timed out after 20 seconds")
+			return git(root, *a)
+		with mock.patch.object(self.d, "_git", slow):
+			r = self.run_()
+		self.assertEqual((r["hits"], r["edges"]), ([], []))  # before: read as absent, so `files` and `read` were new too
+		self.assertEqual(r["unchecked"], ["pkg/store.py: cannot read (git show: timed out after 20 seconds)"])
+		self.write({"pkg/pics.py": "from . import files\n"})  # a file new at head is still read as absent at the base, not unchecked
+		self.commit("new file")
+		r = self.run_()
+		self.assertEqual(r["unchecked"], [])
+		self.assertIn(("pkg/pics.py", "files"), [(e["file"], e["symbol"]) for e in r["edges"]])
+
+	def test_import_error_and_unexpected_errors_still_exit_0(self):
+		with mock.patch.object(self.d, "IMPORT_ERROR", "cannot import unblockd (SyntaxError: x)"):
+			self.assertEqual(self.run_(), {"base": self.base, "edges": [], "hits": [], "unchecked": ["cannot import unblockd (SyntaxError: x)"]})
+		out = io.StringIO()
+		with mock.patch.object(self.d, "hits", side_effect=RuntimeError("boom")), contextlib.redirect_stdout(out):
+			self.assertEqual(self.d.main(["--root", str(self.r), "--base", self.base]), 0)
+		self.assertIn("- unchecked: RuntimeError: boom", out.getvalue())
+
+	def test_replay_on_this_repo(self):
+		"""Raw trigger (every new symbol, before the Connections filter) on the 12 store.py commits since e57a660, where the notes fell behind."""
+		try:
+			cs = subprocess.run(["git", "log", "--format=%H", "e57a660..775389d", "--", "unblockd/store.py"], cwd=REPO,
+			                    capture_output=True, text=True, check=True, timeout=20).stdout.split()
+		except (OSError, subprocess.SubprocessError):
+			self.skipTest("this checkout has no history back to e57a660 (shallow clone)")
+		self.assertEqual(len(cs), 12)
+		raw = [c for c in cs if self.d.hits(REPO, c + "^", c, paths=["unblockd/store.py"])["edges"]]
+		self.assertEqual(sorted(c[:7] for c in raw), ["2c04b90", "6f0bacb", "a855487", "b1886b1"])  # full hashes: a longer abbrev cannot break it
 
 
 if __name__ == "__main__":

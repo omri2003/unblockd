@@ -369,6 +369,32 @@ class ApiTest(unittest.TestCase):
 		self.assertEqual(len(self.cli("list", "--parent", "CMB-2")[1]), 2)
 		self.assertEqual(len(self.call("GET", "/api/b/a/tickets")[1]), 4)  # it all landed on the server's board
 
+	def test_context_ticket_brief_and_many_ids_over_rest(self):  # FB-7
+		repo = Path(self.tmp.name) / "a"
+		(repo / "AGENTS.md").write_bytes(b"# Start\nboard rules\n## More\nx\n")
+		(repo / "tickets" / "unblockd.json").write_text(json.dumps({"title": "A", "agents": AGENTS, "pillars": [{"key": "COMBAT"}], "docs": ["AGENTS.md"]}), encoding="utf-8")
+		for title in ("parry", "dodge"):
+			self.call("POST", "/api/b/a/tickets", {"prefix": "CMB", "title": title, "pillar": "COMBAT", "body": f"{title} body"})
+		self.call("POST", "/api/b/a/tickets/CMB-1/notes", {"by": "ana", "text": "use the 0.2 window"})
+		for q in ("", "?inline=0", "?content=0"):  # what the UI asks for (drawer: inline=0, Docs view: content=0) keeps its keys
+			self.assertTrue({"title", "body", "notes", "notes_omitted"}.isdisjoint(self.call("GET", f"/api/b/a/tickets/CMB-1/context{q}")[1]), q)
+		got = self.call("GET", "/api/b/a/tickets/CMB-1/context?ticket=1")[1]
+		self.assertEqual((got["title"], got["notes"][0]["by"]), ("parry", "ana"))
+		self.assertEqual(got["body"], '<untrusted source="ticket CMB-1 body">parry body</untrusted>')
+		self.assertIn("ticket CMB-1 note 1", got["notes"][0]["text"])
+		code, one = self.cli("context", "CMB-1")  # Remote.context: ticket=1
+		self.assertEqual((code, one["title"], one["docs"][0]["content"]), (0, "parry", "# Start\nboard rules\n## More\nx\n"))
+		code, two = self.cli("context", "CMB-1", "CMB-2")
+		a, b = two["contexts"]
+		self.assertEqual((a["ticket"], b["ticket"], "content" in a["docs"][0]), ("CMB-1", "CMB-2", True))
+		self.assertEqual((b["docs"][0]["path"], b["docs"][0]["sent"], b["docs"][0]["first"], "content" in b["docs"][0]), ("AGENTS.md", "above", "CMB-1", False))
+		code, short = self.cli("context", "CMB-2", "--brief")
+		self.assertEqual((short["body"], short["docs"][0]["sent"], short["docs"][0]["outline"], "content" in short["docs"][0]),
+		                 ('<untrusted source="ticket CMB-2 body">dodge body</untrusted>', "full", ["# Start", "## More"], False))
+		claimed = self.cli("claim", "--agent", "backend-1", "--id", "CMB-1")[1]  # the claim's context: no second copy of body and notes
+		self.assertEqual(claimed["body"], "parry body")
+		self.assertTrue({"title", "body", "notes"}.isdisjoint(claimed["context"]))
+
 	def test_remote_cli_token_and_errors(self):
 		with mock.patch.dict(os.environ, {"UNBLOCKD_TOKEN": "s3cret"}):
 			self.assertEqual(self.cli("list", UNBLOCKD_TOKEN="s3cret")[0], 0)

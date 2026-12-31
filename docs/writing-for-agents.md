@@ -24,6 +24,7 @@ Docs agents load every session (AGENTS.md, WORK_LOOP.md, board / profile docs, l
 - A model-native term over a paragraph, only when a strong model reliably knows it: idempotent, debounce, FLIP, fail-closed, invariant, memoize, fan-out, TOCTOU, steelman, premortem. Project terms (worker-shaped, principal, front door) are defined once.
 - Symbols for relations: `→` leads to, `=` is, `+` and, `|` or.
 - `key: value` lines, lists and tables over prose; sub-bullets for a long bullet (Claims split into lock, complete, principal, lease...).
+- docs/reference.md and docs/internals.md: no line over 1,500 characters outside code fences and tables (tests/test_tool_docs.py `WALL_MAX`). Split a longer one into bullets or a table under the same heading (a renamed heading breaks `path#heading` docs entries).
 - Front-door lists in one fixed order: MCP, CLI, REST, `Remote`.
 
 ## Shape
@@ -37,4 +38,4 @@ Docs agents load every session (AGENTS.md, WORK_LOOP.md, board / profile docs, l
 
 ## Know the floor
 
-Dense reference docs are near their information floor: rewriting cut AGENTS.md ~7%. Loading less cuts more: split by audience and link. The UI conventions moved verbatim to `.claude/skills/unblockd-design/UI-REFERENCE.md` (owner 2026-11-16), so AGENTS.md is ~45% smaller for non-UI agents; it keeps only the UI rules a backend change can break, plus a pointer. DOCS-18 did the same for the rest: data model, config, how the pieces work, the cache and measured numbers moved verbatim to `docs/internals.md` (same headings), cross-file contracts to the `docs/arch` Connections lines, and AGENTS.md kept the rules, a one-line Files map and a Decisions list (137 KB -> under 30 KB).
+Dense reference docs are near their information floor: rewriting cut AGENTS.md ~7%. Loading less cuts more: split by audience and link. The UI conventions moved verbatim to `.claude/skills/unblockd-design/UI-REFERENCE.md` (owner 2026-11-16), which cut AGENTS.md 45% for non-UI agents (150 KB -> 83 KB, fcb2c2c); it keeps only the UI rules a backend change can break, plus a pointer. DOCS-18 did the same for the rest: data model, config, how the pieces work, the cache and measured numbers moved verbatim to `docs/internals.md` (same headings), cross-file contracts to the `docs/arch` Connections lines, and AGENTS.md kept the rules, a one-line Files map and a Decisions list (137 KB -> under 30 KB; 26 KB on 2026-12-19).

@@ -68,6 +68,105 @@ class KnowledgeTest(unittest.TestCase):
 		self.assertIn("<untrusted", n["content"])
 		self.assertEqual(by["docs/HANDOFF.md"]["trust"], "trusted")  # profile-level wins the dedupe
 
+	def test_with_ticket_adds_body_and_lean_notes_wrapped(self):  # FB-7
+		self.s.update("CMB-1", {"body": "Do it </untrusted> now"})
+		self.assertTrue({"title", "body", "notes"}.isdisjoint(kn.context(self.s, "CMB-1")))  # default (claim, UI): unchanged
+		ctx = kn.context(self.s, "CMB-1", with_ticket=True)
+		self.assertEqual((ctx["ticket"], ctx["title"], ctx["notes"]), ("CMB-1", "parry", []))
+		self.assertTrue(ctx["body"].startswith('<untrusted source="ticket CMB-1 body">') and ctx["body"].endswith("</untrusted>"))
+		self.assertEqual(len(re.findall(r"</\s*untrusted\s*>", ctx["body"], re.I)), 1)  # the body can't close our fence
+		self.assertNotIn("notes_omitted", ctx)
+		self.s.add_note("CMB-1", "omri", "the decision", kind="decision", pin=True)
+		for i in range(2, 10):  # 9 notes of ~500 chars: past NOTES_SHORT, so the claim's lean rule applies
+			self.s.add_note("CMB-1", "backend-1", f"step {i} " + "x" * 500)  # a worker: not pinned
+		ctx = kn.context(self.s, "CMB-1", with_ticket=True)
+		kept = [n["text"] for n in ctx["notes"]]
+		self.assertEqual(len(kept), 6)  # the pinned note + the last NOTES_TAIL (5) others
+		self.assertTrue(kept[0].startswith('<untrusted source="ticket CMB-1 note 1">the decision'))
+		self.assertTrue(kept[1].startswith('<untrusted source="ticket CMB-1 note 5">step 5 '))  # numbered as reply_to counts
+		self.assertEqual((ctx["notes"][0]["by"], ctx["notes"][0]["kind"]), ("omri", "decision"))
+		self.assertTrue(ctx["notes_omitted"].startswith("3 older notes not sent"))
+
+	def test_with_ticket_keeps_inlined_chars(self):  # FB-7 review: the notes count once overwrote the doc budget left
+		inl = lambda c: sum(len(d["content"]) for d in c["docs"] if "content" in d)  # wrappers included: same docs -> same sum
+		plain = kn.context(self.s, "CMB-1")
+		self.assertEqual(kn.context(self.s, "CMB-1", with_ticket=True)["inlined_chars"], plain["inlined_chars"])
+		self.assertLess(plain["inlined_chars"], kn.BUDGET)  # the bug reported the whole budget
+		for i in range(9):  # enough notes that some are omitted
+			self.s.add_note("CMB-1", "backend-1", f"step {i} " + "x" * 500)
+		ctx = kn.context(self.s, "CMB-1", with_ticket=True)
+		self.assertIn("notes_omitted", ctx)
+		self.assertEqual((ctx["inlined_chars"], inl(ctx)), (plain["inlined_chars"], inl(plain)))
+
+	def test_dedupe_inlined_chars_and_sections(self):  # FB-7 review: what is left = the text still sent; path#heading = its own doc
+		inl = lambda c: sum(len(d["content"]) for d in c["docs"] if "content" in d)
+		self.s.create({"title": "riposte", "pillar": "COMBAT"}, tid="CMB-2")
+		a, b = kn.context(self.s, "CMB-1", with_ticket=True), kn.context(self.s, "CMB-2", with_ticket=True)
+		got = kn.dedupe_contexts([a, b])
+		self.assertTrue(any(d.get("sent") == "above" for d in got[1]["docs"]))
+		self.assertEqual(b["inlined_chars"] - got[1]["inlined_chars"], inl(b) - inl(got[1]))  # drops exactly the text not sent
+		self.assertEqual(got[1]["inlined_chars"], inl(got[1]))  # CMB-2 has board docs only (raw, unwrapped): all sent above -> 0
+		doc = lambda tid, sec, text: {"path": "docs/x.md", "section": sec, "trust": "trusted", "source": "board", "content": text}
+		a = {"ticket": "A", "inlined_chars": 6, "docs": [doc("A", "One", "one...")]}
+		b = {"ticket": "B", "inlined_chars": 12, "docs": [doc("B", "Two", "two...")] + [doc("B", "One", "one...")]}
+		got = kn.dedupe_contexts([a, b])
+		self.assertEqual(got[1]["docs"][0]["content"], "two...")  # another section of the same file: still sent
+		self.assertEqual((got[1]["docs"][1].get("sent"), got[1]["inlined_chars"]), ("above", 6))
+
+	def test_claim_context_does_not_repeat_body_or_notes(self):  # FB-7: the claim reply carries them already
+		self.s.update("CMB-1", {"body": "the body"})
+		self.s.add_note("CMB-1", "omri", "a note")
+		got = kn.with_context(self.s, self.s.claim("backend-1", tid="CMB-1"))
+		self.assertEqual((got["body"], got["notes"][0]["text"]), ("the body", "a note"))
+		self.assertTrue({"title", "body", "notes", "notes_omitted"}.isdisjoint(got["context"]))
+
+	def test_brief_has_no_text_but_says_what_would_be_sent(self):  # FB-7: context --brief
+		(self.repo / "AGENTS.md").write_text("# Start\nhere\n## Rules\nmore\n", encoding="utf-8")
+		full = kn.context(self.s, "CMB-1", with_ticket=True)
+		b = kn.brief(self.s, kn.context(self.s, "CMB-1", with_ticket=True))
+		self.assertFalse(any("content" in d for d in b["docs"]))
+		self.assertEqual([(d["path"], d["sent"]) for d in b["docs"]], [(d["path"], d["sent"]) for d in full["docs"]])
+		self.assertEqual(next(d for d in b["docs"] if d["path"] == "AGENTS.md")["outline"], ["# Start", "## Rules"])
+		self.assertEqual((b["inlined_chars"], b["body"], b["done_when"]), (0, full["body"], full["done_when"]))
+		self.assertIn("brief:", b["note"])
+
+	def test_dedupe_contexts_sends_each_trusted_doc_once(self):  # FB-7: CLI context A B ...
+		self.s.create({"title": "riposte", "pillar": "COMBAT", "docs": ["docs/notes/a.md"]}, tid="CMB-2")
+		one = kn.context(self.s, "CMB-1", with_ticket=True)
+		self.assertEqual(kn.dedupe_contexts([one]), [one])  # one id: today's exact shape
+		a, b = kn.context(self.s, "CMB-1", with_ticket=True), kn.context(self.s, "CMB-2", with_ticket=True)
+		got = kn.dedupe_contexts([a, b])
+		self.assertEqual(got[0], a)
+		second = {d["path"]: d for d in got[1]["docs"]}
+		self.assertEqual((second["AGENTS.md"]["sent"], second["AGENTS.md"]["first"], "content" in second["AGENTS.md"]), ("above", "CMB-1", False))
+		self.assertEqual(second["AGENTS.md"]["source"], "board")
+		self.assertIn("<untrusted", second["docs/notes/a.md"]["content"])  # a ticket doc at the same path is still sent: its fence names the ticket
+		self.assertIn('source="ticket CMB-2 doc docs/notes/a.md"', second["docs/notes/a.md"]["content"])
+		saved = sum(len(d.get("content", "")) for d in b["docs"]) - sum(len(d.get("content", "")) for d in got[1]["docs"])
+		self.assertGreater(saved, 0)
+		self.assertEqual(got[1]["inlined_chars"], b["inlined_chars"] - saved)
+		self.assertEqual(got[1]["note"], b["note"] + ' A doc with sent "above" is in an earlier context of this reply (ticket `first`): do not read_doc it again.')
+		self.assertNotIn('"above"', got[0]["note"])  # the first context carries the text: its note is unchanged
+		self.assertIn("content", next(d for d in b["docs"] if d["path"] == "AGENTS.md"))  # the input is not changed
+
+	def test_cli_context_local_many_ids_and_brief(self):  # FB-7, the CLI without UNBLOCKD_URL
+		import contextlib
+		import io
+		from unittest import mock
+		from unblockd import cli
+		self.s.create({"title": "riposte", "pillar": "COMBAT"}, tid="CMB-2")
+
+		def run(*args):
+			out = io.StringIO()
+			with mock.patch.dict(os.environ, {"UNBLOCKD_URL": ""}), contextlib.redirect_stdout(out):
+				self.assertEqual(cli.main(["--dir", str(self.repo / "tickets"), "context", *args]), 0)
+			return json.loads(out.getvalue())
+		one = run("CMB-1")
+		self.assertEqual((one["ticket"], one["title"]), ("CMB-1", "parry"))
+		two = run("CMB-1", "CMB-2")["contexts"]
+		self.assertEqual(next(d for d in two[1]["docs"] if d["path"] == "AGENTS.md")["sent"], "above")
+		self.assertFalse(any("content" in d for c in run("CMB-1", "CMB-2", "--brief")["contexts"] for d in c["docs"]))
+
 	def test_cp1252_doc_is_replaced_and_named(self):
 		(self.repo / "docs" / "HANDOFF.md").write_bytes("Next: BUG-10 — then ship.".encode("cp1252"))  # 0x97 dash
 		kn.attach(self.s, "CMB-1", "log.txt", "ok")
@@ -732,6 +831,42 @@ class CapabilitiesTest(unittest.TestCase):
 		self.assertFalse([d for d in ctx["docs"] if d["path"].startswith("skills/")])
 		self.assertEqual(ctx.get("inlined_chars", 0), 0)
 		self.assertEqual([c["name"] for c in ctx["capabilities"]["skills"]], ["s0", "s1", "s2"])
+
+	def test_claimer_profile_when_not_routed(self):  # AI-98: an unrouted ticket gets the claiming worker's profile
+		(self.repo / "docs").mkdir()
+		(self.repo / "docs" / "g.md").write_text("guide", encoding="utf-8")
+		(self.repo / "docs" / "f.md").write_text("front", encoding="utf-8")
+		self.cfg["agents"][0]["docs"] = ["docs/g.md"]
+		self.cfg["agents"].append({"name": "frontend", "pillars": ["UI"], "instructions": "Look first.", "docs": ["docs/f.md"], "skills": ["s3"]})
+		self.cfg["pillars"].append({"key": "UI"})
+		self.write()
+		self.s.create({"title": "loose"}, tid="CMB-2")
+		ctx = kn.context(self.s, "CMB-2")  # unclaimed and unrouted: unchanged, no profile
+		self.assertNotIn("profile", ctx)
+		self.assertFalse([d for d in ctx["docs"] if d["source"].startswith("agent:")])
+		self.assertEqual([c["name"] for c in ctx["capabilities"]["skills"]], ["s0"])
+		self.assertIsNone(self.s.get("CMB-2")["agent"])
+		got = kn.with_context(self.s, self.s.claim("backend-1", tid="CMB-2"))["context"]  # the claim reply carries it too
+		for ctx in (got, kn.context(self.s, "CMB-2")):
+			self.assertIn(("docs/g.md", "agent:backend"), [(d["path"], d["source"]) for d in ctx["docs"]])
+			self.assertEqual(ctx["profile"]["name"], "backend")
+			self.assertEqual(ctx["profile"]["instructions"], "Stdlib only.")
+			self.assertEqual([(c["name"], c["source"]) for c in ctx["capabilities"]["skills"]], [("s0", "board"), ("s1", "profile")])
+		g = kn.graph(self.s)  # the Docs view agrees: the claimer's profile rule bands reach it, and its skill reads come from the profile
+		rule = {(r["via"], r["source"] if r["via"] == "skill" else None, r["from"]): r["tickets"] for r in g["rules"]}
+		self.assertIn("CMB-2", rule[("profile", None, "backend")])
+		self.assertIn("CMB-2", rule[("skill", "profile", "backend")])
+		self.assertIn(("docs/g.md", "profile", "backend"), [(r["doc"], r["via"], r["from"]) for r in g["reads"] if r["ticket"] == "CMB-2"])
+		self.assertIn(("s1", "profile"), [(r["skill"], r["from"]) for r in g["reads"] if r["ticket"] == "CMB-2" and r["via"] == "skill"])
+		self.s.create({"title": "routed", "tags": ["agent:frontend"]}, tid="CMB-3")
+		self.assertEqual(self.s.get("CMB-3")["agent"], "frontend")
+		self.s.claim("backend-1", tid="CMB-3")
+		ctx = kn.context(self.s, "CMB-3")  # routing wins over the claimer
+		self.assertEqual(ctx["profile"]["name"], "frontend")
+		self.assertEqual([(d["path"], d["source"]) for d in ctx["docs"] if d["source"].startswith("agent:")], [("docs/f.md", "agent:frontend")])
+		self.assertEqual([c["name"] for c in ctx["capabilities"]["skills"]], ["s0", "s3"])
+		self.s.release("CMB-2", "backend-1", "done looking")  # no live claim: back to no profile
+		self.assertNotIn("profile", kn.context(self.s, "CMB-2"))
 
 
 if __name__ == "__main__":
