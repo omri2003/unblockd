@@ -2138,10 +2138,12 @@ try {
 	}
 	// 7b. loading states: slow /tickets and /api/needs (held until released) show skeleton bars, never "No tickets yet" or "Nothing needs you";
 	// a slow write you started shows the top bar; a failed /api/needs says so
+	// one thing that needs you, whatever the blocks before left on the board: the badge then shows that this answer was painted
+	const oneNeed = (page) => page.route(/\/api\/needs\?board=example$/, (r) => r.fulfill({ json: [{ id: 'example', title: 'Example', items: [{ id: 'API-2', kind: 'stuck', title: 'REST endpoints', priority: 'P1', score: 1, unblocks: 0, since: '2026-01-01T00:00:00', waiting_on: '', missing_blockers: [], stale_days: 9, done_when: [], guidelines: [] }] }] }));
 	{ // independent requests go out together and each part paints when its own answer lands: Docs opens while /tickets and /api/boards are still held, and asks for its data once
 		const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page; const errs = [], asked = []; watchErrors(page, errs);
 		page.on('request', (r) => { const m = /\/api\/(?:b\/[^/]+\/)?(\w+)(\?|$)/.exec(r.url()); if (m) asked.push(m[1]); });
-		const tg = await gate(page, '**/tickets'), bg = await gate(page, '**/api/boards');
+		const tg = await gate(page, '**/tickets'), bg = await gate(page, '**/api/boards'); await oneNeed(page);
 		await page.goto(base + '?board=example&view=docs'); await page.waitForSelector('#dT .dn'); await page.waitForSelector('#needsBadge:not([hidden])');
 		ok(tg.held === 1 && bg.held === 1, `Docs should not wait for the tickets or the board list (${tg.held}, ${bg.held})`);
 		await tg.off(); await bg.off(); await page.waitForTimeout(100);
@@ -2150,7 +2152,7 @@ try {
 	}
 	{ // the first Map click: the architecture is asked for once the board is up (never while the tickets are on their way), and a click meanwhile joins that request
 		const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page; const errs = []; watchErrors(page, errs);
-		const tg = await gate(page, '**/tickets'), ag = await gate(page, '**/architecture');
+		const tg = await gate(page, '**/tickets'), ag = await gate(page, '**/architecture'); await oneNeed(page);
 		await page.goto(base + '?board=example&view=board'); await page.waitForSelector('#needsBadge:not([hidden])'); ok(!ag.held, 'the architecture must not be asked for before the board is painted');
 		await tg.off(); await page.waitForSelector('#board .card'); for (let i = 0; !ag.held && i < 40; i++) await page.waitForTimeout(50);
 		ok(ag.held === 1, `the architecture should be asked for right after the first paint (${ag.held} requests)`);
@@ -2205,11 +2207,10 @@ try {
 		}
 		{ // a write shows from its own reply, while /tickets is still on its way; a poll asked before the write does not put the old value back
 			await send('PATCH', '/ZZ-90', { priority: 'P3' }); await page.reload(); await page.waitForSelector('#board .card[data-open="ZZ-90"]'); await page.waitForTimeout(300);
-			const prio = () => page.evaluate(() => BY.get('ZZ-90').priority); let open, n = 0; const shut = new Promise((r) => { open = r; });
+			const prio = () => page.evaluate(() => /P\d/.exec(document.querySelector('#board .card[data-open="ZZ-90"]').innerHTML)?.[0]); let open, n = 0; const shut = new Promise((r) => { open = r; });
 			const h = async (r) => { n++; const res = await r.fetch(); await shut; await r.fulfill({ response: res }); }; // every /tickets answer: read now, delivered later
 			await page.route('**/tickets', h); await backOnTab(page); while (!n) await page.waitForTimeout(20); await page.waitForTimeout(200);
-			await page.focus('#board .card[data-open="ZZ-90"]'); await page.keyboard.press('p'); await page.keyboard.press('1'); await page.waitForFunction(() => BY.get('ZZ-90').priority === 'P1', null, { timeout: 2000 });
-			ok(/P1/.test(await page.innerHTML('#board .card[data-open="ZZ-90"]')), 'the card shows the write before /tickets answers');
+			await page.focus('#board .card[data-open="ZZ-90"]'); await page.keyboard.press('p'); await page.keyboard.press('1'); await page.waitForFunction(() => /P1/.test(document.querySelector('#board .card[data-open="ZZ-90"]')?.innerHTML), null, { timeout: 2000 }).catch(() => ok(false, 'the card does not show the write before /tickets answers'));
 			open(); await page.waitForTimeout(400); ok(await prio() === 'P1', 'a poll asked before the write put the old value back: ' + await prio()); await page.unroute('**/tickets', h);
 		}
 		await to('example'); await on('example'); await page.goBack(); await on('zsecond'); await page.goForward(); await on('example'); ok(/board=example/.test(page.url()), 'Back / Forward between visited boards: ' + page.url());
