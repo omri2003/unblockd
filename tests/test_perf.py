@@ -52,6 +52,7 @@ BUDGETS = {
 	"/api/b/big/overlaps": (50, "33 / -"),  # CORE-91: one runtime doc, no ticket read
 	"/api/b/big/architecture": (924, "577 / 616"),
 	"/api/b/big/doc?path=docs/guide.md": (78, "52 / -"),  # AI-116: + one unresolved [[wikilink]] per fixture doc, Windows py3.13 (was 40 / 39)
+	"/api/b/big/doc?wiki=1&path=docs/guide.md": (78, "52 / -"),  # UI-132: what the doc viewer sends; wiki comes from the same pass
 	"/api/b/big/docs/docs/guide.md": (56, "37 / -"),  # API-20: a doc to edit (text + sha); measured on Windows only
 	"/api/b/big/tickets": (812, "541 / 537"),
 	"/api/b/big/tickets?status=todo": (812, "541 / 537"),
@@ -267,6 +268,8 @@ class PerfTest(unittest.TestCase):
 				print(f"  {n:6}  {path}", file=sys.stderr)
 		ctx = "/api/b/big/tickets/API-7/context"
 		self.assertEqual(got[ctx + "?ticket=1"], got[ctx], "context?ticket=1 must read the ticket text from the same store.get: 0 extra filesystem calls")
+		doc = "path=docs/guide.md"
+		self.assertEqual(got["/api/b/big/doc?wiki=1&" + doc], got["/api/b/big/doc?" + doc], "doc?wiki=1 must fill wiki in the same pass as links: 0 extra filesystem calls")  # UI-132
 		for path, (budget, measured) in BUDGETS.items():
 			with self.subTest(route=path):
 				self.assertLessEqual(got[path], budget, f"GET {path} made {got[path]} filesystem calls, budget {budget} "
