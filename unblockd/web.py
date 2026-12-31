@@ -1094,6 +1094,11 @@ class Handler(BaseHTTPRequestHandler):
 			super().log_message(fmt, *args)
 
 
+def _key_line(ks: dict) -> str:
+	fp = f", fingerprint {ks['fingerprint']}" if ks.get("fingerprint") else ""
+	return f"secret key: {ks['key']}{fp} ({ks['passwords']} stored passwords)" + (f": {ks['error']}" if ks.get("error") else "")
+
+
 def main():
 	global USERS
 	host, port = os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", "8787"))
@@ -1104,8 +1109,7 @@ def main():
 		try:
 			i = BOARDS.system.info()
 			print(f"system database: {i['url']} (schema {i['schema']}, {i['boards']} registered boards)", flush=True)
-			ks = BOARDS.system.key_status()
-			print(f"secret key: {ks['key']} ({ks['passwords']} stored passwords)" + (f": {ks['error']}" if ks.get("error") else ""), flush=True)
+			print(_key_line(BOARDS.system.key_status()), flush=True)
 		except Exception as e:  # noqa: BLE001 - the scanned boards still work
 			print(f"system database: {BOARDS.system.where}: {e} (registered boards are not listed)", flush=True)
 	print(f"unblockd on http://{'localhost' if host in ('0.0.0.0', '127.0.0.1') else host}:{port}  boards: "

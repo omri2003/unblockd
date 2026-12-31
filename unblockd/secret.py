@@ -66,6 +66,8 @@ def key(system, create: bool = False) -> str:
 			k = _generate(p)
 		except OSError as e:
 			raise TicketError(f"can't read the secret key {p.as_posix()} ({e.strerror or e}): fix its permissions, or set {ENV}") from None
+		except UnicodeDecodeError:
+			raise TicketError(f"the secret key {p.as_posix()} is not UTF-8 text: put the backed-up key file back, or set {ENV}") from None
 		where = p.as_posix()
 	else:
 		where = ENV
@@ -73,6 +75,14 @@ def key(system, create: bool = False) -> str:
 		raise TicketError(f"the secret key ({where}) is {len(k)} characters; use at least {MIN_LEN} random ones, "
 		                  "e.g. python -c \"import secrets; print(secrets.token_urlsafe(48))\"")
 	return k
+
+
+def fingerprint(system) -> str | None:
+	"""12 hex characters that tell one key from another (CORE-126), safe to print: a hash of a fixed label + the key, so it is
+	neither the key nor the Fernet key (which is the key's own hash). None = no key yet; a key that can't be used raises."""
+	if not (os.environ.get(ENV) or os.environ.get(ENV + "_FILE") or key_file(system).exists()):
+		return None
+	return hashlib.sha256(b"unblockd key fingerprint\0" + key(system).encode("utf-8")).hexdigest()[:12]
 
 
 def _generate(p: Path) -> str:
