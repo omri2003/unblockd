@@ -77,8 +77,9 @@ def _denied(e: Exception) -> bool:
 	return type(e).__name__ == "InsufficientPrivilege" or "readonly" in str(e)
 
 
-def sql(c, meta: str, steps: list[str], where: str, mode: str = "auto") -> dict:
-	"""Bring one SQL database (an open sql._Conn) to len(steps). Statements are split on ';'; {BLOB} = BLOB / BYTEA, {NOW} = now.
+def sql(c, meta: str, steps: list, where: str, mode: str = "auto") -> dict:
+	"""Bring one SQL database (an open sql._Conn) to len(steps). A step is SQL text (statements are split on ';'; {BLOB} = BLOB /
+	BYTEA, {NOW} = now) or a function(conn) that runs its own statements.
 	A current database is only read (no transaction, no DDL); the lock and the meta table are taken only to upgrade."""
 	target = len(steps)
 	have = _have(c, meta)
@@ -105,6 +106,9 @@ def sql(c, meta: str, steps: list[str], where: str, mode: str = "auto") -> dict:
 					c.q(f"CREATE TABLE IF NOT EXISTS {meta} (k TEXT PRIMARY KEY, v TEXT NOT NULL)")
 				now = datetime.now(timezone.utc).isoformat(timespec="seconds")
 				for step in steps[have or 0:]:
+					if callable(step):  # a step that must look first (e.g. add a column only when it is missing): step(conn)
+						step(c)
+						continue
 					text = step.replace("{BLOB}", "BLOB" if c.kind == "sqlite" else "BYTEA").replace("{NOW}", now)
 					for stmt in filter(str.strip, text.split(";")):
 						c.q(stmt)

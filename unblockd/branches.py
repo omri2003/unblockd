@@ -264,9 +264,12 @@ class Syncer:
 		self.boards, self.scanner = boards, Scanner(token, github_token)
 
 	def poll(self) -> None:
-		for bid in self.boards.all():
+		L = self.boards.listing()  # one listing per pass, not one per board
+		for bid, where in L["boards"].items():
+			if isinstance(where, Path) and not where.is_dir():  # moved to the trash since the listing: opening would create it again
+				continue
 			try:
-				store = self.boards.get(bid)
+				store = self.boards._open(bid, where, L)
 			except Exception as e:  # noqa: BLE001  one broken board must not stop the others
 				print(f"branches: {bid}: {e}", flush=True)
 				continue
@@ -283,6 +286,8 @@ class Syncer:
 				self.scanner.warned.add(bid)
 			elif not data.get("error"):
 				self.scanner.warned.discard(bid)
+			if not store.dir.is_dir():  # moved to the trash during the scan: never write into a folder that is gone
+				continue
 			write(store._rt(), data)
 
 
