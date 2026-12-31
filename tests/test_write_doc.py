@@ -173,7 +173,12 @@ class DocEdits(unittest.TestCase):
 	def tearDown(self):
 		self.tmp.cleanup()
 
+	def sha(self):
+		return kn.doc_sha(self.guide.read_bytes())
+
 	def propose(self, text="# Guide\n\nTwo.\n", path="docs/guide.md", by="backend-1", **kw):
+		if path == "docs/guide.md":  # the one doc that exists: a worker sends the sha it read
+			kw.setdefault("expected", self.sha())
 		return kn.write_doc(self.s, path, text, by=by, ticket=self.t, reason="say two", **kw)
 
 	def test_needs_you_shows_it_and_accept_writes_it(self):
@@ -257,17 +262,17 @@ class DocEdits(unittest.TestCase):
 		self.assertEqual(len(kn.edit_items(self.s)), 50)
 
 	def test_reason_is_kept_to_300_chars(self):
-		eid = kn.write_doc(self.s, "docs/guide.md", "# Guide\n\nTwo.\n", by="backend-1", ticket=self.t, reason="a" * 300 + "b" * 100)["proposal"]
+		eid = kn.write_doc(self.s, "docs/guide.md", "# Guide\n\nTwo.\n", by="backend-1", ticket=self.t, expected=self.sha(), reason="a" * 300 + "b" * 100)["proposal"]
 		self.assertEqual(kn.edit_items(self.s)[0]["reason"], "a" * 300)
 		self.assertEqual(self.s.activity(limit=1)[0]["note"], "edit docs/guide.md: " + "a" * 300)
 		kn.reject_doc_edit(self.s, eid, "omri", "c" * 300 + "d" * 50)
 		self.assertEqual(self.s.activity(limit=1)[0]["note"], "docs/guide.md proposed by backend-1: " + "c" * 300)
 
 	def test_reason_is_one_line(self):  # docs: "the one-line `reason`": every whitespace run (newlines too) = one space, then the 300 cap
-		eid = kn.write_doc(self.s, "docs/guide.md", "# Guide\n\nTwo.\n", by="backend-1", ticket=self.t, reason="  say\ntwo\r\n\n\tnow  ")["proposal"]
+		eid = kn.write_doc(self.s, "docs/guide.md", "# Guide\n\nTwo.\n", by="backend-1", ticket=self.t, expected=self.sha(), reason="  say\ntwo\r\n\n\tnow  ")["proposal"]
 		self.assertEqual(kn.edit_items(self.s)[0]["reason"], "say two now")
 		self.assertEqual(self.s.activity(limit=1)[0]["note"], "edit docs/guide.md: say two now")
-		long = kn.write_doc(self.s, "docs/guide.md", "# Guide\n\nThree.\n", by="backend-1", ticket=self.t, reason="a\n" * 200)["proposal"]  # 400 chars as one line
+		long = kn.write_doc(self.s, "docs/guide.md", "# Guide\n\nThree.\n", by="backend-1", ticket=self.t, expected=self.sha(), reason="a\n" * 200)["proposal"]  # 400 chars as one line
 		self.assertNotEqual(long, eid)
 		self.assertEqual(kn.edit_items(self.s)[0]["reason"], ("a " * 150)[:300])
 		kn.reject_doc_edit(self.s, long, "omri", "not\n\nnow\n")
@@ -313,9 +318,43 @@ class DocEdits(unittest.TestCase):
 	def test_proposing_the_text_the_doc_has_stores_nothing(self):
 		for text in ("# Guide\n\nOne.\n", "# Guide\n\nOne."):  # a browser drops the final newline: still the same doc
 			with self.subTest(text=text):
-				self.assertEqual(self.propose(text), {"path": "docs/guide.md", "sha": kn.doc_sha(b"# Guide\n\nOne.\n"), "unchanged": True})
+				for kw in ({}, {"expected": None}):  # nothing to lose, so no sha needed either
+					self.assertEqual(self.propose(text, **kw), {"path": "docs/guide.md", "sha": kn.doc_sha(b"# Guide\n\nOne.\n"), "unchanged": True})
 		self.assertEqual(kn.edit_items(self.s), [])
 		self.assertNotIn("doc_proposed", [e["event"] for e in self.s.activity(limit=20)])
+
+	def test_an_existing_doc_needs_the_sha_the_worker_read(self):  # AI-117: no sha was taken as "read the doc as it is now"
+		self.guide.write_bytes(b"# Guide\n\nOne.\n\nSomeone's new line.\n")
+		for sha in (None, "", '""', "  "):
+			with self.subTest(sha=sha):
+				with self.assertRaisesRegex(TicketError, r"^docs/guide\.md exists: read it again, redo your edit on that text and pass its sha \(MCP read_doc -> sha=, CLI doc -> --sha, REST GET docs/docs/guide\.md -> If-Match\)"):
+					self.propose("# Guide\n\nOne, edited from an old copy.\n", expected=sha)
+		self.assertEqual(kn.edit_items(self.s), [])  # nothing waits, so nobody can accept the loss
+		self.assertTrue(self.propose(expected=kn.read_doc(self.s, "docs/guide.md")["sha"])["proposal"])  # the sha read_doc gives is the one
+
+	def test_read_doc_never_pairs_old_text_with_a_newer_sha(self):  # AI-117: that sha would let the edit undo the write between the two reads
+		from unittest import mock
+		real = kn._decode
+		def decode_then_written(p):
+			out = real(p)
+			self.guide.write_bytes(b"# Guide\n\nWritten in between.\n")
+			return out
+		with mock.patch.object(kn, "_decode", decode_then_written):
+			d = kn.read_doc(self.s, "docs/guide.md")
+		self.assertEqual((d["content"], d["sha"]), ("# Guide\n\nOne.\n", kn.doc_sha(b"# Guide\n\nOne.\n")))
+		with self.assertRaises(Conflict):
+			self.propose("# Guide\n\nMine.\n", expected=d["sha"])
+
+	def test_a_section_carries_no_sha(self):  # it would let a worker save one section as the whole doc
+		self.assertNotIn("sha", kn.read_doc(self.s, "docs/guide.md#guide"))
+
+	def test_a_doc_that_is_not_utf8_is_not_proposed_over(self):  # AI-117: read_doc shows U+FFFD for its bad bytes; Accept would write them
+		raw = b"# Guide\n\nOne \x97 two.\n"
+		self.guide.write_bytes(raw)
+		d = kn.read_doc(self.s, "docs/guide.md")
+		with self.assertRaisesRegex(TicketError, r"^docs/guide\.md is not valid UTF-8 \(first bad byte 0x97 at offset 13,.*re-save the file as UTF-8 before editing it here$"):
+			self.propose(d["content"] + "More.\n", expected=d["sha"])
+		self.assertEqual((kn.edit_items(self.s), self.guide.read_bytes()), ([], raw))
 
 	def test_a_new_doc_needs_an_existing_folder(self):
 		with self.assertRaisesRegex(TicketError, r"^folder nope does not exist: docs are created in an existing folder$"):
