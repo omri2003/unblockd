@@ -432,6 +432,10 @@ class MongoBackend:
 		d = self.db.ub_docs.find_one({"board": self.board, "name": name}, {"d": 1}, session=self._s)
 		return d["d"] if d else {}
 
+	def doc_names(self) -> list[str]:
+		"""Every runtime document's name (the purge of a deleted board exports them all)."""
+		return sorted(self.db.ub_docs.distinct("name", {"board": self.board}, session=self._s))
+
 	def put_doc(self, name: str, doc: dict) -> None:
 		with self._tx():
 			self.db.ub_docs.update_one({"board": self.board, "name": name}, {"$set": {"d": doc}}, upsert=True, session=self._s)

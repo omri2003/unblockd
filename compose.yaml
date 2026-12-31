@@ -20,6 +20,9 @@ x-unblockd: &unblockd   # shared by both services
   environment: &env
     ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}   # enables the chat; put it in .env
     UNBLOCKD_TOKEN: ${UNBLOCKD_TOKEN:-}   # optional shared token for the API and MCP (see README)
+    # Sign-in with users and roles (docs/reference.md "Users and roles"). On a server several people use, set UNBLOCKD_USERS=1
+    # in .env: the start is then refused whenever the users can't be read, instead of guessing.
+    UNBLOCKD_USERS: ${UNBLOCKD_USERS:-}
     # The containers bind 0.0.0.0 inside, which the server refuses without a token. That is safe here only because the ports
     # below are published on 127.0.0.1. Publishing wider (or `docker run -p 8787:8787` without a token) should fail: set
     # UNBLOCKD_TOKEN then, don't copy this line.
