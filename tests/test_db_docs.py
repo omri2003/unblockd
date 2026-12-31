@@ -50,6 +50,19 @@ class _Docs:
 		self.assertEqual(g["links"], ["docs/rules.md"])
 		self.assertEqual(kn.read_doc(self.s, "docs/guide.md#movement")["content"].strip(), "## Movement\n\nRun.")
 
+	def test_a_workers_doc_edit_waits_then_lands_in_the_database(self):  # AI-84
+		kn.write_doc(self.s, "docs/guide.md", GUIDE)
+		self.s.update_board({"agents": [{"name": "backend"}]})
+		t = self.s.create({"title": "parry"}, prefix="PAY")["id"]
+		self.s.claim("backend-1", t)
+		got = kn.write_doc(self.s, "docs/guide.md", GUIDE + "\nMore.\n", expected=kn.get_doc(self.s, "docs/guide.md")["sha"], by="backend-1", ticket=t)
+		self.assertEqual(kn.get_doc(self.s, "docs/guide.md")["content"], GUIDE)  # nothing written yet
+		other = Store(self.loc)  # another process sees the same waiting edit: it is in the connector, not in memory
+		self.assertEqual([i["edit"] for i in other.needs() if i["kind"] == "doc_edit"], [got["proposal"]])
+		kn.accept_doc_edit(other, got["proposal"], "omri")
+		self.assertEqual(kn.get_doc(Store(self.loc), "docs/guide.md")["content"], GUIDE + "\nMore.\n")
+		self.assertEqual(kn.edit_items(self.s), [])
+
 	def test_docs_view_suggests_and_sizes_stored_docs(self):
 		kn.write_doc(self.s, "docs/api.md", "# API\n\n## Routes\n\nAll of it lives in unblockd/web.py.\n")
 		kn.write_doc(self.s, "docs/other.md", "# Other\n\nnothing\n")

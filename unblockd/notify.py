@@ -33,6 +33,10 @@ def _line(board: str, e: dict, titles: dict) -> str | None:
 		return f"📝 {board}: {tid} {titles.get(tid, '')} proposed by {who}: accept or reject it in Needs you"
 	if ev == "accepted":
 		return f"👍 {board}: {tid} {titles.get(tid, '')} accepted by {who}"
+	if ev == "doc_proposed":  # AI-84: a worker's doc edit waits for a person
+		return f"📝 {board}: {who} proposes a doc edit for {tid} ({note}): accept or reject it in Needs you"
+	if ev in ("doc_accepted", "doc_rejected"):
+		return f"{'👍' if ev == 'doc_accepted' else '↩'} {board}: doc edit {ev[4:]} by {who} — {note}"
 	if ev == "approved":
 		return f"✅ {board}: {tid} {titles.get(tid, '')} approved by {who}"
 	if ev == "reported":  # CORE-68 / CORE-83: a person wrote the summary a hand-closed ticket lacked
