@@ -540,6 +540,7 @@ def attach(store, tid: str, name: str, content: str) -> dict:
 		raise TicketError(f"{name}: only text files can be attached ({', '.join(sorted(e for e in TEXT_EXT if e))})")
 	if not isinstance(content, str):
 		raise TicketError("content must be text")
+	store.writable()
 	data = content.encode("utf-8")
 	if len(data) > attach_limit(store):
 		mb = store.config["attachment_max_mb"]
@@ -554,6 +555,7 @@ def attach(store, tid: str, name: str, content: str) -> dict:
 def detach(store, tid: str, name: str) -> dict:
 	if not NAME_RE.match(name or ""):
 		raise TicketError(f"bad file name {name!r}")
+	store.writable()
 	if not store.backend.delete_attachment(store._valid(tid), name):
 		raise TicketError(f"{tid} has no file {name}")
 	store._log("detach", tid, None, name)
