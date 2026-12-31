@@ -783,6 +783,33 @@ class KnowledgeTest(unittest.TestCase):
 			kn.LIST_MAX = old
 
 
+class VaultFolderTest(unittest.TestCase):
+	"""A docs folder that is an Obsidian vault: its .obsidian settings (app, workspace, plugin data.json, which may hold tokens) are
+	never sent to workers, like the project walk skips dot-folders; a file or glob entry that names a hidden folder is still read."""
+	def test_folder_and_glob_entries_skip_dot_folders(self):
+		with tempfile.TemporaryDirectory() as d:
+			repo = Path(d)
+			(repo / "vault" / ".obsidian" / "plugins" / "x").mkdir(parents=True)
+			(repo / "vault" / ".obsidian" / "app.json").write_text("{}", encoding="utf-8")
+			(repo / "vault" / ".obsidian" / "plugins" / "x" / "data.json").write_text('{"token": "secret"}', encoding="utf-8")
+			(repo / "vault" / "node_modules").mkdir()
+			(repo / "vault" / "node_modules" / "m.md").write_text("dep", encoding="utf-8")
+			(repo / "vault" / "Auth.md").write_text("# Auth\n", encoding="utf-8")
+			(repo / ".claude" / "skills" / "s").mkdir(parents=True)
+			(repo / ".claude" / "skills" / "s" / "SKILL.md").write_text("skill", encoding="utf-8")
+			(repo / "tickets").mkdir()
+			(repo / "tickets" / "unblockd.json").write_text("{}", encoding="utf-8")
+			s = Store(repo / "tickets")
+			paths = lambda e: [x[0] for x in kn.expand(s, e)]
+			self.assertEqual(paths("vault"), ["vault/Auth.md"])
+			self.assertEqual(paths("vault/**/*.json"), ["vault/**/*.json"])  # nothing matches: an error item, no settings file
+			self.assertEqual(paths(".claude/skills/*/SKILL.md"), [".claude/skills/s/SKILL.md"])
+			self.assertEqual(paths(".claude/skills"), [".claude/skills/s/SKILL.md"])
+			self.assertEqual(paths("vault/.obsidian/app.json"), ["vault/.obsidian/app.json"])  # named outright: read
+			t = s.create({"title": "auth", "docs": ["vault/"]}, prefix="T")
+			self.assertEqual([x["path"] for x in kn.context(s, t["id"])["docs"]], ["vault/Auth.md"])
+
+
 class ReadDocsTest(unittest.TestCase):
 	"""AI-45: several docs in ONE reply, within the context budget; errors inline, over-budget ones listed as skipped."""
 

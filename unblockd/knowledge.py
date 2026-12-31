@@ -380,6 +380,12 @@ def _span(text: str, anchor: str, path: str = "") -> tuple[int, int, list[str]]:
 	return start, end, [f"{'#' * lv} {t}" for _, lv, t in hs][:OUTLINE_MAX]
 
 
+def _hidden(folders) -> bool:
+	"""A folder a docs folder or glob entry never reaches into, like the project walk (_walk): dot-folders (.obsidian holds a vault's
+	app and plugin settings, sometimes tokens; .git, .unblockd) and SKIP_DIRS. A file entry that names such a path is still read."""
+	return any(f.startswith(".") or f in SKIP_DIRS for f in folders)
+
+
 def expand(store, entry: str, base: Path | None = None) -> list[tuple[str, Path | None, str | None]]:
 	"""One docs entry -> [(display path, file or None, error or None)]. `path#heading` (one markdown file) is kept as the
 	display path: readers cut the text with section() (AI-14). `base` = root(store), when the caller already resolved it."""
@@ -395,14 +401,16 @@ def expand(store, entry: str, base: Path | None = None) -> list[tuple[str, Path 
 			_inside(base, entry.split("*")[0] or ".")
 		except TicketError as e:
 			return [(entry, None, str(e))]
-		hits = sorted(p for p in base.glob(entry.strip().lstrip("/")) if _is_text(p) and base in p.resolve().parents)
+		named = set(entry.replace("\\", "/").split("/"))  # a hidden folder the glob names itself (.claude/skills/*/SKILL.md) is read
+		hits = sorted(p for p in base.glob(entry.strip().lstrip("/")) if _is_text(p) and base in p.resolve().parents
+		              and not _hidden(f for f in p.relative_to(base).parts[:-1] if f not in named))
 		return [(p.relative_to(base).as_posix(), p, None) for p in hits[:MAX_FOLDER]] or [(entry, None, "no files match")]
 	try:
 		p = _inside(base, entry)
 	except TicketError as e:
 		return [(entry, None, str(e))]
 	if p.is_dir():
-		hits = sorted(x for x in p.rglob("*") if _is_text(x) and ".unblockd" not in x.parts)
+		hits = sorted(x for x in p.rglob("*") if _is_text(x) and not _hidden(x.relative_to(p).parts[:-1]) and not x.name.startswith("."))
 		return [(x.relative_to(base).as_posix(), x, None) for x in hits[:MAX_FOLDER]] or [(entry, None, "folder has no text files")]
 	if not p.exists():
 		return [(entry, None, "missing")]
