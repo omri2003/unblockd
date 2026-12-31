@@ -162,6 +162,7 @@ TOOL_ACTIONS = {
 	"attach_file": "ticket.files", "detach_file": "ticket.files", "attach_image": "ticket.files", "detach_image": "ticket.files",
 	"arch_add_component": "arch.write", "arch_update_component": "arch.write", "arch_set_edge": "arch.write", "arch_remove_edge": "arch.write",
 	"arch_delete_component": "arch.delete", "update_board": "board.config",
+	"write_doc": "doc.write", "accept_doc_edit": "doc.write", "reject_doc_edit": "doc.write",  # a trusted doc: doc.write_trusted (_guard)
 }
 NARROW = ("ticket.answer", "ticket.accept", "ticket.review", "ticket.report", "board.config", "arch.write", "arch.delete")  # by = the person
 
@@ -195,9 +196,14 @@ def _guard(name: str, params: set, kw: dict, who: access.Actor) -> access.Actor:
 	action = TOOL_ACTIONS.get(name, "board.config")
 	if name == "delete_ticket" and str(kw.get("reason") or "").strip():
 		action = "ticket.reject_proposal"  # the lowest it may be; Store.delete(proposal_only=) decides under the lock
+	if name in ("write_doc", "accept_doc_edit"):  # writing (or accepting an edit to) a doc agents follow is an admin's, as on the web
+		s = BOARDS.get(board)
+		path = kw.get("path") if name == "write_doc" else next((e.get("path") for e in kn._edits(s) if e.get("id") == kw.get("edit")), None)
+		if path and access.trusted_doc(s, str(path), []):
+			action = "doc.write_trusted"
 	role = access.check(who, board, action)
 	kw["board"] = board
-	if TOOL_ACTIONS.get(name) in NARROW:
+	if TOOL_ACTIONS.get(name) in NARROW or name in ("accept_doc_edit", "reject_doc_edit"):  # by = the person
 		given = kw.get("agent") or kw.get("by")
 		if not (given and BOARDS.get(board).profile_of(str(given).strip())):
 			if "by" in params:

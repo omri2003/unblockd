@@ -86,6 +86,31 @@ class Env:
 		return r.status, data, hd
 
 
+class DocEditActionTest(unittest.TestCase):
+	"""A worker's doc edit waiting for a person (AI-84) under sign-in: listing is read, accept / reject is doc.write, and accepting an
+	edit to a doc agents follow (AGENTS.md) is an admin's, the same as writing that doc directly."""
+	def test_routes_and_tools(self):
+		self.assertEqual(web.route_of(["doc-edits", "E-1", "accept"]), "doc-edits/<id>/accept|reject")
+		self.assertEqual(web.route_of(["doc-edits", "E-1", "reject"]), "doc-edits/<id>/accept|reject")
+		self.assertEqual(web.ROUTES[("GET", "doc-edits")], "read")
+		self.assertEqual(web.ROUTES[("POST", "doc-edits/<id>/accept|reject")], "doc.write")
+
+	def test_accepting_an_edit_to_a_trusted_doc_needs_an_admin(self):
+		from unblockd import knowledge as kn
+		with tempfile.TemporaryDirectory() as tmp:
+			t = Path(tmp) / "p" / "tickets"
+			t.mkdir(parents=True)
+			(t / "unblockd.json").write_text(json.dumps({"id": "p"}), encoding="utf-8")
+			s = Store(t)
+			s.backend.put_doc(kn.EDITS, {"items": [{"id": "E-1", "path": "AGENTS.md"}, {"id": "E-2", "path": "docs/notes.md"}]})
+			key = "doc-edits/<id>/accept|reject"
+			with mock.patch.object(web, "BOARDS", mock.Mock(all=lambda: [])):
+				exact = lambda eid, verb: web.Handler._exact(s, "p", "POST", key, ["doc-edits", eid, verb], "doc.write")
+				self.assertEqual(exact("E-1", "accept"), "doc.write_trusted")
+				self.assertEqual(exact("E-2", "accept"), "doc.write")
+				self.assertEqual(exact("E-1", "reject"), "doc.write")  # rejecting writes nothing
+
+
 class RouteTableTest(unittest.TestCase):
 	def test_every_documented_route_has_an_action(self):
 		doc = web.__doc__
