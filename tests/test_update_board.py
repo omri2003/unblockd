@@ -136,12 +136,13 @@ class UpdateBoardStore(unittest.TestCase):
 		self.assertIn("q", got["warnings"][0])
 
 	def test_long_profile_instructions_change_and_warn_never_refuse(self):
-		"""DOCS-33: agents changed with an instruction over 300 chars = saved, `changed` lists agents, one warning naming agents[].docs."""
+		"""DOCS-33: agents changed with an instruction over 300 chars = saved, `changed` lists agents, one warning naming the profile's Docs."""
 		got = self.s.update_board({"agents": [{"name": "backend", "tags": ["api"], "instructions": "x" * 301}]})
 		self.assertEqual(got["changed"], ["agents"])
 		self.assertEqual(len(got["warnings"]), 1)
 		self.assertIn("profile backend: instructions are 301 chars", got["warnings"][0])
-		self.assertIn("agents[].docs", got["warnings"][0])
+		self.assertIn("this profile's Docs", got["warnings"][0])
+		self.assertNotIn("agents[]", got["warnings"][0])  # DOCS-33: words for people, not a JSON path
 		self.assertEqual(len(self.raw()["agents"][0]["instructions"]), 301)
 		self.assertNotIn("warnings", self.s.update_board({"wip_limit": 2}))  # agents not changed: no repeat
 		self.assertNotIn("warnings", self.s.update_board({"agents": [{"name": "backend", "tags": ["api"], "instructions": "short"}]}))
@@ -217,7 +218,7 @@ class UpdateBoardFrontDoors(unittest.TestCase):
 			m.update_board({"done_window_days": 1})
 		self.assertNotIn("warnings", m.board_info())  # DOCS-33: only when a profile is over 300 chars
 		m.update_board({"agents": [{"name": "backend", "tags": ["api"], "instructions": "x" * 301}]}, agent="claude")
-		self.assertIn("agents[].docs", m.board_info()["warnings"][0])
+		self.assertIn("this profile's Docs", m.board_info()["warnings"][0])
 
 
 if __name__ == "__main__":
