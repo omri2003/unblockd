@@ -84,15 +84,18 @@ class Syncer:
 
 	def poll(self) -> None:
 		self.failed = False
-		for bid, tdir in self.boards.all().items():
+		L = self.boards.listing()
+		for bid, tdir in L["boards"].items():
+			if bid in L["archived"]:  # read-only: a merged PR would only fail to move its ticket (CORE-170)
+				continue
 			try:
-				self._board(bid, tdir)
+				self._board(bid, tdir, L)
 			except Exception as e:  # one broken board must not stop the others
 				print(f"github: {bid}: {e}", flush=True)
 		self.failing = self.failed
 
-	def _board(self, bid: str, tdir) -> None:
-		store = self.boards.get(bid)
+	def _board(self, bid: str, tdir, L: dict | None = None) -> None:
+		store = self.boards._open(bid, tdir, L) if L is not None else self.boards.get(bid)
 		old, new = store.backend.get_doc("prs"), {}
 		for t in store.list(status="review"):  # filtered before list() copies: only review tickets are copied (CORE-65)
 			f, m = self._match((t.get("result") or {}).get("refs"))
