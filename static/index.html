@@ -1567,9 +1567,11 @@ function activeFilters(){
   const dm=state.view==='graph'?'dim':'only'; if(showMode()!==dm) ps.push([`data-show="${dm}"`,'Show: '+showMode()]);
   return ps;
 }
+let PILLS='';
 function renderPills(){
   const ps=activeFilters();
-  $('pills').innerHTML=ps.map(([a,l])=>`<button type="button" class="pill" ${a} aria-label="Remove filter ${esc(l)}">${esc(l)}</button>`).join('');
+  const h=ps.map(([a,l])=>`<button type="button" class="pill" ${a} aria-label="Remove filter ${esc(l)}">${esc(l)}</button>`).join('');
+  if(h!==PILLS) $('pills').innerHTML=PILLS=h; // same filters: keep the buttons, or a refresh between press and release loses the click
   $('fcount').hidden=!ps.length;$('fcount').textContent=ps.length;
 }
 const VIEWK=['board','graph','docs','map','roadmap'], DEPS=['ALL','FREE','BLOCKED'];

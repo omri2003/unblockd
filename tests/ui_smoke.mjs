@@ -282,6 +282,7 @@ try {
 		{ // UI-73: a heartbeat changes only claim.heartbeat_at: no /needs, /git or /architecture refetch, the liveness line still moves;
 			// a component change refetches Needs you; the architecture only when somebody looks at it (here: the Filters panel's Component row); git stays on its own poll.
 			// Waits for the real 4 s poll (refresh() fires visibilitychange, which asks for needs itself); a 15 s poll in the window asks for needs AND git, so needs is counted beyond git
+			await page.waitForLoadState('networkidle'); // the page's own head start on the Map (once, after the first paint) is not a refetch
 			const hits = { needs: 0, git: 0, architecture: 0 }; const onReq = (r) => { const m = /\/api\/(?:b\/[^/]+\/)?(needs|git|architecture)(\?|$)/.exec(r.url()); if (m) hits[m[1]]++; }; page.on('request', onReq);
 			const poll = async () => { await page.waitForResponse((r) => /\/api\/tickets$/.test(r.url()) && r.status() === 200, { timeout: 8000 }); await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50)))); };
 			const mine = (await page.evaluate(() => fetch('/api/tickets').then((r) => r.json()))).find((t) => t.claim?.agent === 'backend-1');
@@ -1004,7 +1005,7 @@ try {
 			ok((await ids()).includes('UI-1') && (await ids()).includes('UI-2'), `[${tag}] Component web-ui: UI-1 (explicit) and UI-2 (derived)`);
 			ok((await page.locator('#pills .pill').innerText()).includes('Component: Web UI'), `[${tag}] active Component filter should be a removable pill`);
 			await pill('#pills [data-comp]');
-			ok((await ids()).length === all.length, `[${tag}] removing the pill should show everything again`);
+			{ const back = await ids(); ok(back.join() === all.join(), `[${tag}] removing the pill should show everything again: before ${all}; after ${back}; ${await page.evaluate(() => location.search)}`); }
 			await fp(); await page.click('[data-group="component"]');
 			ok((await page.locator('#board .card[data-open="UI-2"]').count()) === 2, `[${tag}] a ticket on 2 components should be in both lanes`);
 			ok(/no component/i.test(await page.locator('#board .lane').last().textContent()), `[${tag}] the no-component lane should come last`);
@@ -2147,7 +2148,7 @@ try {
 		await page.goto(base + '?board=example&view=docs'); await page.waitForSelector('#dT .dn'); await page.waitForSelector('#needsBadge:not([hidden])');
 		ok(tg.held === 1 && bg.held === 1, `Docs should not wait for the tickets or the board list (${tg.held}, ${bg.held})`);
 		await tg.off(); await bg.off(); await page.waitForTimeout(100);
-		ok(asked.filter((x) => x === 'knowledge').length <= 4 && !asked.includes('git') && !asked.includes('digest'), `Docs asked for what only the Board shows, or for its data too often: ${asked}`); // 4 = from the server's memory, its check, the check after the tickets, the suggestions
+		ok(asked.filter((x) => x === 'knowledge').length <= 5 && !asked.includes('git') && !asked.includes('digest'), `Docs asked for what only the Board shows, or for its data too often: ${asked}`); // 5 = from the server's memory, its check, the suggestions, and both checked once more after the tickets (a change may have landed between)
 		ok(!errs.length, 'browser errors:\n  ' + errs.join('\n  ')); await ctx.close();
 	}
 	{ // the first Map click: the architecture is asked for once the board is up (never while the tickets are on their way), and a click meanwhile joins that request
@@ -2209,7 +2210,7 @@ try {
 			await send('PATCH', '/ZZ-90', { priority: 'P3' }); await page.reload(); await page.waitForSelector('#board .card[data-open="ZZ-90"]'); await page.waitForTimeout(300);
 			const prio = () => page.evaluate(() => /P\d/.exec(document.querySelector('#board .card[data-open="ZZ-90"]').innerHTML)?.[0]); let open, n = 0; const shut = new Promise((r) => { open = r; });
 			const h = async (r) => { n++; const res = await r.fetch(); await shut; await r.fulfill({ response: res }); }; // every /tickets answer: read now, delivered later
-			await page.route('**/tickets', h); await backOnTab(page); while (!n) await page.waitForTimeout(20); await page.waitForTimeout(200);
+			await page.route('**/tickets', h); await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); while (!n) await page.waitForTimeout(20); await page.waitForTimeout(200);
 			await page.focus('#board .card[data-open="ZZ-90"]'); await page.keyboard.press('p'); await page.keyboard.press('1'); await page.waitForFunction(() => /P1/.test(document.querySelector('#board .card[data-open="ZZ-90"]')?.innerHTML), null, { timeout: 2000 }).catch(() => ok(false, 'the card does not show the write before /tickets answers'));
 			open(); await page.waitForTimeout(400); ok(await prio() === 'P1', 'a poll asked before the write put the old value back: ' + await prio()); await page.unroute('**/tickets', h);
 		}
@@ -2219,6 +2220,14 @@ try {
 			await Promise.all([page.waitForRequest(/\/zsecond\/git$/, { timeout: 2000 }), view('board')]);
 		}
 		await send('DELETE', '/ZZ-90'); ok(!errs.length, 'browser errors:\n  ' + errs.join('\n  ')); await ctx.close();
+	}
+	{ // a refresh that lands between pressing and letting go of a filter pill must not eat the click (the pills were rebuilt on every refresh)
+		const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page; const errs = []; watchErrors(page, errs);
+		await page.goto(base + '?board=zsecond&priority=P2'); await page.waitForSelector('#pills .pill', { state: 'attached' }); await page.waitForLoadState('networkidle');
+		const at = await page.locator('#pills .pill').first().boundingBox(); await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2); await page.mouse.down();
+		const t = JSON.parse(cliB('create', '--prefix', 'ZZ', '--title', 'a refresh lands', '--json', '{"priority":"P2"}')).id; await backOnTab(page); await page.waitForSelector(`#board .card[data-open="${t}"]`, { state: 'attached' }); await page.mouse.up();
+		await page.waitForFunction(() => !document.querySelector('#pills .pill') && !/[?&]priority=/.test(location.search), null, { timeout: 1500 }).catch(() => ok(false, 'a refresh in the middle of a click on a filter pill ate the click'));
+		await fetch(`${base}api/b/zsecond/tickets/${t}`, { method: 'DELETE' }); ok(!errs.length, 'browser errors:\n  ' + errs.join('\n  ')); await ctx.close();
 	}
 	{ // the board list from the server's memory is behind an archive / unarchive made elsewhere: the strict list puts the write controls right
 		for (const [kept, now] of [['archived', 'active'], ['active', 'archived']]) {
@@ -2424,6 +2433,7 @@ try {
 			const meJ = () => ({ users_on: true, user: 'dana', display: 'Dana Levi', server_admin: S.admin, must_change: S.must, can_create_boards: S.admin,
 				boards: { example: { role: 'admin', can: ['ticket.edit', 'chat', 'board.config', 'members', 'ticket.delete'] }, zsecond: { role: 'viewer', can: ['read'] } } });
 			const J = (r, status, json) => r.fulfill({ status, json });
+			await page.goto('about:blank'); // leave the page above first: what it still asks for in the background is not the signed-out page asking
 			await page.route('**/api/**', (r) => { // anything the stubs below don't answer: 401 before sign-in (and noted), 403 while a new password is due, else the real server
 				const u = new URL(r.request().url()).pathname;
 				if (!S.on) { S.early.push(u); return J(r, 401, { error: 'sign in, or use a personal key (unblockd keys add)', code: 'signin' }); }
