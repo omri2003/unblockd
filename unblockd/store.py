@@ -17,12 +17,13 @@ import sys
 import threading
 import time
 from datetime import date, datetime, timezone
+from functools import cache, lru_cache
 from pathlib import Path
 
 from . import access
 from . import connectors
 from .errors import Conflict, NotFound, TicketError
-from .files import (CONFIG_FILE, ID_RE, _LOG, _RAW, FileBackend, _jline, _stamp,  # noqa: F401 (re-exported)
+from .files import (CONFIG_FILE, ID_RE, _LOG, _RAW, FileBackend, Look, _jline, _stamp, text,  # noqa: F401 (re-exported)
                     linked_worktree, steal_stale)
 
 STATUSES = ("todo", "doing", "pending", "review", "done")
@@ -517,20 +518,25 @@ def _minutes(v) -> bool:
 
 def _check_caps(cfg: dict, tickets_dir: Path | None) -> None:
 	"""The skills / mcp registries and every list that selects from them (use_*, agents[].skills / mcp)."""
-	from .knowledge import _inside, _is_text  # lazy: knowledge imports this module
+	from .knowledge import TEXT_EXT, _inside  # lazy: knowledge imports this module
 	bad = lambda m: TicketError(f"{CONFIG_FILE}: {m}")
+
+	tdir = tickets_dir.resolve() if tickets_dir is not None and (cfg["skills"] or cfg["mcp"]) else None
+	look = Look(tdir.parent) if tdir else None
+	if look:  # their stats overlapped; a value that is no path is reported below
+		look.warm([look.base / r.lstrip("/") for k, f in (("skills", "path"), ("mcp", "doc")) if isinstance(cfg[k], dict)
+		           for e in cfg[k].values() if isinstance(e, dict) and isinstance(r := e.get(f), str)], parents=True)
 
 	def path(what: str, rel) -> None:  # inside the project, an existing text file, NOT under the tickets folder (tickets/files/<ID>/ is writable by anyone with ticket access)
 		if tickets_dir is None:
 			raise bad(f"{what}: {rel!r}: this board has no project folder to read files from")
-		base, tdir = Path(tickets_dir).resolve().parent, Path(tickets_dir).resolve()
 		try:
-			p = _inside(base, rel)
+			p = _inside(look.base, rel, look)
 		except TicketError as e:
 			raise bad(f"{what}: {e}")
 		if p == tdir or tdir in p.parents:
 			raise bad(f"{what}: {rel!r} is inside the tickets folder, which tickets can write to; keep it in the repo, e.g. .claude/skills/")
-		if not (p.is_file() and _is_text(p)):
+		if not (p.suffix.lower() in TEXT_EXT and look.is_file(p)):
 			raise bad(f"{what}: {rel!r} is not a text file in the project")
 
 	for kind, keys in (("skills", SKILL_KEYS), ("mcp", MCP_KEYS)):
@@ -668,6 +674,12 @@ class Store:
 		"""Every ticket, decorated, by id (in id order). Re-derived only when a ticket, the claims, an attachment, the config or the date changed,
 		and then only for what changed (CORE-85, _derive). raw = what the caller's own backend.tickets() call just returned (claim: it keeps
 		that read to patch its write in)."""
+		if (ahead := getattr(self.backend, "ahead", None)) is None:
+			return self._board_now(raw)
+		with ahead():  # files: the small files beside the tickets are read meanwhile
+			return self._board_now(raw)
+
+	def _board_now(self, raw: dict | None) -> dict[str, dict]:
 		self._live_claims()  # expire stale claims first, so their tickets are read back as todo
 		raw = self.backend.tickets() if raw is None else raw
 		base = self._base()
@@ -681,7 +693,7 @@ class Store:
 
 	def _base(self) -> tuple:
 		"""What every decorated ticket depends on besides the tickets, claims and attachments: the date, the config, a files board's branch stamps."""
-		return (date.today(), self._cfg_sig, *((_stamp(self.rt / "branches.json"), _stamp(self.rt / "branches_ignored.json")) if self.rt else ()))
+		return (date.today(), self._cfg_sig, *((self.backend.stamp(self.rt / "branches.json"), self.backend.stamp(self.rt / "branches_ignored.json")) if self.rt else ()))
 
 	# ---------- validation ----------
 	def _clean(self, data: dict, partial: bool) -> dict:
@@ -927,15 +939,16 @@ class Store:
 			else:
 				agents[i] = {**agents[i], **{k: p.get(k, []) for k in ("pillars", "tags", "components")}, "name": p["name"]}
 		humans = {o["name"] for o in self.config["owners"] if o.get("kind") == "human"}
-		ts = [t for t in self.list() if t["status"] != "done" and t.get("owner") not in humans]
+		ts = [t for t in self._board().values() if t["status"] != "done" and t.get("owner") not in humans]  # only read: no copies
 		short = lambda t: {"id": t["id"], "title": t["title"]}
 		gets, double, unrouted = [], [], []
 		for t in ts:
-			to = self.route(t, agents)
+			m = self.matches(t, agents)
+			pin = [x[6:] for x in t.get("tags", []) if x.startswith("agent:")]
+			to = (pin or m or [None])[0]  # route(), from the matches at hand
 			if p and to == p["name"]:
 				gets.append(short(t))
-			m = self.matches(t, agents)
-			if len(m) > 1 and not any(x.startswith("agent:") for x in t.get("tags", [])) and (not p or p["name"] in m):
+			if len(m) > 1 and not pin and (not p or p["name"] in m):
 				double.append({**short(t), "profiles": m, "to": to})
 			if agents and not to:
 				unrouted.append(short(t))
@@ -1042,7 +1055,7 @@ class Store:
 		by = str(by or "human").strip()[:40] or "human"
 		if self.profile_of(by):
 			raise TicketError(f"agent profiles are the owner's to change, and {by!r} is a worker: tell the human what to change (ask_human)")
-		pinned = [t["id"] for t in self.list() if t["status"] != "done" and f"agent:{name}" in t.get("tags", [])]
+		pinned = [t["id"] for t in self._board().values() if t["status"] != "done" and f"agent:{name}" in t.get("tags", [])]
 		if pinned:
 			raise TicketError(f"{len(pinned)} open ticket{'s' if len(pinned) > 1 else ''} pin {name} with the tag agent:{name} "
 			                  f"({', '.join(pinned[:10])}{'...' if len(pinned) > 10 else ''}): remove that tag first, then delete the profile")
@@ -1192,7 +1205,7 @@ class Store:
 		"""The milestones in order with derived progress: {milestones: [{key, title, goal, exit_criteria, target, closed, next, all_done,
 		counts}], next, unscheduled: counts of tickets with no milestone (or one no longer listed)}. counts = total, done, review, doing,
 		ready, waiting_on_human (a question or a proposal), blocked: each ticket in exactly one of the last six."""
-		ts, nxt = self.list(), self.next_milestone()
+		ts, nxt = self._board().values(), self.next_milestone()  # only counted: no copies
 		def counts(group: list[dict]) -> dict:
 			c = dict.fromkeys(("total", "done", "review", "doing", "ready", "waiting_on_human", "blocked"), 0)
 			for t in group:
@@ -1201,14 +1214,16 @@ class Store:
 				c["done" if st == "done" else "review" if st == "review" else "doing" if st == "doing" else "ready" if st == "todo"
 				  else "waiting_on_human" if t.get("waiting_on") or t.get("proposed_by") else "blocked"] += 1
 			return c
-		keys = {m["key"] for m in self.config["milestones"]}
-		out = []
+		groups: dict = {m["key"]: [] for m in self.config["milestones"]}
+		rest, out = [], []
+		for t in ts:
+			groups.get(t["milestone"], rest).append(t)
 		for m in self.config["milestones"]:
-			c = counts([t for t in ts if t["milestone"] == m["key"]])
+			c = counts(groups[m["key"]])
 			out.append({"key": m["key"], "title": m["title"], "goal": m.get("goal", ""), "exit_criteria": m.get("exit_criteria", []),
 			            "target": m.get("target"), "closed": bool(m.get("closed")), "next": m["key"] == nxt,
 			            "all_done": c["total"] > 0 and c["done"] == c["total"], "counts": c})
-		return {"milestones": out, "next": nxt, "unscheduled": counts([t for t in ts if t["milestone"] not in keys])}
+		return {"milestones": out, "next": nxt, "unscheduled": counts(rest)}
 
 	def _check_caps(self, clean: dict, old: dict) -> None:
 		"""Refuse skill / mcp names that are not in the board's registry, unless already on the ticket (an entry removed later keeps it editable)."""
@@ -1322,7 +1337,7 @@ class Store:
 		        "effective_status": eff, "open_blockers": open_b, "blocks": list(rev.get(i, [])),
 		        "unblocks": n, "missing_blockers": [b for b in t.get("blocked_by", []) if b not in raw],
 		        "stale_days": stale, "score": PRIO_WEIGHT.get(t.get("priority"), 1) * (1 + n),
-		        "tags": t.get("tags", []), "touches": t.get("touches", []), "agent": self.route(t), **self._also(t),
+		        "tags": t.get("tags", []), "touches": t.get("touches", []), **self._routed(t),
 		        # timestamps only (no ages), so a ticket's JSON doesn't change while nothing happens
 		        "docs": t.get("docs", []), "notes": t.get("notes", []), "needs": t.get("needs", []), "files": ctx["attached"].get(i, []), "branches": br,
 		        "claim": ctx["claims"].get(i), **({"unreported": True} if _unreported(t) else {})}
@@ -1420,11 +1435,11 @@ class Store:
 		if self.rt is None:  # a database board: no git checkout, no evidence
 			return {}
 		try:
-			data = json.loads((self.rt / "branches.json").read_text(encoding="utf-8"))
+			data = json.loads(text(self.backend.small(self.rt / "branches.json")))
 		except (OSError, ValueError):
 			return {}
 		try:
-			ign = json.loads((self.rt / "branches_ignored.json").read_text(encoding="utf-8"))
+			ign = json.loads(text(self.backend.small(self.rt / "branches_ignored.json")))
 		except (OSError, ValueError):
 			ign = {}
 		today, out = date.today(), {}
@@ -1459,8 +1474,9 @@ class Store:
 	def _fits(ag: dict, t: dict) -> bool:
 		"""Does profile `ag` match ticket t by its rules: a shared tag, its pillar, or a shared component (the ticket's own
 		`components` field: derived-by-touches ones would need the notes read for every ticket on every board read)."""
-		return bool(set(t.get("tags", [])) & set(ag.get("tags", [])) or (t.get("pillar") and t["pillar"] in ag.get("pillars", []))
-		            or set(t.get("components") or []) & set(ag.get("components", [])))
+		tags, comps = ag.get("tags"), ag.get("components")
+		return bool((t.get("pillar") and t["pillar"] in ag.get("pillars", [])) or (tags and any(x in tags for x in t.get("tags", ())))
+		            or (comps and any(x in comps for x in t.get("components") or ())))
 
 	def matches(self, t: dict, agents: list[dict] | None = None) -> list[str]:
 		"""Every profile whose rules match t, in config order (the first one gets it unless an agent:<name> tag pins it)."""
@@ -1474,13 +1490,13 @@ class Store:
 				return x[6:]
 		return next(iter(self.matches(t, agents)), None)
 
-	def _also(self, t: dict) -> dict:
-		"""AI-51: {"also_matches": [names]} when more than one profile matches a ticket nothing pins: the others, which the
-		first-match rule passes over without saying so (the drawer says it and offers to pin one). {} otherwise (most tickets)."""
-		if any(x.startswith("agent:") for x in t.get("tags", [])):
-			return {}
+	def _routed(self, t: dict) -> dict:
+		"""{"agent": route(t)} and, AI-51, "also_matches": [names] when more than one profile matches a ticket nothing pins: the others, which
+		the first-match rule passes over without saying so (the drawer says it and offers to pin one)."""
+		if any(x.startswith("agent:") for x in t.get("tags", ())):
+			return {"agent": self.route(t)}
 		m = self.matches(t)
-		return {"also_matches": m[1:]} if len(m) > 1 else {}
+		return {"agent": m[0] if m else None, **({"also_matches": m[1:]} if len(m) > 1 else {})}
 
 	def unroutable(self, t: dict) -> list[str]:
 		"""CORE-82: a warning when no agent profile will take this open ticket (board with profiles, not owned by a person):
@@ -1497,26 +1513,31 @@ class Store:
 		                                f"tag agent:<{'|'.join(a['name'] for a in ags)}>") if x)
 		return [f"no agent profile takes {t.get('id')}: {how}, or owner a person (claim_next never offers it)"]
 
-	def unmapped(self, t: dict, arch: dict | None = None) -> list[str]:
+	def _arch(self):
+		"""A function giving knowledge.components(self), read at most once: one per write, for its warnings and its suggestions."""
+		from . import knowledge  # lazy: knowledge imports store
+		return cache(lambda: knowledge.components(self))
+
+	def unmapped(self, t: dict, arch) -> list[str]:
 		"""CORE-93: a warning when the board has architecture notes and this open ticket maps to none of them (no existing key in
 		`components`, no `touches` inside a component's `paths`): the Map can't show where it works (7 tickets in progress once sat on
-		no component). [] otherwise: boards without architecture (or with no notes yet) never warn. arch = knowledge.components(self),
-		passed by a caller warning on several tickets."""
+		no component). [] otherwise: boards without architecture (or with no notes yet) never warn. arch = the write's _arch()."""
 		if t.get("status") == "done":
 			return []
 		from . import knowledge  # lazy: knowledge imports store
-		arch = arch if arch is not None else knowledge.components(self)
+		arch = arch()
 		if not arch["components"] or knowledge.ticket_components(t, arch):
 			return []
 		keys = [c["key"] for c in arch["components"]]
 		some = ", ".join(keys[:8]) + (", ..." if len(keys) > 8 else "")
 		return [f"{t.get('id')} is on no Map component: set components ({some}) or touches inside a component's paths, so the Map shows where it works"]
 
-	def is_agent(self, name: str, tid: str | None = None) -> bool:
+	def is_agent(self, name: str, tid: str | None = None, claims: dict | None = None) -> bool:
 		"""Is this author a worker rather than a person? A name that resolves to a profile, an agent owner, the holder of
-		tid's live claim, or a service (github, gitlab). Everyone else (Omri, human, anyone typing in the web board) is a person."""
+		tid's live claim, or a service (github, gitlab). Everyone else (Omri, human, anyone typing in the web board) is a person.
+		claims = _claims() the caller already read (needs() asks for every late note)."""
 		agents = {o["name"] for o in self.config["owners"] if o.get("kind") == "agent"}
-		held = self._claims().get(tid, {}).get("agent") if tid else None
+		held = (self._claims() if claims is None else claims).get(tid, {}).get("agent") if tid else None
 		return bool(self.profile_of(name)) or name in agents or name == held or name in ("github", "gitlab")
 
 	@staticmethod
@@ -1658,17 +1679,20 @@ class Store:
 		res.sort(key=lambda t: (-t["score"], not (nxt and t["milestone"] == nxt), PRIORITIES.index(t["priority"]) if t.get("priority") else 9, t["id"]))
 		return res[:max(0, int(limit))]
 
-	def get(self, tid: str) -> dict:
+	def get(self, tid: str, board: dict | None = None) -> dict:
+		"""One ticket, decorated. board = a _board() the caller already read for this request."""
 		self._valid(tid)
-		t = self._board().get(tid)
+		t = (self._board() if board is None else board).get(tid)
 		if t is None:
 			raise NotFound(f"no ticket {tid}")
 		return _copy(t)
 
-	def with_blockers(self, t: dict) -> dict:
+	def with_blockers(self, t: dict, board: dict | None = None) -> dict:
 		"""t plus `blockers`: every blocked_by id with its effective_status and title (missing = no such ticket), for a reader that
 		wants to know which blockers are done without fetching each one (get_ticket, REST GET tickets/<id>, CLI get)."""
-		board = self._board()
+		if not t.get("blocked_by"):
+			return {**t, "blockers": []}
+		board = self._board() if board is None else board
 		return {**t, "blockers": [{"id": b, "effective_status": board[b]["effective_status"], "title": board[b].get("title", "")} if b in board
 		                          else {"id": b, "effective_status": "missing", "title": ""} for b in t.get("blocked_by", [])]}
 
@@ -1712,6 +1736,7 @@ class Store:
 		An `agent` naming a `kind: human` owner is that person (MCP create_ticket requires a name, so their own Claude sends theirs):
 		no proposal (they could never accept their own) and no strict schema; the `created` event still names them."""
 		agent, strict = self._creator(agent)
+		arch = self._arch()
 		def run():
 			if (seen := self._seen_request(agent, request_id, "create")):
 				return seen
@@ -1721,10 +1746,10 @@ class Store:
 				raise TicketError(self._schema_refusal(problems))
 			t = self._create(data, tid, pre, proposed_by=agent if strict and self.config["agent_tickets"] == "propose" else "", agent=agent)
 			self._record_request(agent, request_id, "create", t["id"])
-			problems = problems + ([_NO_REPORT.format(id=t["id"])] if t["status"] == "done" else []) + self.unroutable(t) + self.unmapped(t)  # a new ticket never has a result
+			problems = problems + ([_NO_REPORT.format(id=t["id"])] if t["status"] == "done" else []) + self.unroutable(t) + self.unmapped(t, arch)  # a new ticket never has a result
 			return {**t, "warnings": problems} if problems else t
 		got = self._locked(run)
-		return self._already(got) if "already" in got else self._with_help(got, new=True)
+		return self._already(got) if "already" in got else self._with_help(got, arch, new=True)
 
 	# ---------- create / update help (CORE-77, CORE-78, AI-39): read after the lock, never stored ----------
 	HELP_FIELDS = ("title", "body", "done_when", "docs", "touches")
@@ -1741,30 +1766,29 @@ class Store:
 		t["components"] = [x for x in data.get("components") or [] if isinstance(x, str)]
 		t["pillar"], t["prefix"] = (v if isinstance(v := data.get("pillar"), str) else None), (v if isinstance(v := data.get("prefix"), str) else None)
 		got = self._help(t, similar=True, full=True)
-		return {**got, **({"suggested_components": cs} if (cs := self._comp_help(t, got.get("suggested_touches", []))) else {})}
+		return {**got, **({"suggested_components": cs} if (cs := self._comp_help(t, got.get("suggested_touches", []), self._arch())) else {})}
 
-	def _with_help(self, t: dict, new: bool = False, changed: set | frozenset = frozenset(HELP_FIELDS)) -> dict:
+	def _with_help(self, t: dict, arch, new: bool = False, changed: set | frozenset = frozenset(HELP_FIELDS)) -> dict:
 		"""t (a create / update reply) plus similar (new tickets only: ids), suggested_touches, docs_checked and suggested_components
 		(an unmapped open ticket on a board with components, CORE-93), each only when not empty; a doc agents can't read adds a
 		`warnings` line (an image is listed, not warned). Nothing here is written to the ticket."""
 		got = self._help(t, similar=new, docs="docs" in changed) if changed & set(self.HELP_FIELDS) else {}
-		if (cs := self._comp_help(t, got.get("suggested_touches", []))):
+		if (cs := self._comp_help(t, got.get("suggested_touches", []), arch)):
 			got["suggested_components"] = cs
 		if not got:
 			return t
 		warn = [f"docs {d['path']}: {d['error']}" for d in got.get("docs_checked", []) if d.get("error")]
 		return {**t, **got, **({"warnings": t.get("warnings", []) + warn} if warn else {})}
 
-	def _comp_help(self, t: dict, named: list[str]) -> list[str]:
+	def _comp_help(self, t: dict, named: list[str], arch) -> list[str]:
 		"""Component keys to offer an unmapped open ticket (CORE-93): knowledge.component_suggestions over its touches plus the repo
-		paths its text names (`named` = suggested_touches), its pillar and its id prefix. Advice only: never written."""
+		paths its text names (`named` = suggested_touches), its pillar and its id prefix. arch = the write's _arch(). Advice only: never written."""
 		if t.get("status") == "done":
 			return []
 		from . import knowledge  # lazy: knowledge imports store
-		arch = knowledge.components(self)
-		if not arch["components"]:
+		if not arch()["components"]:
 			return []
-		return knowledge.component_suggestions(arch, t, [*(t.get("touches") or []), *named])
+		return knowledge.component_suggestions(arch(), t, [*(t.get("touches") or []), *named])
 
 	def _help(self, t: dict, similar: bool, docs: bool = True, full: bool = False) -> dict:
 		from . import knowledge  # lazy: knowledge imports store
@@ -1985,9 +2009,9 @@ class Store:
 				self._log("created", t["id"], agent, t["title"])
 				if proposed:
 					self._log("proposed", t["id"], proposed, t["title"])
-			out = {"tickets": [self.get(x) for x in done], "ids": {f"#{i + 1}": x for i, x in enumerate(done)}}
-			from . import knowledge  # lazy: knowledge imports store
-			arch = knowledge.components(self)  # read once for the batch (CORE-93)
+			board = self._board()
+			out = {"tickets": [self.get(x, board) for x in done], "ids": {f"#{i + 1}": x for i, x in enumerate(done)}}
+			arch = self._arch()  # read once for the batch (CORE-93)
 			for i, t in enumerate(out["tickets"]):
 				if (w := ([_NO_REPORT.format(id=t["id"])] if t["status"] == "done" else []) + self.unroutable(t) + self.unmapped(t, arch)):  # done = no summary, as in create() (CORE-83)
 					warns.setdefault(f"#{i + 1}", []).extend(w)
@@ -2061,12 +2085,13 @@ class Store:
 		`expected_rev` = the rev the caller last saw: if the ticket was written since, raise Conflict instead of overwriting.
 		`by` = who a human change is by (only recorded: the `done` event names agent, else by, else "human"). A move to done with no
 		result comes back with `warnings` naming complete() (CORE-68: not refused, so a solo board keeps working)."""
-		got = self._with_lease(self._locked(lambda: self._update(tid, changes, agent, expected_rev, by)), agent)
-		return self._with_help(got, changed=set(changes) if isinstance(changes, dict) else set())
+		arch = self._arch()
+		got = self._with_lease(self._locked(lambda: self._update(tid, changes, arch, agent, expected_rev, by)), agent)
+		return self._with_help(got, arch, changed=set(changes) if isinstance(changes, dict) else set())
 
-	def _update(self, tid: str, changes: dict, agent: str | None = None, expected_rev: int | None = None, by: str | None = None) -> dict:
+	def _update(self, tid: str, changes: dict, arch, agent: str | None = None, expected_rev: int | None = None, by: str | None = None) -> dict:
 		t, was, clean = self._prepare_update(tid, changes, agent, expected_rev, keepalive=True, by=by)
-		return self._commit_update(t, was, clean, agent, by)
+		return self._commit_update(t, was, clean, arch, agent, by)
 
 	def _prepare_update(self, tid: str, changes: dict, agent: str | None = None, expected_rev: int | None = None,
 	                    batch: dict | None = None, keepalive: bool = False, by: str | None = None) -> tuple[dict, str, dict]:
@@ -2130,7 +2155,7 @@ class Store:
 		t["updated"] = date.today().isoformat()
 		return t, was, clean
 
-	def _commit_update(self, t: dict, was: str, clean: dict, agent: str | None = None, by: str | None = None, write: bool = True) -> dict:
+	def _commit_update(self, t: dict, was: str, clean: dict, arch, agent: str | None = None, by: str | None = None, write: bool = True) -> dict:
 		"""The side effects of an update _prepare_update checked: drop the claim of a ticket moved off doing by hand, forget the
 		branches of one moved to todo, write, log done. Returns update()'s reply (with its warnings)."""
 		if clean.get("status", "doing") != "doing":  # moved off doing by hand: the claim ends with it
@@ -2145,7 +2170,7 @@ class Store:
 			if not (t.get("result") or {}).get("summary"):
 				return {**self.get(t["id"]), "warnings": [_NO_REPORT.format(id=t["id"])]}
 		got = self.get(t["id"])
-		return {**got, "warnings": w} if (w := self.unroutable(got) + self.unmapped(got)) else got
+		return {**got, "warnings": w} if (w := self.unroutable(got) + self.unmapped(got, arch)) else got
 
 	def update_many(self, items: list, agent: str | None = None, by: str | None = None) -> dict:
 		"""Change several tickets in ONE locked, all-or-nothing step (re-prioritise, retag, set milestone / parent / components on a
@@ -2200,9 +2225,9 @@ class Store:
 				for x in done:
 					self.backend.write(backup[x])
 				raise TicketError(f"could not write the batch ({e}): nothing was changed")
-			out, warns = [], []
+			out, warns, arch = [], [], self._arch()  # the notes are read once for the batch
 			for i, (t, was, clean) in enumerate(planned, 1):
-				got = self._commit_update(t, was, clean, agent, by, write=False)
+				got = self._commit_update(t, was, clean, arch, agent, by, write=False)
 				self._keepalive(t["id"], agent)
 				warns += [f"#{i} {t['id']}: {w}" for w in got.get("warnings", [])]
 				out.append(self._with_lease(got, agent))
@@ -2249,11 +2274,12 @@ class Store:
 				raise TicketError(f"principal {principal!r} is not a human owner on this board: {', '.join(humans) or 'no human owners configured'}")
 
 		def run():
-			parent = self.get(tid)
+			board = self._board()
+			parent = self.get(tid, board)
 			self._holder_only(tid, by)
 			if parent["status"] == "done":
 				raise TicketError(f"{tid} is already done: split a ticket that is still open")
-			open_kids = [k for k in parent["children"] if self.get(k)["status"] != "done"]
+			open_kids = [k for k in parent["children"] if self.get(k, board)["status"] != "done"]
 			if open_kids:
 				raise TicketError(f"{tid} is already split into {', '.join(open_kids)}: work those, or split one of them")
 			if parts is None:
@@ -2346,7 +2372,8 @@ class Store:
 				changes["status"] = "todo"  # update() drops the claim; a doing ticket can't have open blockers
 			self.update(tid, changes)
 			self._log("split", tid, by, ", ".join(ids))
-			out = {"parent": self.get(tid), "children": [self.get(i) for i in ids]}
+			board = self._board()
+			out = {"parent": self.get(tid, board), "children": [self.get(i, board) for i in ids]}
 			if claim is not None:
 				try:
 					out["claimed"] = self.claim(by, tid=ids[claim - 1], principal=principal, branch=branch, session=session)
@@ -2891,9 +2918,9 @@ class Store:
 		a claim older than that field: notes newer than claimed_at). mark=True (the heartbeat front doors) records what was shown, so each note comes
 		once. Its own mark, not heartbeat_at: the worker's own add_note renews the lease but has not read anyone's note."""
 		mine = {tid: c for tid, c in self._live_claims().items() if c["agent"] == agent}
-		out, seen = [], {}
+		out, seen, board = [], {}, self._board() if mine else {}
 		for tid, c in mine.items():
-			notes = self.get(tid).get("notes", [])
+			notes = self.get(tid, board).get("notes", [])
 			seen[tid] = len(notes)
 			out += self._unseen(tid, notes, c, agent)
 		if mark and mine:
@@ -2937,11 +2964,11 @@ class Store:
 		box = self._pack_inbox(late)
 		return {**t, "inbox": {**box, f"unread_before_{what}": True}} if box else t
 
-	def late_notes(self, t: dict) -> list[dict]:
+	def late_notes(self, t: dict, claims: dict | None = None) -> list[dict]:
 		"""Notes that arrived after the work was finished, for the human who looks next (AI-50). A ticket in review: every note
 		after its last `complete` note not by the completer, plus the ones the worker had not read when it completed (`unread: true`,
 		from result.unread). A done ticket: a PERSON's note (add_note kinds; is_agent false) written after done_at (old tickets
-		without it: after the last complete / approved note) that nobody dismissed. Anything else: []."""
+		without it: after the last complete / approved note) that nobody dismissed. Anything else: []. claims: see is_agent."""
 		notes, res = t.get("notes", []), t.get("result") or {}
 		kinds = NOTE_KINDS_ADD
 		if t.get("status") == "review":
@@ -2967,7 +2994,7 @@ class Store:
 			return at > done_at or (at == done_at and (end is None or i > end))
 		return [dict(n) for i, n in enumerate(notes)
 		        if n.get("kind") in kinds and not n.get("dismissed_by") and after(i, n)
-		        and not self.is_agent(n.get("by") or "", t["id"])]  # last: it reads claims.json
+		        and not self.is_agent(n.get("by") or "", t["id"], claims)]  # last: it reads claims.json
 
 	def dismiss_notes(self, tid: str, by: str, ns: list[int], undo: bool = False) -> dict:
 		"""A person read the late notes `ns` (note numbers) on a finished ticket and nothing needs doing: each gets `dismissed_by` /
@@ -3006,7 +3033,7 @@ class Store:
 		"""Tickets with >= n failed attempts (expired / released / rejected) since the last human touch: {id: attempts, newest first}.
 		Human touch = an `answered` event, or a `note` by someone who is not an agent. Agent = a name that resolves to a configured
 		profile (profile_of) or that has claimed that ticket; so a board with no profiles still tells a person from a worker."""
-		events = self.activity(limit=1_000_000)  # newest first
+		events = list(self.backend.events_newest_first())  # shared with the log's cache: only read here
 		claimers = {(e["ticket"], e["agent"]) for e in events if e["event"] == "claim"}
 		out, closed = {}, set()
 		for e in events:
@@ -3019,6 +3046,28 @@ class Store:
 				out.setdefault(tid, []).append({"agent": e["agent"], "outcome": OUTCOMES[e["event"]], "at": e["ts"], "note": e["note"]})
 		return {t: a for t, a in out.items() if len(a) >= n}
 
+	def _need(self, t: dict, claims: dict, failing: dict) -> tuple | None:
+		"""(kind, since when, late notes) when ticket t waits on a person, else None: see needs()."""
+		late = self.late_notes(t, claims) if t["status"] in ("review", "done") else []
+		if t["status"] == "done":  # a person wrote on finished work: reopen it or dismiss the note
+			return ("late_note", late[-1].get("at"), late) if late else None
+		if t["status"] == "review":
+			return "review", (t.get("result") or {}).get("at"), late
+		if t.get("proposed_by"):
+			return "proposal", None, late
+		if t.get("waiting_on") and t.get("asked_by"):  # a hand-set waiting_on (no asked_by) is parked, not a question
+			return "question", t.get("asked_at"), late
+		if (t.get("needs") or t["missing_blockers"] or (t["status"] == "doing" and t["open_blockers"])
+				or (t["stale_days"] is not None and t["stale_days"] >= self.stale_days) or (not t.get("claim") and t["id"] in failing)):
+			return "stuck", None, late
+		return None
+
+	def needs_count(self, board: dict | None = None) -> int:
+		"""len(needs()) without building the items (the boards overview). board = a _board() the caller already read."""
+		ts = (self._board() if board is None else board).values()
+		claims, failing = {t["id"]: t["claim"] for t in ts if t.get("claim")}, self.failing()
+		return sum(self._need(t, claims, failing) is not None for t in ts)
+
 	def needs(self, prs: dict | None = None) -> list[dict]:
 		"""The open tickets that wait on a person, the Needs you panel's items (REST GET /api/needs via Boards.needs, MCP needs_you):
 		an agent's question, work in review, a proposal, work stuck (a doing ticket with an open blocker, untouched for stale_days, a
@@ -3027,27 +3076,15 @@ class Store:
 		prs = the PR cache already read (web's /api/needs keys its cache on it); None = read it."""
 		from collections import Counter
 		ts = self.list()
+		claims = {t["id"]: t["claim"] for t in ts if t.get("claim")}  # the board just read has them: no second read of claims.json
 		items, by_id, failing = [], {t["id"]: t for t in ts}, self.failing()
 		prs = self.backend.get_doc("prs") if prs is None else prs  # github.py's PR cache (any connector); web passes the one it keyed on
 		for t in ts:
-			tries = []
-			late = self.late_notes(t) if t["status"] in ("review", "done") else []
-			if t["status"] == "done":
-				if not late:
-					continue
-				kind, at = "late_note", late[-1].get("at")  # a person wrote on finished work: reopen it or dismiss the note
-			elif t["status"] == "review":
-				kind, at = "review", (t.get("result") or {}).get("at")
-			elif t.get("proposed_by"):
-				kind, at = "proposal", None
-			elif t.get("waiting_on") and t.get("asked_by"):  # a hand-set waiting_on (no asked_by) is parked, not a question
-				kind, at = "question", t.get("asked_at")
-			elif t.get("needs") or t["missing_blockers"] or (t["status"] == "doing" and t["open_blockers"]) or (t["stale_days"] is not None and t["stale_days"] >= self.stale_days) or (not t.get("claim") and t["id"] in failing):
-				kind, at = "stuck", None
-				tries = [] if t.get("claim") else failing.get(t["id"], [])
-			else:
+			if (need := self._need(t, claims, failing)) is None:
 				continue
+			kind, at, late = need
 			stuck = kind == "stuck"
+			tries = failing.get(t["id"], []) if stuck and not t.get("claim") else []
 			outcomes = Counter(a["outcome"] for a in tries) if stuck else {}
 			items.append({"id": t["id"], "kind": kind, "title": t["title"], "priority": t.get("priority"), "score": t["score"],
 			              "unblocks": t["unblocks"], "since": at or str(t.get("updated"))[:10] + "T00:00:00",
@@ -3664,7 +3701,8 @@ class Store:
 		if touched and (tw := self._touched_warnings(out)):
 			out["warnings"] = out.get("warnings", []) + tw
 		if closes and (ids := (out.get("result") or {}).get("closes")):
-			out["closed"] = [{"id": x, "status": (b := self.get(x))["status"], "title": b["title"]} for x in ids]
+			board = self._board()
+			out["closed"] = [{"id": x, "status": (b := self.get(x, board))["status"], "title": b["title"]} for x in ids]
 		if followup is not None and (fid := (out.get("result") or {}).get("followup")):
 			f = self.get(fid)
 			out["followup"] = {k: f.get(k) for k in ("id", "title", "effective_status", "blocked_by", "open_blockers", "proposed_by")}
@@ -3822,7 +3860,7 @@ class Store:
 			last.setdefault(tid, e)
 			if e["event"] == "created":
 				made.setdefault(tid, e)
-		by_id = {t["id"]: t for t in self.list()} if last else {}
+		by_id = self._board() if last else {}
 		rows: dict[str, list] = {k: [] for k, _ in DIGEST_SECTIONS}
 		by_status = {"done": "finished", "review": "review", "doing": "in_progress"}
 		for tid, e in last.items():
@@ -4046,8 +4084,13 @@ def _parse(t: dict) -> dict:
 
 def _copy(t: dict) -> dict:
 	"""A copy of a cached ticket that a caller may change freely (lists and dicts copied two levels deep: result.files, claim)."""
-	return {k: v[:] if isinstance(v, list) else {a: b[:] if isinstance(b, list) else dict(b) if isinstance(b, dict) else b for a, b in v.items()} if isinstance(v, dict) else v
-	        for k, v in t.items()}
+	out = dict(t)
+	for k, v in t.items():  # plain JSON values: only a list or a dict needs a copy of its own
+		if v.__class__ is list:
+			out[k] = v[:]
+		elif v.__class__ is dict:
+			out[k] = {a: b[:] if b.__class__ is list else dict(b) if b.__class__ is dict else b for a, b in v.items()}
+	return out
 
 
 def _step_label(step) -> str | None:
@@ -4125,7 +4168,13 @@ def _title_words(title: str) -> frozenset:
 	return got
 
 
+@lru_cache(maxsize=65536)  # pure; the Map and the graph ask every ticket's touches against every component's paths, mostly the same pairs
 def _overlap(a: str, b: str) -> bool:
 	"""Do two paths/globs touch the same files? (same path, one inside the other, or a glob match)"""
 	a, b = a.replace("\\", "/").strip("/"), b.replace("\\", "/").strip("/")
-	return a == b or a.startswith(b + "/") or b.startswith(a + "/") or fnmatch.fnmatch(a, b) or fnmatch.fnmatch(b, a)
+	return a == b or a.startswith(b + "/") or b.startswith(a + "/") or _glob(a, b) or _glob(b, a)
+
+
+def _glob(name: str, pat: str) -> bool:
+	"""fnmatch, skipped when it can only say what == already said (no wildcard; Windows also folds case)."""
+	return (os.name == "nt" or "*" in pat or "?" in pat or "[" in pat) and fnmatch.fnmatch(name, pat)

@@ -16,10 +16,12 @@ import stat
 import tempfile
 import threading
 import time
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
-from .errors import TicketError
+from .errors import NotFound, TicketError
 
 CONFIG_FILE = "unblockd.json"  # optional, next to the tickets
 ID_RE = re.compile(r"^[A-Z0-9]+-\d+[a-z]?$")  # also the filename: blocks path traversal
@@ -65,6 +67,253 @@ SLOW_MIN = 10  # fewer ticket files than this: too few to judge, never measured
 SLOW_PASSES = 3
 _STAT_MS: dict[str, list] = {}  # tickets folder -> ms per file stat of its last SLOW_PASSES scans
 _stat = lambda e: e.stat()  # the stat _scan times; tests swap in a slow one
+
+# Overlapped filesystem calls: on that slow storage the cost is waiting, not CPU (620 stats: ~700 ms one after another, ~100 ms from
+# 16 threads), so a loop over many files goes through each(). One pool per process; a native disk never uses it.
+POOL = 24  # interleaved runs, 511 files on that mount: opens + reads 184 ms with 8 threads, 156 with 16, 155 with 24 (median, busy: 551, 450, 357)
+_POOL: list = []  # [the executor], made on first use
+_POOL_LOCK = threading.Lock()
+_WORKER = threading.local()  # .on = this thread belongs to the pool: each() inside a job runs in line (waiting for the pool in it would deadlock)
+SLOW_FIRST_MS = 0.4  # one stat alone must be this slow to say so (a cold native one takes up to ~0.2 ms, that mount's ~1.3)
+_FIRST: dict[str, float] = {}  # tickets folder -> ms of the stat that opened it: slow()'s answer until a pass was timed
+
+
+def _pool() -> ThreadPoolExecutor:
+	with _POOL_LOCK:
+		if not _POOL:
+			_POOL.append(ThreadPoolExecutor(POOL, "unblockd-io", initializer=lambda: setattr(_WORKER, "on", True)))
+		return _POOL[0]
+
+
+def _probe(fn, items: list) -> tuple[list, list, bool]:
+	"""(results, ms of each, slow?) of fn on the first 2 or 3 items: slow when two of them took over SLOW_STAT_MS."""
+	out, ms = [], []
+	for x in items[:3]:
+		t0 = time.perf_counter()
+		out.append(fn(x))
+		ms.append((time.perf_counter() - t0) * 1000)
+		over = sum(m > SLOW_STAT_MS for m in ms)
+		if over == 2 or len(ms) - over == 2:
+			break
+	return out, ms, len(ms) > 1 and over == 2
+
+
+def each(fn, items, pool: bool | None = None) -> list:
+	"""[fn(x) for x in items], overlapped in the pool on slow storage: pool = the caller knows, None = the first 2 or 3 calls are
+	timed. fn only reads the disk: no lock, no shared state, no request context. The error of the first item that failed is
+	raised, as the plain loop would."""
+	items, out = list(items), []
+	if getattr(_WORKER, "on", False):
+		pool = False
+	if pool is None:
+		out, _, pool = _probe(fn, items)
+	rest = items[len(out):]
+	if not pool or len(rest) < 2:
+		return out + [fn(x) for x in rest]
+	todo, got = deque(enumerate(rest)), [None] * len(rest)
+
+	def work() -> None:  # one job per thread, not per item; each takes the next item when it is free
+		while True:
+			try:
+				i, x = todo.popleft()
+			except IndexError:
+				return
+			got[i] = _try(fn, x)
+	for j in [_pool().submit(work) for _ in range(min(POOL, len(rest)))]:
+		j.result()
+	for v, e in got:
+		if e is not None:
+			raise e
+		out.append(v)
+	return out
+
+
+def _try(fn, x) -> tuple:
+	try:
+		return fn(x), None
+	except Exception as e:  # noqa: BLE001 - each() raises it in the caller's thread
+		return None, e
+
+
+def _sig(st: os.stat_result) -> tuple:
+	return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def read_new(p: str | os.PathLike, limit: int | None = None, follow: bool = True) -> tuple[os.stat_result, bytes | None]:
+	"""(stat, bytes) of a file whose content is needed: on POSIX one open + fstat + read + close, no stat of the path first. The stat is
+	never newer than the bytes. bytes None = not a regular file, or bigger than limit. follow=False: a symlink raises OSError."""
+	if WINDOWS:
+		st = _windows_retry(lambda: os.stat(p), p)
+		if not stat.S_ISREG(st.st_mode) or (limit is not None and st.st_size > limit):
+			return st, None
+		return st, _windows_retry(lambda: Path(p).read_bytes(), p)
+	fd = os.open(p, os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK | (0 if follow else os.O_NOFOLLOW))  # NONBLOCK: a fifo must not hang the open
+	try:
+		st = os.fstat(fd)
+		if not stat.S_ISREG(st.st_mode) or (limit is not None and st.st_size > limit):
+			return st, None
+		data = b""  # up to st_size, not to the end: asking whether more follows is one more round trip (13% of such a read)
+		while len(data) < st.st_size and (more := os.read(fd, st.st_size - len(data))):
+			data += more
+		return st, data
+	finally:
+		os.close(fd)
+
+
+def text(data: bytes, errors: str = "strict") -> str:
+	"""What read_text(encoding="utf-8") makes of these bytes."""
+	s = data.decode("utf-8", errors)
+	return s.replace("\r\n", "\n").replace("\r", "\n") if "\r" in s else s
+
+
+# Small files read on every request (unblockd.json, claims.json, the runtime docs, a ticket's docs): their bytes are kept while the
+# file has the same (inode, mtime, size), so an unchanged one costs one stat, not open + read + close.
+_KEPT: dict[str, tuple] = {}  # path -> (stamp, bytes)
+KEPT_FILE, KEPT_ALL = 1_000_000, 64_000_000  # bytes: a bigger file is never kept; past the total the cache starts over
+KEPT_AGE_S = 2.0  # a file written less than this ago is not kept: a second write within one clock tick would leave the same stamp
+
+
+def peek(p: str | os.PathLike, st: os.stat_result | None = None) -> tuple[os.stat_result, bytes]:
+	"""(stat, bytes) of a small file, read again only when its stamp changed. st = its stat, when the caller just took it."""
+	k = str(p)
+	hit = _KEPT.get(k)
+	if hit:
+		st = st or _windows_retry(lambda: os.stat(p), p)
+		if hit[0] == _sig(st):
+			return st, hit[1]
+	st, data = read_new(p)
+	if data is None:  # not a file: the error open() + read() give
+		data = Path(p).read_bytes()
+	if len(data) <= KEPT_FILE and time.time() - st.st_mtime > KEPT_AGE_S:
+		if sum(len(d) for _, d in list(_KEPT.values())) > KEPT_ALL:
+			_KEPT.clear()
+		_KEPT[k] = (_sig(st), data)
+	else:
+		_KEPT.pop(k, None)
+	return st, data
+
+
+class Look:
+	"""One request's view of the disk under `base` (a resolved folder): each path is stat-ed at most once and each folder listed at
+	most once, and warm() overlaps the stats a loop is about to need. Made per call and thrown away, never kept between requests."""
+
+	def __init__(self, base: Path, slow: bool | None = None):
+		self.slow = slow  # is this storage slow? None = warm() / fetch() time their first calls
+		self.base, self._base = base, str(base)
+		self._st: dict[str, os.stat_result | None] = {}  # path -> its lstat (Windows: stat), None = not there
+		self._to: dict[str, os.stat_result | None] = {}  # a symlink -> the stat of what it points at
+		self._real: dict[str, Path] = {}
+		self._data: dict[str, bytes] = {}  # what fetch() read
+
+	@staticmethod
+	def _ask(p: str):
+		try:
+			return (os.stat if WINDOWS else os.lstat)(p)
+		except (OSError, ValueError):
+			return None
+
+	def _one(self, p: str):
+		if p not in self._st:
+			self._st[p] = self._ask(p)
+		return self._st[p]
+
+	def stat(self, p: str | os.PathLike):
+		"""os.stat(p), or None when it can't be stat-ed (missing, a broken link)."""
+		p = str(p)
+		st = self._one(p)
+		if st is None or not stat.S_ISLNK(st.st_mode):
+			return st
+		if p not in self._to:
+			try:
+				self._to[p] = os.stat(p)
+			except OSError:
+				self._to[p] = None
+		return self._to[p]
+
+	def is_dir(self, p) -> bool:
+		return (st := self.stat(p)) is not None and stat.S_ISDIR(st.st_mode)
+
+	def is_file(self, p) -> bool:
+		return (st := self.stat(p)) is not None and stat.S_ISREG(st.st_mode)
+
+	def resolve(self, p: Path) -> Path:
+		"""p.resolve(). Under base, on POSIX, from the lstats of its parts (shared by every path of the same folder and by stat()); a
+		symlink on the way, or a path elsewhere, is left to Path.resolve()."""
+		k = str(p)
+		if k not in self._real:
+			self._real[k] = self._resolve(k) or p.resolve()
+		return self._real[k]
+
+	def _resolve(self, k: str) -> Path | None:
+		if WINDOWS or "\x00" in k:
+			return None  # Windows also restores the names' case: only the real call does that
+		if k == self._base:
+			return self.base
+		if not k.startswith(self._base.rstrip("/") + "/"):
+			return None
+		cur, gone = [self._base.rstrip("/")], False
+		for part in k[len(cur[0]) + 1:].split("/"):
+			if part == "..":
+				if len(cur) == 1:
+					return None
+				cur.pop()
+				gone = False
+				continue
+			if part in ("", "."):
+				continue
+			cur.append(part)
+			if not gone:
+				st = self._one("/".join(cur))
+				if st is not None and stat.S_ISLNK(st.st_mode):
+					return None
+				gone = st is None  # nothing below it either
+		return Path("/".join(cur) or "/")
+
+	def warm(self, paths, parents: bool = False) -> None:
+		"""Stat these now, overlapped on slow storage. parents = the folders between base and each too (what resolve() asks)."""
+		todo: dict[str, None] = {}
+		for p in paths:
+			p = str(p)
+			if parents:
+				p = os.path.normpath(p)
+				if not WINDOWS and p.startswith(root := self._base.rstrip("/") + "/"):
+					i = len(root) - 1
+					while (i := p.find("/", i + 1)) > 0:
+						todo[p[:i]] = None
+			todo[p] = None
+		todo = [p for p in todo if p not in self._st]
+		self._st.update(zip(todo, each(self._ask, todo, self.slow)))
+
+	def fetch(self, paths, limit: int) -> None:
+		"""Stat these files and read the ones up to `limit` bytes, in one go each: for files whose content is needed (data())."""
+		each(lambda p: self._get(p, limit), [p for p in dict.fromkeys(map(str, paths)) if p not in self._st], self.slow)
+
+	def _get(self, p: str, limit: int) -> None:
+		try:
+			st, data = read_new(p, limit, follow=False)
+		except FileNotFoundError:
+			st = data = None
+		except (OSError, ValueError):  # a symlink, not readable: data() has nothing, the caller's own read says why
+			st, data = self._ask(p), None
+		if data is not None:
+			self._data[p] = data
+		self._st[p] = st  # last: who finds the stat finds the bytes
+
+	def read(self, paths) -> None:
+		"""Read these files (already stat-ed) unless fetch() did."""
+		def ask(p: str) -> bytes | None:
+			try:
+				return Path(p).read_bytes()
+			except OSError:
+				return None
+		todo = [p for p in dict.fromkeys(map(str, paths)) if p not in self._data]
+		self._data.update((p, d) for p, d in zip(todo, each(ask, todo, self.slow)) if d is not None)
+
+	def data(self, p: str | os.PathLike) -> bytes | None:
+		"""The bytes fetch() or read() got, None when they didn't."""
+		return self._data.get(str(p))
+
+
 _CONTAINER: list = []  # in_container(), asked once per process
 
 
@@ -72,6 +321,12 @@ def in_container() -> bool:
 	if not _CONTAINER:
 		_CONTAINER.append(Path("/.dockerenv").exists() or bool(os.environ.get("container")))
 	return _CONTAINER[0]
+
+
+def slow(key: str) -> bool:
+	"""Is this board (backend.key) on slow storage, by its last timed stat passes, or the stat that opened it?"""
+	runs = _STAT_MS.get(key)
+	return sorted(runs)[len(runs) // 2] > SLOW_STAT_MS if runs else _FIRST.get(key, 0) > SLOW_FIRST_MS
 
 
 def storage(tickets_dir: str | os.PathLike, key: str | None = None) -> dict:
@@ -88,35 +343,102 @@ class FileBackend:
 	kind = "files"
 	busy_s = property(lambda self: BUSY_S)  # the lock wait (store.Store._locked's in-process queue waits as long)
 
-	def __init__(self, tickets_dir: str | os.PathLike, parse=lambda t: t):
+	def __init__(self, tickets_dir: str | os.PathLike, parse=lambda t: t, create: bool = True):
+		"""create=False: a missing folder is a NotFound (boards.Boards opens what it listed; it may just have been moved away)."""
 		self.dir = Path(tickets_dir)
-		self.dir.mkdir(parents=True, exist_ok=True)
+		full = self.dir.absolute()
+		look = Look(Path(full.anchor))
+		t0 = time.perf_counter()
+		there = look.is_dir(full)
+		ms = (time.perf_counter() - t0) * 1000
+		if not there and not create:
+			raise NotFound(f"this board's folder is gone: {self.dir.as_posix()}")
+		if not there:
+			self.dir.mkdir(parents=True, exist_ok=True)
+			look = Look(look.base)  # it saw no folder
 		self.parse = parse
-		self.key = str(self.dir.resolve())
 		self._held = False  # inside lock(): the first _scan of the hold stats (CORE-60), later ones reuse it (_lraw, CORE-85)
 		self._lraw = None  # the stat pass of the current lock hold, with this backend's own writes patched in
 		self._v = None  # the number of the stat pass tickets() last returned (version())
+		self._soon: dict[str, object] = {}  # path -> future of its peek() (or folder listing), asked ahead: ahead(), never while locked
+		self._one = False  # inside ahead()
+		look.slow = ms > SLOW_FIRST_MS
+		if look.slow:  # what comes next, overlapped: the folder's real path, the .git of a worktree, the settings
+			self._ask_ahead(self.dir / CONFIG_FILE)
+			look.warm([full, *(d / ".git" for d in (full, *full.parents))], parents=True)
+		real = look.resolve(full)
+		self.key = str(real)
+		_FIRST[self.key] = ms
 		# runtime state: <tickets>/.unblockd, except in a linked git worktree, where it is the MAIN checkout's copy of the same
 		# folder: every worktree then shares one lock and one claims.json (ticket files stay per branch)
-		wt = linked_worktree(self.dir.resolve())
-		self.rt = (wt[1] / self.dir.resolve().relative_to(wt[0]) if wt else self.dir) / ".unblockd"
+		wt = linked_worktree(real, look)
+		self.rt = (wt[1] / real.relative_to(wt[0]) if wt else self.dir) / ".unblockd"
+
+	def _ask_ahead(self, *paths) -> None:
+		self._soon = {str(p): _pool().submit(_peek_or_none, p) for p in paths}
+
+	@contextmanager
+	def ahead(self):
+		"""While one decorated board is read (Store._board): each small file beside the tickets is read once, and on slow storage asked
+		for now, so it arrives while the ticket files are read. Everything is read after this call started; under the lock nothing
+		is shared."""
+		if self._held:
+			yield
+			return
+		self._soon = {}
+		if slow(self.key):
+			self._ask_ahead(self.rt / "claims.json", self.rt / "branches.json", self.rt / "branches_ignored.json")
+			self._soon[str(self.dir / "files")] = _pool().submit(self._file_dirs)
+		self._one = True
+		try:
+			yield
+		finally:
+			self._soon, self._one = {}, False
+
+	def _near(self, p: Path) -> tuple | None:
+		"""(stat, bytes) of a small file, None = missing: what was asked ahead, else read now (and shared inside ahead())."""
+		k, soon = str(p), self._soon
+		if k not in soon:
+			got = _peek_or_none(p)
+			if self._one:
+				soon[k] = got
+			return got
+		if isinstance(soon[k], Future):
+			soon[k] = soon[k].result()
+		return soon[k]
+
+	def small(self, p: Path) -> bytes:
+		"""A small file's bytes (peek()); under the lock always read. Missing: FileNotFoundError."""
+		if self._held:
+			return _windows_retry(lambda: Path(p).read_bytes(), p)
+		if (got := self._near(p)) is None:
+			raise FileNotFoundError(str(p))
+		return got[1]
+
+	def stamp(self, p: Path) -> tuple | None:
+		if self._held or not self._one:
+			return _stamp(p)
+		return _sig(got[0]) if (got := self._near(p)) else None
 
 	def project_root(self) -> Path:
 		"""The repo the board belongs to: repo docs, architecture notes and file suggestions are read from here."""
-		return self.dir.resolve().parent
+		return Path(self.key).parent
 
 	# ---------- config ----------
 	def read_config(self) -> tuple[dict | None, str]:
 		"""(the board's own settings, or None when it has none; where they live, for error messages)."""
 		path = self.dir / CONFIG_FILE
-		if not path.exists():
-			return None, str(path)
 		try:
-			return json.loads(read_text(path)), str(path)
+			data = self.small(path)
+			self._soon.pop(str(path), None)  # asked when the board was opened: good for that one read
+			return json.loads(text(data)), str(path)
+		except (FileNotFoundError, NotADirectoryError):
+			return None, str(path)
 		except json.JSONDecodeError as e:
 			raise TicketError(f"{path} is not valid JSON: {e}")
 
 	def write_config(self, raw: dict) -> None:
+		self._soon = {}
 		p = self.dir / CONFIG_FILE
 		tmp = p.with_suffix(".tmp")
 		tmp.write_text(json.dumps(raw, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")  # LF on every OS: a committed config must not turn CRLF (CORE-87)
@@ -163,32 +485,43 @@ class FileBackend:
 
 	def _pass(self, ck: tuple, gen: int, mt: int) -> dict[str, tuple]:
 		started = time.monotonic()  # taken before the pass: a file changed during it is not older than the stamp says
-		old, new, spent, timed, same = _RAW.get(ck, {}), {}, 0.0, 0, True
+		old, seen = _RAW.get(ck, {}), []
 		with os.scandir(self.dir) as it:
-			for k, e in enumerate(it):
+			for e in it:
 				name = e.name
-				if not name.endswith(".json"):
-					continue
-				stem = name[:-5]
-				hit = old.get(stem)
-				if hit is None and not ID_RE.match(stem):  # a name seen before already matched
-					continue
-				if k & 7:
-					st = _stat(e)
-				else:  # UI-81: what a stat costs on this storage (storage()), timed on every 8th file: timing each one cost
-					t0 = time.perf_counter()  # a quarter of a 20,000-ticket pass (CORE-85)
-					st = _stat(e)
-					spent += time.perf_counter() - t0
-					timed += 1
-				stamp = (st.st_ino, st.st_mtime_ns, st.st_size)  # os.replace makes a new file, so a rewrite changes the stamp even within one clock tick
-				if hit and hit[0] == stamp:
-					new[stem] = hit
-				else:
-					new[stem], same = (stamp, self.read_file(Path(e.path))), False
-		if len(new) >= SLOW_MIN and timed:
-			_STAT_MS[self.key] = (_STAT_MS.get(self.key, []) + [spent * 1000 / timed])[-SLOW_PASSES:]
+				if name.endswith(".json") and ((stem := name[:-5]) in old or ID_RE.match(stem)):  # a name seen before already matched
+					seen.append((stem, e))
+		# UI-81: the first stats are timed (what storage() reports), one when the board is known to be slow; then the rest are overlapped,
+		# each with its read when the file is new or changed
+		known = slow(self.key)
+		stats, times, pool = _probe(_stat, [e for _, e in seen[:1 if known else 3]])
+		pool = pool or known and bool(times) and times[0] > SLOW_STAT_MS
+
+		def ask(x: tuple, st: os.stat_result | None = None) -> tuple:
+			stem, e = x
+			hit = old.get(stem)
+			if st is None and (hit or WINDOWS):
+				st = _stat(e)
+			if hit and hit[0] == (st.st_ino, st.st_mtime_ns, st.st_size):
+				return hit
+			if WINDOWS:  # DirEntry's stamp (it has no inode there), then the read
+				return _sig(st), self.read_file(Path(e.path))
+			st, data = read_new(e.path)
+			if data is None:
+				return _sig(st), self.read_file(Path(e.path))  # not a file: raises
+			try:
+				return _sig(st), self.parse(json.loads(text(data)))
+			except ValueError:  # broken, or rewritten in place while it was read: the plain read decides (its stamp is the older one)
+				return _sig(st), self.read_file(Path(e.path))
+		if pool:
+			got = each(lambda i: ask(seen[i], stats[i] if i < len(stats) else None), range(len(seen)), True)
+		else:
+			got = list(map(ask, seen, stats)) + [ask(x) for x in seen[len(stats):]]
+		new = {stem: x for (stem, _), x in zip(seen, got)}
+		if len(new) >= SLOW_MIN:
+			_STAT_MS[self.key] = (_STAT_MS.get(self.key, []) + [sorted(times)[len(times) // 2]])[-SLOW_PASSES:]
 		_SCANNED[ck] = (started, gen, mt)  # gen and mt read before the pass: a write during it drops the reuse
-		if same and len(new) == len(old) and ck in _RAW:
+		if len(new) == len(old) and ck in _RAW and all(old.get(k) is v for k, v in new.items()):
 			raw = self._seen(ck, _RAW[ck])  # nothing changed: the cached dict (and so the version) stays, no sort
 		else:
 			raw = self._publish(ck, dict(sorted(new.items())))
@@ -232,14 +565,32 @@ class FileBackend:
 	def version(self):
 		"""Changes whenever a ticket, a claim or an attachment changed (read after tickets()): the derived board is rebuilt only then.
 		The ticket part = the number of the stat pass tickets() returned (CORE-85: was a tuple of 20,000 stamps per call)."""
-		return (self._v if self._v is not None else object(), _stamp(self.rt / "claims.json"), self._files_sig())
+		return (self._v if self._v is not None else object(), self.stamp(self.rt / "claims.json"), self._files())
 
-	def _files_sig(self) -> tuple:
-		fd = self.dir / "files"
-		if not fd.is_dir():
-			return ()
-		with os.scandir(fd) as it:  # the names themselves: a directory's mtime is not reliably bumped on every OS
-			return tuple(sorted((d.name, tuple(sorted(os.listdir(d.path)))) for d in it if d.is_dir()))
+	def _file_dirs(self) -> list[os.DirEntry]:
+		try:
+			with os.scandir(self.dir / "files") as it:
+				return [d for d in it if d.is_dir()]
+		except (FileNotFoundError, NotADirectoryError):
+			return []
+
+	def _files(self) -> tuple:
+		"""((ticket id, ((name, is a file), ...)), ...) of the attachments folder: the names themselves, a directory's mtime is not
+		reliably bumped on every OS. Listed once inside ahead()."""
+		k = str(self.dir / "files")
+		soon = self._soon
+		job = soon.get(k)
+		if isinstance(job, tuple):
+			return job
+		ds = job.result() if job else self._file_dirs()
+
+		def names(d: os.DirEntry) -> tuple:
+			with os.scandir(d.path) as it:
+				return d.name, tuple(sorted((f.name, f.is_file()) for f in it))
+		got = tuple(sorted(each(names, ds, slow(self.key))))
+		if self._one:
+			soon[k] = got
+		return got
 
 	def exists(self, tid: str) -> bool:
 		return self.path(tid).exists()
@@ -289,6 +640,8 @@ class FileBackend:
 
 	def runtime(self) -> Path:
 		d = self.rt
+		if self._held:  # lock() came through here, and its lock file keeps the folder there
+			return d
 		if not (d / ".gitignore").is_file():  # also when something else made the folder first: it holds a git mirror too, which must never show in git status
 			self.gone()
 			d.mkdir(parents=True, exist_ok=True)  # parallel first calls race here
@@ -320,12 +673,12 @@ class FileBackend:
 				if time.monotonic() > deadline:
 					raise TicketError("another claim is in progress; try again")
 				time.sleep(0.05)
-		self._held, self._lraw = True, None
+		self._held, self._lraw, self._soon, one, self._one = True, None, {}, self._one, False
 		try:
 			self.gone()  # it may have been moved away while this process waited (a linked worktree keeps its lock elsewhere)
 			yield
 		finally:
-			self._held, self._lraw = False, None
+			self._held, self._lraw, self._soon, self._one = False, None, {}, one
 			self._wrote()  # a locked step may have written or deleted a ticket: drop the reuse (CORE-60)
 			os.close(fd)
 			lock.unlink(missing_ok=True)
@@ -335,7 +688,9 @@ class FileBackend:
 	def claims(self) -> dict:
 		p = self.rt / "claims.json"
 		try:
-			return json.loads(read_text(p)) if p.exists() else {}
+			return json.loads(text(self.small(p)))
+		except (FileNotFoundError, NotADirectoryError):
+			return {}
 		except json.JSONDecodeError as e:
 			raise TicketError(f"{p} is not valid JSON ({e}), so no claim can be read: fix it by hand, or delete {p}: claims are runtime state "
 			                  "and live workers will re-claim (tickets they held stay 'doing' until then)")
@@ -350,7 +705,7 @@ class FileBackend:
 	def append_event(self, line: dict, locked, cap: int = ACTIVITY_MAX) -> None:
 		"""Append one event. `locked(fn)` runs fn under the board lock (re-entrant), for the rotation past `cap` bytes."""
 		p = self.runtime() / "activity.jsonl"
-		if p.exists() and p.stat().st_size > cap:
+		if (st := _stamp(p)) and st[2] > cap:
 			locked(lambda: p.stat().st_size > cap and os.replace(p, p.with_name("activity.1.jsonl")))
 		with open(p, "a", encoding="utf-8") as f:
 			f.write(json.dumps(line, ensure_ascii=False) + "\n")
@@ -381,8 +736,7 @@ class FileBackend:
 
 	# ---------- attachments ----------
 	def attachment_names(self) -> dict[str, list[str]]:
-		fd = self.dir / "files"
-		return {d.name: sorted(f.name for f in d.iterdir() if f.is_file()) for d in fd.iterdir() if d.is_dir()} if fd.is_dir() else {}
+		return {d: [n for n, is_file in fs if is_file] for d, fs in self._files()}
 
 	def list_attachments(self, tid: str) -> list[dict]:
 		d = self.dir / "files" / tid
@@ -439,7 +793,7 @@ class FileBackend:
 	# ---------- small runtime documents (e.g. the GitHub PR cache) ----------
 	def get_doc(self, name: str) -> dict:
 		try:
-			return json.loads((self.rt / f"{name}.json").read_text(encoding="utf-8"))
+			return json.loads(text(self.small(self.rt / f"{name}.json")))
 		except (OSError, ValueError):
 			return {}
 
@@ -552,14 +906,22 @@ def _stamp(p: Path) -> tuple | None:
 	return (st.st_ino, st.st_mtime_ns, st.st_size)
 
 
-def linked_worktree(path: Path) -> tuple[Path, Path] | None:
+def _peek_or_none(p: Path) -> tuple | None:
+	try:
+		return peek(p)
+	except (FileNotFoundError, NotADirectoryError):
+		return None
+
+
+def linked_worktree(path: Path, look: Look | None = None) -> tuple[Path, Path] | None:
 	"""(worktree root, main checkout root) when `path` is inside a linked git worktree (`git worktree add`: its .git is a FILE
 	pointing at <main>/.git/worktrees/<name>, which has a `commondir`), else None (a normal checkout, a submodule, no git)."""
+	look = look or Look(path)
 	for d in (path, *path.parents):
 		g = d / ".git"
-		if g.is_dir():
+		if look.is_dir(g):
 			return None
-		if g.is_file():
+		if look.is_file(g):
 			m = re.match(r"gitdir:\s*(.+)", g.read_text(encoding="utf-8", errors="replace").strip())
 			if not m:
 				return None

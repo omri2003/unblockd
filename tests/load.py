@@ -31,7 +31,7 @@ import tempfile
 import threading
 import time
 
-from unblockd import connectors, files, store as st, web
+from unblockd import connectors, files, store as st
 from unblockd.errors import TicketError
 
 PATHS = [f"src/mod{i}/*.py" for i in range(40)]
@@ -121,7 +121,7 @@ def single(loc: str) -> dict:
 		("list", s.list, 5),
 		("get", lambda: s.get(random.choice(pick)), 20),
 		("next_ready", lambda: s.next_ready(), 5),
-		("needs", lambda: web._needs([("load", s, {})]), 5),
+		("needs", lambda: s.needs({}), 5),
 	):
 		empty_caches()
 		s = st.Store(loc)

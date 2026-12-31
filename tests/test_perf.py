@@ -7,13 +7,15 @@ budget instead of a slow board.
 What counts as one call: os.stat / os.lstat / os.scandir / os.listdir / DirEntry.stat() and the os.path checks
 (exists, isfile, isdir, islink, lexists, getsize, getmtime, realpath). Only the outermost one counts, so Path.exists()
 is one call whether the Python version implements it with os.stat (3.12) or os.path.exists (3.13), and
-Path.resolve() is one call although posix realpath lstats every path component. Reads (open) are not counted.
+Path.resolve() is one call although posix realpath lstats every path component. Opening a file (io.open, os.open) counts as one
+too: a read costs more than a stat there, and a route could hide its cost in opens (needs() opened claims.json once per ticket).
 
 Budgets are about 1.5x the count measured on origin/main (the number in the comment), so a doubling fails. When a fix
 makes a route cheaper, lower its budget to ~1.5x the new count. Print the counts:
     UNBLOCKD_PERF_PRINT=1 python -m unittest tests.test_perf
 """
 import http.client
+import io
 import json
 import os
 import shutil
@@ -31,41 +33,43 @@ from unblockd.store import Store
 
 N = 500  # tickets on the big board
 
-# route -> (budget, measured on origin/main 1c0258d: Windows py3.13.0 / Linux py3.12.3 (WSL, native disk)).
-# What the numbers say today: ~30 calls to find the board (Boards scans UNBLOCKD_ROOT on every call); a route that reads
-# the tickets adds ~1 per ticket file (the cache's stamp check in Store._scan); GET tickets/<id> pays that twice and
-# knowledge three times. Budgets = ceil(1.5 x the larger of the two), at least 2.
+# route -> (budget, measured: Windows py3.13.0 / Linux py3.14 (container, own disk)), opens included.
+# What the numbers say today: ~22 calls to find and open the board (Boards scans UNBLOCKD_ROOT on every call); a route that reads
+# the tickets adds 1 per ticket file (the cache's stamp check in FileBackend._pass), once per request; knowledge adds 1 per doc.
+# Budgets = ceil(1.5 x the larger of the two), at least 2.
 BUDGETS = {
-	"/api/boards": (861, "574 / 564"),
-	"/api/needs": (867, "578 / 568"),
-	"/api/b/big/meta": (50, "33 / 29"),
-	"/api/b/big/git": (50, "33 / 29"),
-	"/api/b/big/next": (812, "541 / 537"),
-	"/api/b/big/plan": (812, "541 / 537"),
-	"/api/b/big/agents": (806, "537 / 533"),
-	"/api/b/big/activity": (53, "35 / 31"),
-	"/api/b/big/digest?since=7d": (815, "543 / -"),  # API-7, measured on its branch (Windows): one board read like tickets
-	"/api/b/big/knowledge": (914, "609 / not measured: CORE-67 board with lib/tool.py"),
-	"/api/b/big/files": (197, "124 / 131"),
-	"/api/b/big/tools": (50, "33 / 29"),
-	"/api/b/big/roadmap": (812, "541 / 537"),
-	"/api/b/big/overlaps": (50, "33 / -"),  # CORE-91: one runtime doc, no ticket read
-	"/api/b/big/architecture": (924, "577 / 616"),
-	"/api/b/big/doc?path=docs/guide.md": (60, "40 / 39"),
-	"/api/b/big/docs/docs/guide.md": (56, "37 / -"),  # API-20: a doc to edit (text + sha); measured on Windows only
-	"/api/b/big/tickets": (812, "541 / 537"),
-	"/api/b/big/tickets?status=todo": (812, "541 / 537"),
-	"/api/b/big/tickets?fields=touches,done_when&limit=20": (812, "541 / 537"),  # AI-47, CORE-52, AI-45 rows (CORE-92): measured on main + worker-turns
-	"/api/b/big/tickets?limit=20": (812, "541 / 537"),
-	"/api/b/big/tickets?touches=src/store/m1.py": (812, "541 / 537"),
-	"/api/b/big/tickets?component=store": (824, "549 / 548"),
-	"/api/b/big/docs?path=docs/guide.md&path=docs/api.md&path=docs/ui.md": (89, "54 / 59"),
-	"/api/b/big/tickets/API-7": (1574, "1049 / 1045"),
-	"/api/b/big/tickets/API-7/context": (887, "574 / 591"),
-	"/api/b/big/tickets/API-7/context?content=0": (896, "577 / 597"),
-	"/api/b/big/tickets/API-1/files/notes.txt": (51, "34 / 30"),
-	"/api/tickets": (66, "44 / 40"),  # the default board: "other", 5 tickets
-	"/": (2, "0 / 0"),
+	"/api/boards": (837, "558 / 556"),
+	"/api/needs": (837, "558 / 556"),
+	"/api/b/big/meta": (35, "22 / 23"),
+	"/api/b/big/git": (35, "22 / 23"),
+	"/api/b/big/next": (795, "530 / 530"),
+	"/api/b/big/plan": (798, "532 / 532"),
+	"/api/b/big/agents": (792, "528 / 528"),
+	"/api/b/big/activity": (36, "23 / 24"),
+	"/api/b/big/digest?since=7d": (798, "532 / 532"),  # API-7, measured on its branch (Windows): one board read like tickets
+	"/api/b/big/knowledge": (870, "580 / 565"),
+	"/api/b/big/knowledge?suggest=0": (860, "573 / 555"),
+	"/api/b/big/knowledge?suggest=only": (873, "582 / 564"),
+	"/api/b/big/files": (47, "30 / 31"),
+	"/api/b/big/tools": (33, "21 / 22"),
+	"/api/b/big/roadmap": (795, "530 / 530"),
+	"/api/b/big/overlaps": (35, "22 / 23"),  # CORE-91: one runtime doc, no ticket read
+	"/api/b/big/architecture": (806, "536 / 537"),
+	"/api/b/big/doc?path=docs/guide.md": (38, "25 / 25"),
+	"/api/b/big/docs/docs/guide.md": (39, "25 / 26"),  # API-20: a doc to edit (text + sha); measured on Windows only
+	"/api/b/big/tickets": (795, "530 / 530"),
+	"/api/b/big/tickets?status=todo": (795, "530 / 530"),
+	"/api/b/big/tickets?fields=touches,done_when&limit=20": (795, "530 / 530"),  # AI-47, CORE-52, AI-45 rows (CORE-92): measured on main + worker-turns
+	"/api/b/big/tickets?limit=20": (795, "530 / 530"),
+	"/api/b/big/tickets?touches=src/store/m1.py": (795, "530 / 530"),
+	"/api/b/big/tickets?component=store": (806, "536 / 537"),
+	"/api/b/big/docs?path=docs/guide.md&path=docs/api.md&path=docs/ui.md": (53, "35 / 33"),
+	"/api/b/big/tickets/API-7": (795, "530 / 530"),
+	"/api/b/big/tickets/API-7/context": (813, "542 / 540"),
+	"/api/b/big/tickets/API-7/context?content=0": (813, "542 / 540"),
+	"/api/b/big/tickets/API-1/files/notes.txt": (36, "23 / 24"),
+	"/api/tickets": (48, "32 / 32"),  # the default board: "other", 5 tickets
+	"/": (2, "1 / 1"),
 }
 
 
@@ -75,12 +79,14 @@ class Counter:
 	def __init__(self):
 		self.n = 0
 		self.local = threading.local()
+		self.lock = threading.Lock()
 
 	def wrap(self, f):
 		def counted(*a, **k):
 			depth = getattr(self.local, "d", 0)
 			if depth == 0:
-				self.n += 1
+				with self.lock:  # calls also come from files.each()'s pool
+					self.n += 1
 			self.local.d = depth + 1
 			try:
 				return f(*a, **k)
@@ -127,7 +133,8 @@ class Counter:
 		return self.wrap(lambda *a, **k: It(real(*a, **k)))
 
 	def patches(self):
-		ps = [mock.patch.object(os, name, self.wrap(getattr(os, name))) for name in ("stat", "lstat", "listdir")]
+		ps = [mock.patch.object(os, name, self.wrap(getattr(os, name))) for name in ("stat", "lstat", "listdir", "open")]
+		ps.append(mock.patch.object(io, "open", self.wrap(io.open)))
 		ps.append(mock.patch.object(os, "scandir", self.scandir(os.scandir)))
 		ps += [mock.patch.object(os.path, name, self.wrap(getattr(os.path, name)))
 		       for name in ("exists", "lexists", "isfile", "isdir", "islink", "getsize", "getmtime", "realpath")]
@@ -208,8 +215,8 @@ def make_project(root: Path) -> Path:
 HINT = {"title": "ticket 12 store work", "body": "Change src/store/m1.py and m2.py; see docs/api.md", "done_when": ["src/web/ works"],
         "docs": ["docs/guide.md", "docs/nope.md", "docs/*.md", "docs/guide.md#part"], "touches": ["src/ui/**"]}
 POST_BUDGETS = {
-	"/api/b/big/tickets/hints": (HINT, 74, "49 / -"),
-	"/api/b/big/tickets": ({**HINT, "prefix": "API"}, 2364, "1576 / -"),  # ~1550 of it is the create itself (3 board reads); the help adds ~25
+	"/api/b/big/tickets/hints": (HINT, 65, "43 / 43"),
+	"/api/b/big/tickets": ({**HINT, "prefix": "API"}, 851, "567 / 564"),  # ~530 of it is the create's one board read
 }
 
 
@@ -271,16 +278,17 @@ class PerfTest(unittest.TestCase):
 	def test_a_warm_knowledge_reads_no_doc(self):
 		"""CORE-67: GET knowledge's suggestions come from the mention index kept per doc stamp; with no doc changed it opens none
 		(it read every repo doc, up to 400, on every call). Opens are not in the call budgets above, so they are counted here."""
-		import io
 		self.get("/api/b/big/knowledge")
-		n, real = [0], io.open
+		n = [0]
 
-		def counted(f, *a, **k):
-			if str(f).endswith((".md", ".txt")):
-				n[0] += 1
-			return real(f, *a, **k)
+		def counted(real):
+			def f(p, *a, **k):
+				if str(p).endswith((".md", ".txt")):
+					n[0] += 1
+				return real(p, *a, **k)
+			return f
 
-		with mock.patch.object(io, "open", counted):
+		with mock.patch.object(io, "open", counted(io.open)), mock.patch.object(os, "open", counted(os.open)):
 			self.get("/api/b/big/knowledge")
 		self.assertEqual(n[0], 0)
 
@@ -322,10 +330,10 @@ class PerfTest(unittest.TestCase):
 # these are the board reads of the same routes; /api/me adds one board scan to list the person's boards. A member of "big" only:
 # /api/boards and /api/needs list it alone ("other" filtered out). Numbers: Windows py3.13.0 / Linux not measured yet.
 USERS_BUDGETS = {
-	"/api/me": (24, "16 / -"),
-	"/api/boards": (822, "548 / -"),  # with each board's needs count (the overview), cached like /api/needs
-	"/api/needs": (822, "548 / -"),
-	"/api/b/big/tickets": (819, "546 / -"),
+	"/api/me": (17, "10 / 11"),
+	"/api/boards": (800, "533 / 531"),  # with each board's needs count (the overview), cached like /api/needs
+	"/api/needs": (800, "533 / 531"),
+	"/api/b/big/tickets": (795, "530 / 528"),
 }
 
 
@@ -396,9 +404,9 @@ class UsersPerfTest(unittest.TestCase):
 # location keys from the paths its scan already resolved; the git-worktree check runs once per folder per process): measured
 # on Windows py3.13. Without that cache it was 1137 / 801 / 304: the two board routes catch a cost per board again.
 ARCHIVED_BUDGETS = {
-	"/api/boards": (1382, "921 / -"),
-	"/api/b/big/tickets": (878, "585 / -"),
-	"/api/b/other/tickets": (132, "88 / -"),
+	"/api/boards": (1211, "807 / 775"),
+	"/api/b/big/tickets": (854, "569 / 559"),
+	"/api/b/other/tickets": (110, "73 / 63"),
 }
 
 

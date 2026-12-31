@@ -31,12 +31,15 @@ import shutil
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
 from . import connectors as cn
 from . import store as st
 from . import system as sy
+from .files import FileBackend, Look, each, peek, text
 
 
 MOUNTINFO = Path("/proc/self/mountinfo")  # module attributes so tests can point them at fakes
@@ -76,22 +79,32 @@ STATES = ("active", "archived", "deleting")
 _RETRY: dict[str, float] = {}  # location -> monotonic time a failed purge may run again
 
 
+# Reuse of the folder scan (which projects have a board, their ids and real paths): every request lists the boards, and the scan is
+# most of a small request's filesystem calls. 0 = scan on every call (CLI, MCP, tests); a server may set a few seconds. Never reused:
+# the registered boards and the archive / delete states (read per listing), a board's own settings. Dropped by every change made through
+# this object, and before "no board" is answered (get, needs), so a board added by another process is found at once.
+DISCOVER_REUSE_S = 0.0
+SLOW_CONFIG_MS = 0.4  # every unblockd.json took longer than this to read: slow storage (over() then reads boards side by side)
+OVER = 8  # boards read side by side
+
+
 def iso(d: datetime) -> str:
 	return d.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def where_key(p, resolved: Path | None = None) -> str:
+def where_key(p, resolved: Path | None = None, look: Look | None = None) -> str:
 	"""The key a board's state is stored under: its resolved folder (POSIX), or its database location with the password hidden.
 	A folder inside a linked git worktree is keyed as the main checkout's same folder (like its runtime state, files.FileBackend.rt),
 	so a CLI in a worktree sees the board's state too. resolved = p.resolve() when the caller has it already. The worktree check
-	(a walk up the parents) is done once per folder per process (_KEYS): every listing keys every board."""
+	(a walk up the parents) is done once per folder per process (_KEYS): every listing keys every board. look = the listing's view of
+	the disk: the parent folders boards share are asked about once."""
 	if isinstance(p, str):
 		return cn.describe(p)
 	rp = resolved or Path(p).resolve()
 	k = _KEYS.get(rp)
 	if k is None:
-		from .files import linked_worktree  # noqa: PLC0415
-		wt = linked_worktree(rp)
+		from .files import linked_worktree  # noqa: PLC0415 - looked up per call, so a test can count it
+		wt = linked_worktree(rp, look)
 		k = (wt[1] / rp.relative_to(wt[0]) if wt else rp).as_posix()
 		if len(_KEYS) >= 4096:
 			_KEYS.clear()
@@ -125,6 +138,10 @@ class Boards:
 		self.legacy = legacy or []
 		self.system = system  # the system database (CORE-34): its registered boards are listed after the scanned ones
 		self._from_system: set[str] = set()  # ids the last listing took from it (register() reads it)
+		self._found: tuple | None = None  # (time.monotonic() before the scan, _scan()'s list): DISCOVER_REUSE_S
+		self._gen = 0  # forget() calls: a scan that started before one is not kept
+		self._listed: frozenset = frozenset()  # the folders the last scan found: opening one never creates it
+		self._slow = False  # were they on slow storage?
 		self._good: tuple | None = None  # (last state map read, monotonic time): a failed read may use it for STATE_TTL_S
 
 	def registered(self) -> list[tuple[str, object]]:
@@ -142,20 +159,70 @@ class Boards:
 			sy.warn_once(f"{self.system.where}: {e}; registered boards are not listed")
 			return [], str(e)
 
-	def _scan(self) -> list:
-		found = [d for d in self.dirs if isinstance(d, str) or d.is_dir()]
+	def forget(self) -> None:
+		"""Scan again on the next listing (after this object changed what there is to find)."""
+		self._gen += 1
+		self._found = None
+
+	def _scan(self, fresh: bool = False) -> list:
+		"""[(location, its resolved path (a database location: itself), its unblockd.json's text or None)]."""
+		had, gen, now = self._found, self._gen, time.monotonic()
+		if had is not None and not fresh and now - had[0] < DISCOVER_REUSE_S:
+			return had[1]
+		found: list[tuple] = [(d, True) for d in self.dirs]  # (location, listed without an unblockd.json too)
 		for r in self.roots:
-			if not r.is_dir():
+			try:
+				with os.scandir(r) as it:  # a folder's own type bits: no stat per project
+					names = [e.name for e in it if not e.name.startswith(".") and e.is_dir()]
+			except (FileNotFoundError, NotADirectoryError):
 				continue
-			cands = [r / "tickets"] + sorted(p / "tickets" for p in r.iterdir() if p.is_dir() and not p.name.startswith("."))
-			found += [c for c in cands if (c / st.CONFIG_FILE).is_file()]
+			found += [(c, False) for c in [r / "tickets"] + sorted(r / n / "tickets" for n in names)]
+		ms = []
+
+		def config(x: tuple) -> tuple[bool, str | None]:  # (is it a board?, its settings' text)
+			p, bare = x
+			t0 = time.perf_counter()
+			try:
+				return True, text(peek(p / st.CONFIG_FILE)[1])
+			except OSError as e:
+				if not isinstance(e, (FileNotFoundError, NotADirectoryError)) and (p / st.CONFIG_FILE).is_file():
+					raise
+				return bare and p.is_dir(), None
+			finally:
+				ms.append((time.perf_counter() - t0) * 1000)
+		folders = [x for x in found if not isinstance(x[0], str)]
+		got = dict(zip((p for p, _ in folders), each(config, folders)))
+		self._slow = bool(ms) and min(ms) > SLOW_CONFIG_MS
+		look = self._look()
+		look.warm((p.absolute() for p, (ok, _) in got.items() if ok), parents=True)
 		uniq, seen = [], set()
-		for p in found:
-			k = p if isinstance(p, str) else p.resolve()
+		for p, _ in found:
+			if isinstance(p, str):
+				k, cfg = p, None
+			elif got[p][0]:
+				k, cfg = look.resolve(p.absolute()), got[p][1]
+			else:
+				continue
 			if k not in seen:
 				seen.add(k)
-				uniq.append((p, k))
-		return uniq  # [(location, its resolved path (a database location: itself))]
+				uniq.append((p, k, cfg))
+		self._listed = frozenset(p for p, _, _ in uniq if not isinstance(p, str))
+		if gen == self._gen:
+			self._found = (now, uniq)
+		return uniq
+
+	def _look(self) -> Look:
+		return Look(Path(os.sep), self._slow)
+
+	def over(self, fn, boards: dict) -> list:
+		"""[fn(board id) for each of `boards` {id: location}], in that order. On slow storage folder boards are read side by side (eight
+		boards one after another took 1.5-7 s); database boards one by one in this thread (a connection belongs to its thread)."""
+		side = [b for b, p in boards.items() if isinstance(p, Path)] if self._slow else []
+		if len(side) < 2:
+			return [fn(b) for b in boards]
+		with ThreadPoolExecutor(min(OVER, len(side)), "unblockd-boards") as ex:
+			jobs = {b: ex.submit(copy_context().run, fn, b) for b in side}  # the context: who is asking (access.ACTOR)
+			return [jobs[b].result() if b in jobs else fn(b) for b in boards]
 
 	def all(self) -> dict:
 		"""id -> tickets folder (Path) or database location (str), in discovery order, deleted boards left out. Never connects
@@ -181,21 +248,24 @@ class Boards:
 		self._good = (m, time.monotonic())
 		return m, None
 
-	def listing(self) -> dict:
+	def listing(self, fresh: bool = False) -> dict:
 		"""One consistent board list, a new dict per call (nothing shared between threads): {boards (as all()), order (every id,
 		deleted ones too, in discovery order), registered (ids from the system database), archived {id: row}, deleting {id:
 		(location, row)}, states {location key: row} (every row), keys {id: location key}, error (states unreadable), reg_error
 		(the registered boards could not be read)}. Never
-		purges. The state is ONE system query; location keys are computed only when some board is not active, from the paths
+		purges. fresh = scan the folders now, whatever DISCOVER_REUSE_S. The state is ONE system query; location keys are computed only when some board is not active, from the paths
 		the scan already resolved."""
-		out, reg, res, reg_error = self._discover()
+		out, reg, res, reg_error = self._discover(fresh)
 		states, err = self.states()
 		archived, deleting, keys = {}, {}, {}
 		if states:
+			look = self._look()
+			if self._slow:
+				look.warm(d / ".git" for k in res.values() if k not in _KEYS for d in (k, *k.parents))
 			for bid, p in out.items():
 				if isinstance(p, sy.Broken):
 					continue
-				k = keys[bid] = where_key(p, res.get(bid))
+				k = keys[bid] = where_key(p, res.get(bid), look)
 				row = states.get(k)
 				if row is None:
 					continue
@@ -217,21 +287,20 @@ class Boards:
 			return row["changed"] <= iso(now - timedelta(seconds=STALE_S))
 		return row["purge_after"] <= iso(now) and _RETRY.get(row["where"], 0) <= time.monotonic()
 
-	def _discover(self) -> tuple[dict, set, dict, str | None]:
+	def _discover(self, fresh: bool = False) -> tuple[dict, set, dict, str | None]:
 		"""(id -> location, ids from the system database, id -> resolved folder, the registry's read error or None)."""
 		out: dict = {}
 		res: dict = {}
-		for p, k in self._scan():
+		for p, k, cfg in self._scan(fresh):
 			bid = None
 			if isinstance(p, str):
 				try:
 					bid = cn.split(p)[1]
 				except st.TicketError:  # no #board: listed under a placeholder id, opening it says what is missing
 					bid = "board"
-			cfg = None if isinstance(p, str) else p / st.CONFIG_FILE
-			if cfg is not None and cfg.is_file():
+			if cfg is not None:
 				try:
-					bid = json.loads(cfg.read_text(encoding="utf-8")).get("id")
+					bid = json.loads(cfg).get("id")
 				except (json.JSONDecodeError, AttributeError):
 					bid = None
 			bid = _slug(bid or k.parent.name)  # bid is always set for a database location
@@ -244,8 +313,10 @@ class Boards:
 		seen = {p if isinstance(p, str) else res[b] for b, p in out.items()}
 		reg = set()
 		regs, reg_error = self._registered()
+		look = self._look()
+		look.warm((p.absolute() for _, p in regs if isinstance(p, Path)), parents=True)
 		for bid, p in regs:  # registered boards keep their id (a clash with a scanned board gets -2)
-			k = p if isinstance(p, str) else p.resolve()
+			k = look.resolve(p.absolute()) if isinstance(p, Path) else p
 			if not isinstance(p, sy.Broken) and k in seen:
 				continue  # already listed by scanning
 			base, n = bid, 2
@@ -261,7 +332,17 @@ class Boards:
 		return out, reg, res, reg_error
 
 	def get(self, board: str | None = None, L: dict | None = None) -> st.Store:
-		L = L or self.listing()
+		if DISCOVER_REUSE_S:  # a board that came or went since the reused scan: look again before saying no
+			L = L or self.listing()
+			try:
+				if L["boards"]:
+					return self._get(board, L)
+			except st.NotFound:
+				pass
+			L = self.listing(fresh=True)
+		return self._get(board, L or self.listing())
+
+	def _get(self, board: str | None, L: dict) -> st.Store:
 		boards = L["boards"]
 		if not boards:
 			raise st.TicketError("no boards: set UNBLOCKD_ROOT to a folder of projects or TICKETS_DIR to a tickets folder")
@@ -278,7 +359,7 @@ class Boards:
 		if isinstance(where, sy.Broken):
 			raise st.TicketError(str(where))
 		if create or not cn.is_db(where):
-			s = st.Store(where, self.legacy)
+			s = st.Store(where, self.legacy, backend=FileBackend(where, create=False) if where in self._listed else None)
 		else:
 			try:
 				backend = cn.open_backend(where, create=False)
@@ -302,52 +383,48 @@ class Boards:
 	def summary(self, deleting: bool = False) -> list[dict]:
 		"""Every board with its counts and `state` (active / archived). deleting=True adds the deleted boards ({id, title, state,
 		purge_after}): for callers that filter them to who may restore them (MCP list_boards)."""
-		out = []
 		L = self.listing()
 		every, reg = L["boards"], L["registered"]  # registered: the entries that came from the system database
-		for bid in L["order"]:
-			if bid in L["deleting"]:
-				if deleting:
-					p, row = L["deleting"][bid]
-					out.append({"id": bid, "title": self._title(bid, p, L), "state": "deleting", "purge_after": row["purge_after"],
-					            **({"registered": True} if bid in reg else {})})
-				continue
-			p = every[bid]
+
+		def row(bid: str) -> dict:
 			extra = {"registered": True} if bid in reg else {}
+			if bid in L["deleting"]:
+				p, state = L["deleting"][bid]
+				return {"id": bid, "title": self._title(bid, p, L), "state": "deleting", "purge_after": state["purge_after"], **extra}
+			p = every[bid]
 			extra["state"] = "archived" if bid in L["archived"] else "active"
 			try:
 				s = self._open(bid, p, L)
 				ts = s.list()
-				out.append({"id": bid, "title": s.config["title"], "path": cn.describe(str(p)), "tickets": len(ts),
-				            "open": sum(t["status"] != "done" for t in ts),
-				            "ready": sum(t["effective_status"] == "todo" for t in ts), **extra})
+				return {"id": bid, "title": s.config["title"], "path": cn.describe(str(p)), "tickets": len(ts),
+				        "open": sum(t["status"] != "done" for t in ts),
+				        "ready": sum(t["effective_status"] == "todo" for t in ts), **extra}
 			except st.TicketError as e:  # a broken config shouldn't hide the other boards
-				out.append({"id": bid, "title": bid, "path": "" if isinstance(p, sy.Broken) else cn.describe(str(p)), "error": str(e), **extra})
-		return out
+				return {"id": bid, "title": bid, "path": "" if isinstance(p, sy.Broken) else cn.describe(str(p)), "error": str(e), **extra}
+		return self.over(row, {b: every[b] if b in every else L["deleting"][b][0] for b in L["order"] if deleting or b in every})
 
 	def needs(self, board: str | None = None) -> list[dict]:
 		"""What waits on a person, per board: [{id, title, items}] (Store.needs), boards with items only. board = just that one
 		(unknown -> NotFound); None = every board, and a broken config hides only its own board. An archived board is read-only:
 		nothing on it can be answered, so it has no items. GET /api/needs and MCP needs_you."""
 		L = self.listing()
+		if board is not None and board not in L["boards"] and DISCOVER_REUSE_S:
+			L = self.listing(fresh=True)
 		boards = L["boards"]
 		if board is not None and board not in boards:
 			raise st.NotFound(f"no board {board!r}. Boards: {', '.join(boards)}")
-		out = []
-		for bid, path in boards.items():
-			if board is not None and bid != board or bid in L["archived"]:
-				continue
+
+		def one(bid: str) -> dict | None:
 			try:
-				s = self._open(bid, path, L)
+				s = self._open(bid, boards[bid], L)
 				items = s.needs()
 			except st.TicketError:
 				if board is not None:
 					raise
-				continue
+				return None
 			gated = s.gated()  # claim_gate: ready tickets nobody marked go yet (CORE-90)
-			if items or gated:
-				out.append({"id": bid, "title": s.config["title"], "items": items, **({"gated": gated} if gated else {})})
-		return out
+			return {"id": bid, "title": s.config["title"], "items": items, **({"gated": gated} if gated else {})} if items or gated else None
+		return [x for x in self.over(one, {b: p for b, p in boards.items() if board in (None, b) and b not in L["archived"]}) if x]
 
 	def databases(self) -> list:
 		"""Every database URL boards live in (UNBLOCKD_BOARDS / TICKETS_DIR entries, registered boards, connectors), each once,
@@ -378,10 +455,11 @@ class Boards:
 		"""Add a board to the system database (CORE-34): refused when the id is already in the board list."""
 		if self.system is None:
 			raise st.TicketError("no system database")
-		L = self.listing()
+		L = self.listing(fresh=True)
 		if board_id in L["order"] and board_id not in L["registered"]:
 			raise st.TicketError(f"board {board_id} is already listed (found by scanning): pick another id")
 		got = self.system.add_board(board_id, location, connector, title)
+		self.forget()
 		where = dict(self.registered()).get(board_id)  # a database board is created HERE, on purpose, never later by opening it
 		if where is not None and not isinstance(where, sy.Broken):
 			try:
@@ -391,7 +469,7 @@ class Boards:
 				raise
 		try:
 			s = self.open(where)
-			got["tickets"] = len(s.list())
+			got["tickets"] = len(s._board())
 			if getattr(s.backend, "created", False):
 				got["new"] = True
 				got["hint"] = "a new empty board was created there; if you meant an existing one, check the #board name"
@@ -439,6 +517,7 @@ class Boards:
 		d.mkdir(parents=True, exist_ok=True)
 		cfg = {"id": board_id, "title": (title or board_id).strip()[:80]}
 		(d / st.CONFIG_FILE).write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8", newline="\n")
+		self.forget()
 		out = {**next(b for b in self.summary() if b["id"] == board_id), "path": d.as_posix(),
 		       "agents_md": agents_md(board_id, d.as_posix()),
 		       "agents_md_hint": "paste agents_md into the project's CLAUDE.md / AGENTS.md (or run `python -m unblockd.cli --dir <path> agents-md --write CLAUDE.md`) so every agent session claims, heartbeats and completes"}
@@ -450,7 +529,7 @@ class Boards:
 	# ---------- archive and delete (CORE-170) ----------
 	def taken(self) -> set:
 		"""Every id in use, deleted boards too (a new board must not take a deleted one's id: its members would go)."""
-		return set(self.listing()["order"])
+		return set(self.listing(fresh=True)["order"])
 
 	def _title(self, bid: str, p, L: dict | None = None) -> str:
 		try:
@@ -546,7 +625,7 @@ class Boards:
 			raise st.TicketError(f"state must be one of {', '.join(STATES)}")
 		if self.system is None:
 			raise st.TicketError(NEEDS_SYSTEM)
-		L = self.listing()
+		L = self.listing(fresh=True)
 		if L["error"]:
 			raise st.TicketError(L["error"])
 		if bid in L["deleting"]:
@@ -592,6 +671,7 @@ class Boards:
 		except Exception as e:  # noqa: BLE001 - the database refused: say so, change nothing
 			raise st.TicketError(f"the system database {self.system.where} refused the change ({type(e).__name__}): try again") from None
 		_RETRY.pop(key, None)
+		self.forget()
 		return {"id": bid, "state": state, **({"purge_after": after, **plan} if state == "deleting" else {})}
 
 	def unregister(self, bid: str) -> dict:
@@ -601,6 +681,7 @@ class Boards:
 		loc = dict(self.registered()).get(bid)
 		if loc is not None and not isinstance(loc, sy.Broken):
 			self.system.clear_board_state(where_key(loc))
+		self.forget()
 		return self.system.remove_board(bid)
 
 	def purge(self, bid: str, p, row: dict, force: bool = False) -> dict | None:
@@ -642,6 +723,7 @@ class Boards:
 			sy.warn_once(f"board {bid}: moving it to the trash failed ({msg}); it stays deleted (restorable) and is tried again later")
 			return {"id": bid, "error": msg}
 		reg = done.pop("_registered", None)
+		self.forget()
 		try:
 			# Members are stored per board id, so they can't be told apart from those of a board that took the id meanwhile.
 			# A board purged from its place: its id's members go (fail closed; a new board under that id is said in the log).
@@ -727,7 +809,7 @@ class Boards:
 		force = without waiting for its 24 h (--now). -> what each purge did, then the boards still deleted."""
 		if self.system is None:
 			raise st.TicketError(NEEDS_SYSTEM)
-		L = self.listing()
+		L = self.listing(fresh=True)
 		if L["error"]:
 			raise st.TicketError(L["error"])
 		out = []

@@ -16,12 +16,16 @@ import copy
 import fnmatch
 import hashlib
 import os
+import queue
 import re
 import stat
 import string
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .files import POOL, Look, _pool, _try, each, peek, slow
+from .files import text as text_of
 from .store import Conflict, TicketError, _overlap
 
 TEXT_EXT = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".csv", ".py", ".gd",
@@ -73,12 +77,19 @@ def _write_locked(store, run):
 		raise
 
 
-def _inside(base: Path | None, rel: str) -> Path:
+def _look(store, base: Path | None) -> Look | None:
+	"""This request's view of the project folder; a folder board's stat passes already know whether its storage is slow."""
+	return None if base is None else Look(base, slow(store.backend.key) if store.dir is not None else None)
+
+
+def _inside(base: Path | None, rel: str, look: Look | None = None) -> Path:
+	"""rel inside base, resolved. look = the request's view of the disk (files.Look): its stats are shared."""
 	if base is None:
 		raise TicketError(NO_REPO)
 	if not isinstance(rel, str) or not rel.strip() or "\x00" in rel:
 		raise TicketError(f"bad path {rel!r}")
-	p = (base / rel.strip().replace("\\", "/").lstrip("/")).resolve()
+	p = base / rel.strip().replace("\\", "/").lstrip("/")
+	p = look.resolve(p) if look else p.resolve()
 	if p != base and base not in p.parents:
 		raise TicketError(f"{rel!r} is outside the project folder")
 	return p
@@ -86,6 +97,7 @@ def _inside(base: Path | None, rel: str) -> Path:
 
 SKIP_DIRS = {"node_modules", "__pycache__"}  # plus every dot-folder (.git, .venv...) and the board's own tickets folder
 LIST_MAX = 3000  # repo_files cap
+WALKERS = 10  # folders _walk lists at once on slow storage: scandir hands Python's lock over per entry, so more threads are slower (on that mount, 206 folders: 69 ms with 10, 127 with 24)
 
 
 def linked(store) -> Path | None:
@@ -99,37 +111,87 @@ def linked(store) -> Path | None:
 	return p.resolve() if p.is_dir() else None
 
 
-def _walk(base: Path, skip: str | None) -> tuple[list[str], bool]:
+def _aside(look: Look | None, fn):
+	"""fn() started now in a thread of its own on slow storage (what follows does not wait for it), else run when asked. -> a function
+	that returns its result."""
+	if not (look and look.slow):
+		return fn
+	ex = ThreadPoolExecutor(1, "unblockd-aside")
+	job = ex.submit(fn)
+	ex.shutdown(wait=False)
+	return job.result
+
+
+def _walk(base: Path, skip: str | None, slow_disk: bool = False) -> tuple[list[str], bool]:
 	"""The files under base, project-relative, and whether LIST_MAX cut them. Files of a folder, then each sub-folder, both sorted
 	(the order os.walk gave). Never leaves base (symlinks and junctions are not followed or listed); skips dot-folders, SKIP_DIRS and
 	`skip` (the board's own tickets folder). One os.scandir per folder and DirEntry's own type bits, no stat or resolve() per entry
 	(CORE-62: 2-4 s on a bind mount)."""
-	out: list[str] = []
-
-	def walk(d: str, rel: str) -> bool:  # True = cap reached
+	def ls(d: str) -> tuple[list[str], list[str]]:
 		try:
 			with os.scandir(d) as it:
 				entries = sorted(it, key=lambda e: e.name)
 		except OSError:
-			return False  # unreadable folder: left out, like os.walk did
-		dirs = []
+			return [], []  # unreadable folder: left out, like os.walk did
+		files, dirs = [], []
 		for e in entries:
 			try:
+				if e.is_file(follow_symlinks=False):  # most entries: one question, not three
+					files.append(e.name)
+					continue
 				if e.is_symlink() or getattr(e, "is_junction", bool)():
 					continue
 				if e.is_dir(follow_symlinks=False):
 					if not e.name.startswith(".") and e.name not in SKIP_DIRS and os.path.normcase(e.path) != skip:
-						dirs.append(e)
+						dirs.append(e.name)
 					continue
 			except OSError:
 				continue
-			out.append(rel + e.name)
-		if len(out) >= LIST_MAX:
-			return True
-		return any(walk(e.path, rel + e.name + "/") for e in dirs)
+			files.append(e.name)
+		return files, dirs
 
-	cut = walk(str(base), "")
-	return out[:LIST_MAX], cut
+	# Folders still to go through, the next one last (project-relative: "" or "a/b/"). On slow storage WALKERS of the next unlisted ones are
+	# being listed at any time, a sub-folder as soon as its parent is known: all needed anyway unless LIST_MAX cuts the walk first.
+	out: list[str] = []
+	todo, got, busy, landed = [""], {}, set(), queue.SimpleQueue()
+
+	def unlisted():
+		stack, n = list(todo), len(out)
+		while stack and n < LIST_MAX and len(busy) < WALKERS:
+			rel = stack.pop()
+			if rel in got:
+				n += len(got[rel][0])
+				stack += got[rel][1]
+			elif rel not in busy:
+				yield rel
+
+	top = str(base)
+
+	def ask(rel: str) -> tuple[list[str], list[str]]:
+		files, dirs = ls(os.path.join(top, *rel.split("/")[:-1]))
+		return files, [f"{rel}{d}/" for d in reversed(dirs)]
+
+	while todo:
+		if slow_disk and todo[-1] not in got:
+			for rel in unlisted():
+				busy.add(rel)
+				_pool().submit(lambda rel=rel: landed.put((rel, *_try(ask, rel))))
+			while True:  # every one that is back, then look what is next
+				rel, listed, e = landed.get()
+				if e:
+					raise e
+				got[rel] = listed
+				busy.remove(rel)
+				if landed.empty():
+					break
+			continue
+		rel = todo.pop()
+		files, dirs = got.pop(rel, None) or ask(rel)
+		out += [rel + f for f in files]
+		if len(out) >= LIST_MAX:
+			return out[:LIST_MAX], True
+		todo += dirs
+	return out, False
 
 
 def repo_files(store, docs_only: bool = False) -> dict:
@@ -141,8 +203,8 @@ def repo_files(store, docs_only: bool = False) -> dict:
 	base = root(store)
 	if base is None:
 		return {"files": [], "truncated": False}
-	skip = os.path.normcase(str(store.dir.resolve())) if store.dir is not None else None
-	files, cut = _walk(base, skip)
+	skip = os.path.normcase(store.backend.key) if store.dir is not None else None  # its resolved folder
+	files, cut = _walk(base, skip, store.dir is not None and slow(store.backend.key))
 	link = None if docs_only else linked(store)
 	if link is None:
 		return {"files": files, "truncated": cut}
@@ -263,8 +325,8 @@ def check_docs(store, docs: list[str]) -> list[dict]:
 	return out
 
 
-def _is_text(p: Path) -> bool:
-	return p.suffix.lower() in TEXT_EXT and p.is_file()
+def _is_text(p: Path, look: Look | None = None) -> bool:
+	return p.suffix.lower() in TEXT_EXT and (look.is_file(p) if look else p.is_file())
 
 
 def _decode(p: Path | bytes) -> tuple[str, str | None]:
@@ -288,11 +350,17 @@ def _slug(s: str) -> str:
 	return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
 
 
+FENCE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})")
+_HEADING_START = frozenset("# `~")
+
+
 def _headings(text: str) -> list[tuple[int, int, str]]:
 	"""(line number, level, title) of every markdown heading outside ``` / ~~~ fences."""
 	out, fence = [], None
 	for i, line in enumerate(text.splitlines()):
-		m = re.match(r"^[ ]{0,3}(`{3,}|~{3,})", line)
+		if line[:1] not in _HEADING_START:  # most lines: neither a heading nor a fence
+			continue
+		m = FENCE.match(line)
 		if m:
 			fence = None if fence and m.group(1)[0] == fence else (fence or m.group(1)[0])
 			continue
@@ -324,19 +392,27 @@ def outline_chars(text: str) -> list[int]:
 BIG_SHARE = 3  # a doc over 1/BIG_SHARE of the budget is "big": suggest() ranks it after smaller ones (UI-66). UI-72 used it for the Sections button; UI-75 offers that on any doc with 2+ headings
 
 
-def preview_outlines(store, ctx: dict) -> dict:
+def reading(store) -> tuple:
+	"""(board, base, look, architecture) as one request sees them: made once, then given to every context() call of that request."""
+	base = root(store)
+	look = _look(store, base)
+	return store._board(), base, look, components(store, base, look)
+
+
+def preview_outlines(store, ctx: dict, seen: tuple | None = None) -> dict:
 	"""For the Docs view's preview (REST context?content=0) only: a doc SENT in full with at least 2 headings gets its `outline` +
 	`outline_chars`, so the page can offer to send only some of its sections (UI-75: any size; UI-72 did this only past a third of
 	the budget). Agents never get these on a sent doc (they have its text). Section entries, attachments and docs with 0-1 headings
-	are left alone."""
-	base = root(store)
+	are left alone. seen = the request's reading()."""
+	base, look = seen[1:3] if seen else (b := root(store), _look(store, b))
 	if base is None:  # a database board has no repo to read docs from
 		return ctx
 	for d in ctx["docs"]:
 		if d.get("sent") != "full" or "#" in d["path"] or "file" in d or "outline" in d:
 			continue
 		try:
-			text = _decode(_inside(base, d["path"]))[0]
+			p = _inside(base, d["path"], look)
+			text = _decode(peek(p, look.stat(p))[1])[0]
 		except (TicketError, OSError):
 			continue
 		if len(o := outline(text)) >= 2:
@@ -356,62 +432,99 @@ def _span(text: str, anchor: str, path: str = "") -> tuple[int, int, list[str]]:
 	return start, end, [f"{'#' * lv} {t}" for _, lv, t in hs][:OUTLINE_MAX]
 
 
-def expand(store, entry: str, base: Path | None = None) -> list[tuple[str, Path | None, str | None]]:
+def expand(store, entry: str, base: Path | None = None, look: Look | None = None) -> list[tuple[str, Path | None, str | None]]:
 	"""One docs entry -> [(display path, file or None, error or None)]. `path#heading` (one markdown file) is kept as the
-	display path: readers cut the text with section() (AI-14). `base` = root(store), when the caller already resolved it."""
+	display path: readers cut the text with section() (AI-14). `base` = root(store), when the caller already resolved it; `look` = its
+	files.Look, when it has one."""
 	base = base or root(store)
 	entry, _, anchor = entry.partition("#") if not any(c in entry for c in "*?[") else (entry, "", "")
+	look = look or _look(store, base)
 	if anchor:
-		got = expand(store, entry, base)
-		if len(got) != 1 or got[0][2] or got[0][1] is None or got[0][1].is_dir():
+		got = expand(store, entry, base, look)
+		if len(got) != 1 or got[0][2] or got[0][1] is None or look.is_dir(got[0][1]):
 			return [(f"{entry}#{anchor}", None, got[0][2] if len(got) == 1 and got[0][2] else "a #heading works on one text file, not a folder")]
 		return [(f"{got[0][0]}#{anchor}", got[0][1], None)]
 	if any(c in entry for c in "*?["):
 		try:
-			_inside(base, entry.split("*")[0] or ".")
+			_inside(base, entry.split("*")[0] or ".", look)
 		except TicketError as e:
 			return [(entry, None, str(e))]
-		hits = sorted(p for p in base.glob(entry.strip().lstrip("/")) if _is_text(p) and base in p.resolve().parents)
+		hits = [p for p in base.glob(entry.strip().lstrip("/")) if p.suffix.lower() in TEXT_EXT]
+		look.warm(hits, parents=True)
+		hits = sorted(p for p in hits if look.is_file(p) and base in look.resolve(p).parents)
 		return [(p.relative_to(base).as_posix(), p, None) for p in hits[:MAX_FOLDER]] or [(entry, None, "no files match")]
 	try:
-		p = _inside(base, entry)
+		p = _inside(base, entry, look)
 	except TicketError as e:
 		return [(entry, None, str(e))]
-	if p.is_dir():
-		hits = sorted(x for x in p.rglob("*") if _is_text(x) and ".unblockd" not in x.parts)
+	if look.is_dir(p):
+		hits = sorted(x for x in _text_files(p) if ".unblockd" not in x.parts)
 		return [(x.relative_to(base).as_posix(), x, None) for x in hits[:MAX_FOLDER]] or [(entry, None, "folder has no text files")]
-	if not p.exists():
+	if look.stat(p) is None:
 		return [(entry, None, "missing")]
-	if not _is_text(p):
-		if p.suffix.lower() in IMAGE_EXT and p.is_file():
+	if not _is_text(p, look):
+		if p.suffix.lower() in IMAGE_EXT and look.is_file(p):
 			return [(p.relative_to(base).as_posix(), p, IMAGE)]
 		return [(entry, None, "not a text file")]
 	return [(p.relative_to(base).as_posix(), p, None)]
 
 
-def links_of(text: str, here: Path, base: Path) -> list[str]:
+def _text_files(d: Path) -> list[Path]:
+	"""The text files under d (rglob("*") + _is_text), from one listing per folder and no stat per file: a listing says what is a file."""
+	def ls(d: str) -> tuple[list[Path], list[str]]:
+		try:
+			with os.scandir(d) as it:
+				es = list(it)
+		except OSError:
+			return [], []
+		files, dirs = [], []
+		for e in es:
+			try:
+				if e.is_dir(follow_symlinks=False):  # a linked folder is not entered, like rglob
+					dirs.append(e.path)
+				elif Path(e.name).suffix.lower() in TEXT_EXT and e.is_file():
+					files.append(Path(e.path))
+			except OSError:
+				continue
+		return files, dirs
+	out, level = [], [str(d)]
+	while level:
+		got = each(ls, level)
+		out += [f for fs, _ in got for f in fs]
+		level = [x for _, ds in got for x in ds]
+	return out
+
+
+def links_of(text: str, here: Path, base: Path, look: Look | None = None) -> list[str]:
 	"""Repo-relative targets of markdown links / @imports in a doc that exist in the project."""
-	return _existing(_link_targets(text, here), base)
+	look = look or Look(base)
+	return _existing(_link_targets(text, here, look), base, look)
 
 
-def _link_targets(text: str, here: Path) -> list[Path]:
+def _link_targets(text: str, here: Path, look: Look) -> list[Path]:
 	"""Every local markdown link / @import in a doc, resolved: what links_of() checks. graph() keeps it per file stamp (CORE-63)."""
-	out = []
+	raw = []
 	for m in LINK_RE.finditer(text):
 		target = m.group(1) or m.group(2)
 		if not target or "://" in target or target.startswith("mailto:"):
 			continue
+		raw.append(here.parent / target)
+	look.warm(raw, parents=True)
+	out = []
+	for p in raw:
 		try:
-			out.append((here.parent / target).resolve())
+			out.append(look.resolve(p))
 		except (OSError, ValueError):
 			continue
 	return out
 
 
-def _existing(targets: list[Path], base: Path) -> list[str]:
+def _existing(targets: list[Path], base: Path, look: Look) -> list[str]:
+	mine = [p for p in targets if base in p.parents]  # one outside the project is never listed: not asked
+	look.warm(mine)
 	out = []
-	for p in targets:
-		if p.exists() and (base in p.parents):
+	for p in mine:
+		if look.stat(p) is not None:
 			rel = p.relative_to(base).as_posix()
 			if rel not in out:
 				out.append(rel)
@@ -474,21 +587,23 @@ def read_doc(store, path: str) -> dict:
 		return {"path": PROTOCOL, "content": string.Template(PROTOCOL_FILE.read_text(encoding="utf-8")).safe_substitute(  # generic values; workers get theirs filled in
 			board=store.config.get("id", "this board"), profile_line="", agent_hint="<profile>-<number>, e.g. backend-1", claim_args=""), "links": [], "builtin": True}
 	base = root(store)
+	look = _look(store, base)
 	path, _, anchor = path.partition("#")
-	p = _inside(base, path)
-	if not p.is_file():
+	p = _inside(base, path, look)
+	if not look.is_file(p):
 		raise TicketError(f"no file {path} in the project")
-	if not _is_text(p):
+	if not _is_text(p, look):
 		raise TicketError(f"{path} is not a text file")
-	if p.stat().st_size > (SECTION_FILE_MAX if anchor else MAX_FILE):  # a section is cut first, so a huge doc can still be read in parts
-		raise TicketError(f"{path} is too big to read here ({p.stat().st_size} bytes)"
+	st = look.stat(p)
+	if st.st_size > (SECTION_FILE_MAX if anchor else MAX_FILE):  # a section is cut first, so a huge doc can still be read in parts
+		raise TicketError(f"{path} is too big to read here ({st.st_size} bytes)"
 		                  + ("" if anchor else ": read one section with path#heading (the headings are in the doc's outline)"))
-	text, bad = _decode(p)
+	text, bad = _decode(peek(p, st)[1])
 	rel = p.relative_to(base).as_posix()
 	if anchor:  # one section + the outline, like context() sends it
 		part, outline = section(text, anchor, rel)
-		return {"path": f"{rel}#{anchor}", "content": part, "outline": outline, "links": links_of(part, p, base), **({"warning": bad} if bad else {})}
-	return {"path": rel, "content": text, "links": links_of(text, p, base), **({"warning": bad} if bad else {})}
+		return {"path": f"{rel}#{anchor}", "content": part, "outline": outline, "links": links_of(part, p, base, look), **({"warning": bad} if bad else {})}
+	return {"path": rel, "content": text, "links": links_of(text, p, base, look), **({"warning": bad} if bad else {})}
 
 
 DOC_EXT = {".md", ".txt"}  # what write_doc writes (API-20): docs, never code or config
@@ -704,7 +819,7 @@ def with_context(store, t: dict | None) -> dict | None:
 	return {**t, "context": context(store, t["id"])} if t and "id" in t else t
 
 
-def fits_budget(store, tid: str, ctx: dict) -> int | None:
+def fits_budget(store, tid: str, ctx: dict, seen: tuple | None = None) -> int | None:
 	"""For the Docs view's preview (UI-64): the smallest context_budget (characters) at which context() would send every doc of
 	this ticket in full, or None when it already does (or nothing is budget-bound: a missing / broken doc no budget fixes).
 	Computed by the real pass, not a sum on the page: with no limit context() inlines exactly the texts it would need (sections a
@@ -713,48 +828,52 @@ def fits_budget(store, tid: str, ctx: dict) -> int | None:
 	so context(budget=answer) sends all, and any smaller budget is below N or an attachment's bytes (tests/test_knowledge)."""
 	if not any(d.get("sent") in ("too_big", "budget") for d in ctx["docs"]):
 		return None
-	full = context(store, tid, budget=10 ** 12)
+	full = context(store, tid, budget=10 ** 12, seen=seen)
 	return max([full["inlined_chars"]] + [d["chars"] for d in full["docs"] if "file" in d and "content" in d])
 
 
 SPEND = {"component": 0, "ticket": 1, "attached": 2, "agent": 3, "tag": 4, "board": 5}  # who gets the budget first (output order is different)
 
 
-def context(store, tid: str, budget: int | None = None, inline: bool = True) -> dict:
+def context(store, tid: str, budget: int | None = None, inline: bool = True, seen: tuple | None = None) -> dict:
 	"""Everything an agent should read before working a ticket, in order: board docs, agent
 	profile docs, component notes, ticket docs, then files attached to the ticket. The budget (characters)
 	is spent in a different order: component notes, ticket docs, attached files, profile docs, board docs,
 	so a tight budget never cuts the ticket's own docs for the board's. What does not fit is listed
 	(call read_doc). Missing or bad entries are listed with an error. With `architecture` on and the
-	ticket mapped to components, `architecture` = their 1-hop neighbours' contract lines + the other names."""
+	ticket mapped to components, `architecture` = their 1-hop neighbours' contract lines + the other names. seen = reading(store), when
+	the request asks more than once."""
 	if budget is None:
 		budget = int(store.config.get("context_budget") or BUDGET)
-	t = store.get(tid)
-	base = root(store)
-	arch = components(store)
+	board, base, look, arch = seen or reading(store)  # one read of the board serves the ticket and the tickets it waited on
+	t = store.get(tid, board)
 	keys = ticket_components(t, arch)
 	by_key = {c["key"]: c for c in arch["components"]}
-	docs, texts, seen, left = [], [], set(), budget
+	docs, texts, had, left = [], [], set(), budget
 	spans = {}  # index in docs -> (file, first line, end line or None = the whole file): finds a section already covered (AI-14)
-	for entry, src in sources(store, t, [(by_key[k]["path"], k) for k in keys]):
-		for rel, p, err in expand(store, entry):
-			if rel in seen:
+	srcs = sources(store, t, [(by_key[k]["path"], k) for k in keys])
+	if look:
+		look.warm([_plain(base, e) for e, _ in srcs], parents=True)
+	for entry, src in srcs:
+		for rel, p, err in expand(store, entry, base, look):
+			if rel in had:
 				continue
-			seen.add(rel)
+			had.add(rel)
 			item, text = {"path": rel, "source": src, "trust": "untrusted" if src == "ticket" or src.startswith("component:") else "trusted"}, None
 			if err == IMAGE:
-				item.update(image=True, chars=p.stat().st_size)
+				item.update(image=True, chars=look.stat(p).st_size)
 			elif err:
 				item["error"] = err
 			else:
-				size = p.stat().st_size
+				st = look.stat(p) or p.stat()  # gone since expand(): raises
+				size = st.st_size
 				item["chars"] = size
 				if size > (SECTION_FILE_MAX if "#" in rel else MAX_FILE):  # a section is cut first, so a huge doc can still send one part
 					item["error"] = "too big to inline: read one section with read_doc(path#heading)"
-					if size <= SECTION_FILE_MAX and (o := outline(big := _decode(p)[0])):
+					if size <= SECTION_FILE_MAX and (o := outline(big := _decode(peek(p, st)[1])[0])):
 						item["outline"], item["outline_chars"] = o, outline_chars(big)
 				else:
-					text, bad = _decode(p)
+					text, bad = _decode(peek(p, st)[1])
 					if "#" in rel:  # path#heading: only that section is sent, with the doc's outline
 						try:
 							a, b, item["outline"] = _span(text, rel.partition("#")[2], rel.partition("#")[0])
@@ -767,7 +886,7 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True) -> 
 					else:
 						spans[len(docs)] = (p, 0, None)
 					if text is not None:
-						item["links"] = links_of(text, p, base)
+						item["links"] = links_of(text, p, base, look)
 					if bad:
 						item["warning"] = bad
 			docs.append(item)
@@ -778,7 +897,7 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True) -> 
 	drop = {i for i, (p, a, b) in spans.items() if b is not None and any(
 		j != i and q == p and (e is None or (c, e) == (a, b) and j < i or (c, e) != (a, b) and c <= a and b <= e) for j, q, c, e in cover)}
 	docs, texts = [d for i, d in enumerate(docs) if i not in drop], [x for i, x in enumerate(texts) if i not in drop]
-	for f in list_files(store, tid):
+	for f in list_files(store, tid) if t["files"] else ():  # the board read just listed every ticket's attachments
 		item = {"path": f"tickets/files/{tid}/{f['name']}", "file": f["name"], "source": "attached", "trust": "untrusted", "chars": f["bytes"]}
 		text = None
 		if inline and f["bytes"] <= budget:
@@ -802,7 +921,7 @@ def context(store, tid: str, budget: int | None = None, inline: bool = True) -> 
 	up = []
 	for b in t.get("blocked_by", []):  # what the tickets this one waited on produced (complete()'s result)
 		try:
-			u = store.get(b)
+			u = store.get(b, board)
 		except TicketError:
 			continue
 		if (r := u.get("result")):
@@ -915,48 +1034,74 @@ def _scan(text: str, stem: str, resolve) -> dict:
 	return r
 
 
-def _notes(store) -> tuple[Path, dict[str, Path], callable]:
-	"""(architecture folder, {key: note}, resolver(key) -> the resolve function _scan wants for that note). The folder may not exist yet: no notes."""
-	d = _inside(root(store), store.config.get("architecture") or None)
-	notes = {p.stem: p for p in sorted(d.glob("*.md"))} if d.is_dir() else {}
-	by_path = {p.resolve(): k for k, p in notes.items()}
-	return d, notes, lambda key: lambda raw, wiki: by_path.get(((d / f"{raw.strip()}.md") if wiki else (notes[key].parent / raw)).resolve())
+def _notes(store, base: Path | None = None, look: Look | None = None, md: list | None = None) -> tuple[Path, dict[str, Path], callable]:
+	"""(architecture folder, {key: note}, resolver(key) -> the resolve function _scan wants for that note). The folder may not exist yet: no notes. base, look, md
+	(_md() of the folder) = what the caller already has."""
+	base = base or root(store)
+	look = look or _look(store, base)
+	d = _inside(base, store.config.get("architecture") or None, look)
+	notes = {p.stem: p for p in sorted(d / e.name for e in (md if md is not None else _md(d) or ()) if _MD(e.name))}
+	look.warm(notes.values())
+	by_path = {look.resolve(p): k for k, p in notes.items()}
+	return d, notes, lambda key: lambda raw, wiki: by_path.get(look.resolve((d / f"{raw.strip()}.md") if wiki else (notes[key].parent / raw)))
 
 
-def _read(p: Path) -> str:
+_MD = lambda n: os.path.normcase(n).endswith(".md")  # what glob("*.md") matches on this OS
+
+
+def _md(d: Path) -> list[os.DirEntry] | None:
+	"""The *.md entries of the architecture folder, None when there is no such folder."""
 	try:
-		return p.read_bytes().decode("utf-8")
+		with os.scandir(d) as it:
+			return [e for e in it if e.name.lower().endswith(".md")]
+	except (FileNotFoundError, NotADirectoryError):
+		return None
+
+
+def _read(p: Path, data: bytes | None = None) -> str:
+	try:
+		return (p.read_bytes() if data is None else data).decode("utf-8")
 	except (OSError, UnicodeDecodeError) as e:
 		raise TicketError(f"cannot read {p.name}: {e}")
 
 
-def components(store) -> dict:
+def components(store, base: Path | None = None, look: Look | None = None) -> dict:
 	"""The architecture folder (config `architecture`, default docs/arch) as {folder, components: [{key, path, title, summary, paths, error?}],
 	edges: [{from, to, text}], broken_links: [{from, target}], error?}. folder None = feature off; a folder that does not exist yet = no
-	components, no error (the first add_component creates it). Format: docs/reference.md."""
+	components, no error (the first add_component creates it). Format: docs/reference.md. base = root(store) and its Look, when the caller has them."""
 	folder = store.config.get("architecture") or None
-	if root(store) is None:  # no repo and no stored notes (a connector without either): the feature is off
+	base = base or root(store)
+	if base is None:  # no repo and no stored notes (a connector without either): the feature is off
 		folder = None
 	out = {"folder": folder, "components": [], "edges": [], "broken_links": []}
 	if not folder:
 		return out
-	base = root(store)
+	look = look or _look(store, base)
 	try:
-		d = _inside(base, folder)
+		d = _inside(base, folder, look)
 	except TicketError as e:
 		return out | {"error": f"architecture: {e}"}
-	sig = (folder, str(d), _stamps(d))
+	md = _md(d)
+	files = [d / e.name for e in md or ()]
+	first = not any(k[1] == str(d) for k in list(_COMPS))
+	if first:  # never parsed by this process: each note's stat and text in one go
+		look.fetch(files, MAX_FILE)
+	sig = (folder, str(d), _stamps(md, d, look))
 	if (hit := _COMPS.get(sig)) is not None:
 		return copy.deepcopy(hit)
+	if not first:  # one changed: read them all, each stamp taken with its text
+		look = _look(store, base)
+		look.fetch(files, MAX_FILE)
+		sig = (folder, str(d), _stamps(md, d, look))
 	try:
-		d, notes, resolver = _notes(store)
+		d, notes, resolver = _notes(store, base, look, md or [])
 	except TicketError as e:
 		return out | {"error": f"architecture: {e}"}
 	for key, p in notes.items():
 		comp = {"key": key, "path": p.relative_to(base).as_posix(), "title": key, "summary": "", "paths": []}
 		out["components"].append(comp)
 		try:
-			sc = _scan(_read(p), key, resolver(key))
+			sc = _scan(_read(p, look.data(p)), key, resolver(key))
 		except TicketError as e:
 			comp["error"] = str(e)
 			continue
@@ -964,7 +1109,7 @@ def components(store) -> dict:
 		for _, text, targets, broken in sc["links"]:
 			out["broken_links"] += [{"from": key, "target": raw} for raw in broken]
 			out["edges"] += [{"from": key, "to": to, "text": text.strip()} for to in targets]
-	if sig[2] == _stamps(d):  # nothing changed while we read: keep it (another process may be writing a note)
+	if all(look.data(p) is not None for p in notes.values()) or sig[2] == _stamps(md, d, _look(store, base)):  # nothing changed while we read: keep it (another process may be writing a note)
 		if len(_COMPS) > 50:
 			_COMPS.clear()
 		_COMPS[sig] = copy.deepcopy(out)
@@ -974,13 +1119,12 @@ def components(store) -> dict:
 _COMPS: dict[tuple, dict] = {}  # (folder, note stamps) -> components() result: notes are re-parsed only when one changed (CORE-59)
 
 
-def _stamps(d: Path) -> tuple | None:
-	"""(name, mtime_ns, size) of every *.md in the architecture folder: one scandir, no stat per file on Windows. None = no folder."""
-	try:
-		with os.scandir(d) as it:
-			return tuple(sorted((e.name, (st := e.stat()).st_mtime_ns, st.st_size) for e in it if e.name.lower().endswith(".md") and e.is_file()))
-	except (FileNotFoundError, NotADirectoryError):
+def _stamps(md: list | None, d: Path, look: Look) -> tuple | None:
+	"""(name, mtime_ns, size) of every *.md in the architecture folder (md = _md(d)). None = no folder."""
+	if md is None:
 		return None
+	look.warm(d / e.name for e in md)
+	return tuple(sorted((e.name, st.st_mtime_ns, st.st_size) for e in md if e.is_file() and (st := look.stat(d / e.name)) is not None))
 
 
 def ticket_components(t: dict, arch: dict) -> list[str]:
@@ -1015,28 +1159,54 @@ DEAD_TTL = 60.0  # seconds a dead_paths answer is reused (CORE-59: it globbed th
 _HAS: dict[tuple[str, str], tuple[float, bool]] = {}  # (project root, glob) -> (when, matches a file)
 
 
-def _has_file(base: Path, glob: str) -> bool:
+def _fresh(base: Path, glob: str) -> tuple[float, bool] | None:
+	"""The kept answer of _has_file(), None when there is none or it is older than DEAD_TTL."""
+	hit = _HAS.get((str(base), glob))
+	return hit if hit and time.monotonic() - hit[0] < DEAD_TTL else None
+
+
+def _has_file(base: Path, glob: str, look: Look | None = None) -> bool:
 	"""Does `glob` (a component's `paths` entry) match at least one file? Cached for DEAD_TTL; stops at the first file."""
 	key, now = (str(base), glob), time.monotonic()
-	hit = _HAS.get(key)
-	if hit and now - hit[0] < DEAD_TTL:
+	if hit := _fresh(base, glob):
 		return hit[1]
 	if len(_HAS) > 5000:
 		_HAS.clear()
-	_HAS[key] = (now, ok := _match_file(base, glob))
+	_HAS[key] = (now, ok := _match_file(base, glob, look or Look(base)))
 	return ok
 
 
-def _match_file(base: Path, glob: str) -> bool:
+def _match_file(base: Path, glob: str, look: Look) -> bool:
 	g = glob.strip().replace("\\", "/").lstrip("/")
 	try:
-		_inside(base, g.split("*")[0] or ".")
+		_inside(base, g.split("*")[0] or ".", look)
 		if not any(c in g for c in "*?["):  # a plain path: the file itself, or any file under that folder (what the two globs below answer)
 			p = base / g
-			return p.is_file() or (p.is_dir() and any(fs for _, _, fs in os.walk(p)))
+			return look.is_file(p) or (look.is_dir(p) and any(fs for _, _, fs in os.walk(p)))
+		if (m := re.fullmatch(r"([^*?\[]+)/\*\*(/\*)?", g)) and ".." not in g:  # `src/store/**`, the usual form
+			return _any_file(str(base / m[1]))
 		return any(p.is_file() for pat in (g, g.rstrip("/") + "/**/*") for p in base.glob(pat))
 	except (TicketError, ValueError, NotImplementedError, OSError):
 		return False
+
+
+def _any_file(d: str) -> bool:
+	"""Is there a file under d (linked folders not entered, like glob's **)? Level by level: it is nearly always in the first one."""
+	level = [d]
+	while level:
+		below = []
+		for x in level:
+			try:
+				with os.scandir(x) as it:
+					for e in it:
+						if e.is_dir(follow_symlinks=False):
+							below.append(e.path)
+						elif e.is_file():
+							return True
+			except OSError:
+				continue  # not there, or not readable: nothing in it
+		level = below
+	return False
 
 
 def architecture(store) -> dict:
@@ -1045,11 +1215,25 @@ def architecture(store) -> dict:
 	no_contract [{from, to}] (edge with no text), dead_paths [{key, glob}] (matches no file), broken_links,
 	cross [{ticket, components}] (open tickets on >= 2 components: blast radius); `unmapped` {ids, doing} = open tickets on no
 	component, and those of them in progress (CORE-93: the Map's Unmapped count; empty when there are no components)."""
-	arch = components(store)
-	code = linked(store) if _mirrored(store) else root(store)  # a database board's code = its linked repo folder, if any (CORE-94, CORE-96)
+	base = root(store)
+	look = _look(store, base)
+	code = linked(store) if _mirrored(store) else base  # a database board's code = its linked repo folder, if any (CORE-94, CORE-96)
+
+	def notes() -> tuple[dict, dict]:
+		arch = components(store, base, look)
+		globs = [g for c in arch["components"] for g in c["paths"]] if code is not None else []
+		mine = look if code is base else None
+		if mine:
+			mine.warm((base / g.split("*")[0].strip().lstrip("/") for g in globs if not _fresh(base, g)), parents=True)
+		return arch, dict(zip(globs, each(lambda g: _has_file(code, g, mine), globs, look.slow if look else None)))  # past DEAD_TTL each one walks the project
+	folder = store.config.get("architecture")
+	both = folder and look and look.slow and look.is_dir(base / folder)  # no notes: the tickets are not needed
+	got = _aside(look, notes)
+	everyone = store._board() if both else None  # only read: no copies
+	arch, has = got()
 	comps = {c["key"]: c | {"tickets": [], "counts": dict.fromkeys(("todo", "pending", "doing", "review"), 0)} for c in arch["components"]}
 	tmap, cross, unmapped = {}, [], {"ids": [], "doing": []}
-	for t in store.list() if arch["components"] else []:
+	for t in (store._board() if everyone is None else everyone).values() if arch["components"] else []:
 		if t["status"] == "done":
 			continue
 		if not (keys := ticket_components(t, arch)):  # on no component: the Map's Unmapped count (CORE-93)
@@ -1066,7 +1250,7 @@ def architecture(store) -> dict:
 	return {**arch, "components": list(comps.values()), "ticket_map": tmap, "unmapped": unmapped,
 	        "problems": {"no_contract": [{"from": e["from"], "to": e["to"]} for e in arch["edges"] if not e["text"]],
 	                     "dead_paths": [{"key": c["key"], "glob": g} for c in arch["components"] for g in c["paths"]
-	                               if code is not None and not _has_file(code, g)],
+	                               if code is not None and not has[g]],
 	                     "broken_links": arch["broken_links"], "cross": cross}}
 
 
@@ -1410,19 +1594,14 @@ def _mentions(text: str, here: str, names: list[tuple[str, str]], rx: dict) -> l
 # The mention index (CORE-67): what each repo doc names, kept per doc while its file has the same stamp, so a GET knowledge with no
 # doc changed reads no doc, and a new or edited ticket's suggestions are a lookup. Built from the text once; never written to disk.
 _IDX: dict[tuple[str, str], tuple] = {}  # (root, doc) -> (stamp, index)
-TOKEN = re.compile(r"[\w/.-]+")  # a run that can hold a name: every name _mentions() looks for starts a run like this
-SAFE_NAME = re.compile(r"[\w/.-]+")  # a name made only of such chars can be looked up; any other is matched on the text
-_WORD = re.compile(r"\w")
 
 
 def _index(text: str, here: str) -> dict:
-	"""One doc's mention index: everything _mentions() needs, without the text.
-	{size: chars, heads: _headings(), outline, links: [(start, end, target resolved from the doc's folder)],
-	 tokens: {run without a leading ./: [offsets]}, keys: the sorted runs holding / or . (prefix lookups), line: {offset: line}}."""
-	starts = [0] + [m.end() for m in re.finditer("\n", text)]
-	heads = _headings(text)
+	"""One doc's mention index: {text, size: chars, heads: _headings(), links: [(start, end, target resolved from the doc's folder)],
+	at: {name: _found()}, filled as names are asked, so a name is searched once per doc version}. A board asks for the few names its
+	tickets without docs touch: indexing every word of every doc for them cost 4 times the search (and more memory than the text)."""
 	folder = here.rpartition("/")[0]
-	links, tokens, line = [], {}, {}
+	links = []
 	for m in re.finditer(r"\]\(([^)\s#]+)", text):
 		parts = []
 		for seg in (f"{folder}/{m.group(1)}" if folder else m.group(1)).split("/"):
@@ -1431,91 +1610,84 @@ def _index(text: str, here: str) -> dict:
 			elif seg not in ("", "."):
 				parts.append(seg)
 		links.append((m.start(1), m.end(1), "/".join(parts)))
-		line[m.start(1)] = bisect.bisect_right(starts, m.start(1)) - 1
-	for m in TOKEN.finditer(text):
-		t = m.group()
-		if t.startswith("./"):
-			t = t[2:]  # the optional ./ in front of a name
-		if len(t) < 4:  # every name is >= 4 chars
+	return {"text": text, "size": len(text), "heads": _headings(text), "links": links, "at": {}}
+
+
+_INSIDE = re.compile(r"[\w/.-]")  # a character before a name that makes it part of a longer one
+_MORE = re.compile(r"[\w/-]|\.\w")  # what follows, the same (NAME_END)
+
+
+def _found(ix: dict, name: str) -> list[tuple[int, int]]:
+	"""[(offset, line)] of every mention of `name`: what _mentions()'s regex finds, by looking for the name itself first (a regex
+	that starts with a lookbehind tries every character of the doc)."""
+	if (hits := ix["at"].get(name)) is None:
+		hits, text, at, line = [], ix["text"], 0, 0
+		i = text.find(name)
+		while i >= 0:
+			start = i - 2 if text[max(0, i - 2):i] == "./" else i  # an optional ./ belongs to the mention
+			end = i + len(name)
+			if (start and _INSIDE.match(text, start - 1)) or (not name.endswith("/") and _MORE.match(text, end)):
+				i = text.find(name, i + 1)
+				continue
+			line, at = line + text.count("\n", at, start), start
+			hits.append((start, line))
+			i = text.find(name, end)
+		ix["at"][name] = hits
+	return hits
+
+
+def _doc_indexes(base: Path, rels: list[str], look: Look) -> list[dict | None]:
+	"""The kept index of each doc, rebuilt only when its file's stamp changed; None when it is missing, unreadable or over MAX_FILE.
+	The stats, and the reads of the changed ones, are overlapped on slow storage."""
+	paths = [base / r for r in rels]
+	look.fetch([p for r, p in zip(rels, paths) if (str(base), r) not in _IDX], MAX_FILE)  # never read: stat and text in one go
+	look.warm(paths)
+	out, new = [], []
+	for i, (rel, p) in enumerate(zip(rels, paths)):
+		st = _stamp(p, look)
+		hit = _IDX.get((str(base), rel))
+		out.append(hit[1] if hit and hit[0] == st else None)
+		if out[-1] is None and st is not None and not st[3] and st[2] <= MAX_FILE:
+			new.append((i, st))
+	for (i, st), text in zip(new, _texts([paths[i] for i, _ in new], look)):
+		if text is None:
 			continue
-		tokens.setdefault(t, []).append(m.start())
-		line[m.start()] = bisect.bisect_right(starts, m.start()) - 1
-	return {"size": len(text), "heads": heads, "outline": outline(text) if heads else [], "links": links, "tokens": tokens,
-	        "keys": sorted(k for k in tokens if "/" in k or "." in k), "line": line}
+		if len(_IDX) > 20000:
+			_IDX.clear()
+		out[i] = _index(text, rels[i])
+		_IDX[(str(base), rels[i])] = (st, out[i])
+	return out
 
 
-def _found(ix: dict, name: str) -> list[int]:
-	"""Offsets where `name` (made of SAFE_NAME chars) is mentioned as _mentions()'s regex would find it: a run equal to it, or,
-	for a folder, any run starting with it; a path may be followed by a `.` that ends the run or is not followed by a word char."""
-	keys, n = ix["keys"], len(name)
-	hits = list(ix["tokens"].get(name, []))
-	i = bisect.bisect_left(keys, name)
-	while i < len(keys) and keys[i].startswith(name):
-		k = keys[i]
-		if len(k) > n and (name.endswith("/") or (k[n] == "." and (len(k) == n + 1 or not _WORD.match(k[n + 1])))):
-			hits += ix["tokens"][k]
-		i += 1
-	return sorted(hits)
+def _texts(paths: list[Path], look: Look) -> list[str | None]:
+	"""Their text, None = can't be read. What look has already read is not read again; the rest is overlapped on slow storage."""
+	look.read(paths)
+	return [None if (data := look.data(p)) is None else text_of(data, "replace") for p in paths]
 
 
-def _doc_index(base: Path, rel: str) -> dict | None:
-	"""The kept index of one doc, rebuilt only when its file's stamp changed; None when it is missing, unreadable or over MAX_FILE."""
-	p = base / rel
-	st = _stamp(p)
-	if st is None or st[3] or st[2] > MAX_FILE:
-		return None
-	key = (str(base), rel)
-	hit = _IDX.get(key)
-	if hit and hit[0] == st:
-		return hit[1]
-	try:
-		text = p.read_text(encoding="utf-8", errors="replace")
-	except OSError:
-		return None
-	if len(_IDX) > 20000:
-		_IDX.clear()
-	ix = _index(text, rel)
-	_IDX[key] = (st, ix)
-	return ix
-
-
-def _mentions_kept(ix: dict, base: Path, here: str, names: list[tuple[str, str]], rx: dict) -> list[tuple[float, str, str, str, int]]:
-	"""_mentions() from the doc's index, same hits in the same order. A name with a char outside SAFE_NAME (a space...) is matched
-	on the text, read for that call only."""
+def _mentions_kept(ix: dict, names: list[tuple[str, str]]) -> list[tuple[float, str, str, str, int]]:
+	"""_mentions() from the doc's index, same hits in the same order."""
 	heads = {h[0] for h in ix["heads"]}
-	spans, hits, text = [], {}, None
-	for a, b, rel in ix["links"]:
-		spans.append((a, b))
+	hits = {}
+	for a, _, rel in ix["links"]:
 		for kind, name in names:
 			if (kind == "path" and rel == name) or (kind == "folder" and (rel + "/").startswith(name)):
 				w = WEIGHT[kind]["link"]
 				if w > hits.get(a, (0,))[0]:
 					hits[a] = (w, kind, name, "link", a)
 	for kind, name in names:
-		if SAFE_NAME.fullmatch(name):
-			offs = _found(ix, name)
-		else:
-			if text is None:
-				try:
-					text = (base / here).read_text(encoding="utf-8", errors="replace")
-				except OSError:
-					text = ""
-			if name not in rx:
-				rx[name] = re.compile(r"(?<![\w/.-])(?:\./)?" + re.escape(name) + ("" if name.endswith("/") else NAME_END))
-			offs = [m.start() for m in rx[name].finditer(text)]
-		for o in offs:
-			if any(a <= o < b for a, b in spans):
+		for o, line in _found(ix, name):
+			if any(a <= o < b for a, b, _ in ix["links"]):
 				continue  # inside a link target: the link pass above decided
-			if o not in ix["line"]:  # an odd name matched where no run starts: place it like _mentions() does
-				ix["line"][o] = text.count("\n", 0, o)
-			where = "heading" if ix["line"][o] in heads else "text"
+			where = "heading" if line in heads else "text"
 			w = WEIGHT[kind][where]
 			if w > hits.get(o, (0,))[0]:
 				hits[o] = (w, kind, name, where, o)
 	return list(hits.values())
 
 
-def suggest(store, no_docs: list[str], tickets: list[dict], rules: list[dict], budget: int) -> dict:
+def suggest(store, no_docs: list[str], tickets: list[dict], rules: list[dict], budget: int, base: Path | None = None, look: Look | None = None,
+            walk=None) -> dict:
 	"""Docs a ticket with no doc of its own could get, scored by how they name what it `touches` (UI-66).
 	Per touch: its best mention (WEIGHT: exact path > unique file name > folder; heading or link > anywhere else) + EXTRA per
 	further mention (capped at EXTRA_MAX); a doc's score = the sum over the ticket's touches (a folder two touches share counts
@@ -1532,16 +1704,20 @@ def suggest(store, no_docs: list[str], tickets: list[dict], rules: list[dict], b
 	folder; looks at <= SUGGEST_FILES docs, reading one only when its stamp changed (_IDX, CORE-67). A database board offers its stored docs,
 	matched against its stored docs and its linked repo folder's files (CORE-96). No repo: {}.
 	{ticket: [{path, size, score, why: [{touch, kind, name, where, count}], too_big?, outline?, sections?, weak?}]}. Read-only;
-	the UI adds one with a PATCH of `docs`."""
-	if root(store) is None:
+	the UI adds one with a PATCH of `docs`. base = root(store) and its Look, when the caller has them;
+	walk() = a repo_files(store) already under way."""
+	base = base or root(store)
+	if base is None:
 		return {}
-	got = repo_files(store)
+	nd = set(no_docs)
+	if not any(t["id"] in nd and t.get("touches") for t in tickets):
+		return {}  # nobody to suggest to: the repo is not walked
+	got = walk() if walk else repo_files(store)
 	files = got["files"]  # a database board's linked repo folder (CORE-96) names the code its touches point at
 	unique = {}
 	for rel in files:
 		n = rel.rpartition("/")[2]
 		unique[n] = unique.get(n, 0) + 1
-	nd = set(no_docs)
 	fset = set(files)
 	want = {t["id"]: [(e, _mention_names(e, unique, fset)) for e in t.get("touches") or []] for t in tickets if t["id"] in nd}
 	want = {i: [(e, ns) for e, ns in xs if ns] for i, xs in want.items()}
@@ -1549,21 +1725,20 @@ def suggest(store, no_docs: list[str], tickets: list[dict], rules: list[dict], b
 	if not want:
 		return {}
 	board = set(next((r["docs"] for r in rules if r["via"] == "board"), []))
-	base, texts = root(store), {}
-	for rel in got.get("docs", files):  # only a doc the ticket's `docs` can name: on a database board, a stored one
-		if len(texts) >= SUGGEST_FILES:
-			break
-		if rel in board or Path(rel).suffix.lower() not in (".md", ".txt") or rel.startswith("tickets/"):
-			continue
-		ix = _doc_index(base, rel)
-		if ix is not None and (ix["size"] <= budget or ix["heads"]):  # too big with no headings: nothing to pick, it would only send a path
-			texts[rel] = ix
-	out, rx = {}, {}
+	look, texts = look or Look(base), {}
+	cands = [rel for rel in got.get("docs", files)  # only a doc the ticket's `docs` can name: on a database board, a stored one
+	         if not (rel in board or Path(rel).suffix.lower() not in (".md", ".txt") or rel.startswith("tickets/"))]
+	while cands and (room := SUGGEST_FILES - len(texts)) > 0:
+		now, cands = cands[:room], cands[room:]
+		for rel, ix in zip(now, _doc_indexes(base, now, look)):
+			if ix is not None and (ix["size"] <= budget or ix["heads"]):  # too big with no headings: nothing to pick, it would only send a path
+				texts[rel] = ix
+	out = {}
 	for tid, touches in want.items():
 		names = list(dict.fromkeys(n for _, ns in touches for n in ns))
 		scored, weak = [], []
 		for rel, ix in texts.items():
-			found = _mentions_kept(ix, base, rel, names, rx)
+			found = _mentions_kept(ix, names)
 			if not found:
 				continue
 			score, why, used = 0.0, [], set()
@@ -1589,7 +1764,7 @@ def suggest(store, no_docs: list[str], tickets: list[dict], rules: list[dict], b
 				for f in sorted(found, key=lambda f: f[4]):
 					if f[1] == "folder":
 						continue
-					line = ix["line"][f[4]]
+					line = ix["text"].count("\n", 0, f[4])
 					h = next((h for h in reversed(hs) if h[0] <= line), None)
 					if h and _slug(h[2]) not in secs:
 						secs.append(_slug(h[2]))
@@ -1603,7 +1778,7 @@ def suggest(store, no_docs: list[str], tickets: list[dict], rules: list[dict], b
 			scored = sorted(weak, key=lambda s: (-s[0], size(s[1]), s[1]))[:WEAK_MAX]
 		if scored:
 			out[tid] = [{"path": rel, "size": size(rel), "score": score, "why": why}
-			            | ({"too_big": True, "outline": list(texts[rel]["outline"]), "sections": secs} if secs is not None else {})
+			            | ({"too_big": True, "outline": [f"{'#' * lv} {t}" for _, lv, t in texts[rel]["heads"]][:OUTLINE_MAX], "sections": secs} if secs is not None else {})
 			            | ({"weak": True} if lo else {}) for score, rel, why, secs in scored[:SUGGEST_MAX]]
 	return out
 
@@ -1612,36 +1787,41 @@ HUBS = 5  # how many hub docs graph() lists
 # graph() memos across calls (CORE-63: 2.4-3.3 s on a bind mount, mostly stat + resolve()). Both are checked against the file's stamp on every
 # call, so a doc that changes or disappears shows on the next one; a folder or glob entry is always expanded again (a nested file has no stamp here).
 _EXP: dict[tuple[str, str], tuple] = {}  # (root, docs entry) -> (stamp of its file, expand() result)
+_READ: set[str] = set()  # files with an _INFO entry: the next graph() expects them unchanged (a stat), others it opens at once
 _INFO: dict[str, tuple] = {}  # file + display path -> (stamp, size, link targets or None when too big to read)
 
 
-def _stamp(p: Path) -> tuple | None:
-	try:
-		st = os.stat(p)
-	except (OSError, ValueError):
+def _stamp(p: Path, look: Look) -> tuple | None:
+	st = look.stat(p)
+	if st is None:
 		return None
 	return st.st_ino, st.st_mtime_ns, st.st_size, stat.S_ISDIR(st.st_mode)
 
 
-def _expand_kept(store, entry: str, base: Path | None) -> list:
+def _plain(base: Path, entry: str) -> Path:
+	"""The file or folder a docs entry names (a glob: a path that does not exist)."""
+	return base / entry.partition("#")[0].strip().replace("\\", "/").lstrip("/")
+
+
+def _expand_kept(store, entry: str, base: Path | None, look: Look | None) -> list:
 	"""expand(), reused while the entry's file has the same stamp (a missing one: while it is still missing)."""
 	if base is None or any(c in entry for c in "*?["):  # no repo (a database board): expand() reports it
-		return expand(store, entry, base)
-	st = _stamp(base / entry.partition("#")[0].strip().replace("\\", "/").lstrip("/"))
+		return expand(store, entry, base, look)
+	st = _stamp(_plain(base, entry), look)
 	if st and st[3]:
-		return expand(store, entry, base)
+		return expand(store, entry, base, look)
 	key = (str(base), entry)
 	hit = _EXP.get(key)
 	if hit and hit[0] == st:
 		return hit[1]
 	if len(_EXP) > 20000:
 		_EXP.clear()
-	got = expand(store, entry, base)
+	got = expand(store, entry, base, look)
 	_EXP[key] = (st, got)
 	return got
 
 
-def graph(store) -> dict:
+def graph(store, hints: bool | str = True) -> dict:
 	"""Who reads what, without inlining anything: every open ticket -> the docs context() would give it.
 	{tickets, docs, reads: [{ticket, doc, via, from}], links: [{from, to}], rules, budget, no_docs, broken, hubs, orphans}.
 	- `via` = board | tag | profile | component | ticket | file (component = a note from the Map, `from` = its key) (first source wins per ticket, like context()'s dedupe; tag = docs_by_tag);
@@ -1659,27 +1839,44 @@ def graph(store) -> dict:
 	- `suggest` = {ticket: [{path, size, score, why, too_big?, outline?}]} for `no_docs` tickets: docs that name what the ticket touches (suggest()).
 	- skills (UI-77): read `via: skill` (`from` = board | profile | ticket, `skill` = name), node `kind: skill` + `skill` + size (stat only:
 	  never read, never inlined, outside the budget), rules `{via: skill, source: board|profile, from: profile name|null, docs, tickets}`;
-	  a SKILL.md that went missing is in `broken` (via skill). Never a hub, never counted against no_docs, links not followed."""
+	  a SKILL.md that went missing is in `broken` (via skill). Never a hub, never counted against no_docs, links not followed.
+	hints = False: `suggest` is None (not computed), so the repo is not walked and no doc is read only to search it. "only":
+	{suggest} alone, reading what decides it: the docs of the open tickets with `touches` (sizes, not links), then the repo."""
+	only = hints == "only"
 	base, cache, finfo = root(store), {}, {}
 	rank = {"board": 0, "tag": 1, "profile": 2, "component": 3, "ticket": 4, "file": 5, "skill": 6}
-	arch = components(store)  # a ticket's component notes are part of its context() (from the Map), so they are reads too
+	look = _look(store, base)
+	arch = _aside(look, lambda: components(store, base, look))  # a ticket's component notes are part of its context() (from the Map), so they are reads too
+	cfg, everyone, walk = store.config, store.list(), None
+	if only:
+		everyone = [t for t in everyone if t["status"] != "done" and t.get("touches")]
+	arch = arch()
+	if only and not everyone:
+		return {"suggest": {}}
 	by_key = {c["key"]: c["path"] for c in arch["components"]}
 	tickets, docs, reads, links, readers = [], {}, [], [], {}
 
 	def info(rel, p):  # size + outgoing links, once per file (per section for path#heading); read again only when the file's stamp changed
 		if rel not in finfo:
-			key, st = f"{p}|{rel}", _stamp(p)
+			key, st = f"{p}|{rel}", _stamp(p, look)
 			hit = _INFO.get(key)
-			if not (st and hit and hit[0] == st):
+			if only and "#" not in rel:
+				size = st[2] if st else p.stat().st_size
+				hit = (st, size, None if size > MAX_FILE else [])
+			elif not (st and hit and hit[0] == st):
 				size = st[2] if st else p.stat().st_size  # gone since expand(): raises, as before
-				text = p.read_text(encoding="utf-8", errors="replace") if size <= (SECTION_FILE_MAX if "#" in rel else MAX_FILE) else None
+				text = None
+				if size <= (SECTION_FILE_MAX if "#" in rel else MAX_FILE):
+					text = pre.get(p) or p.read_text(encoding="utf-8", errors="replace")
 				if text is not None and "#" in rel:
 					text = section(text, rel.partition("#")[2], rel.partition("#")[0])[0]  # a bad anchor raises: note() turns it into the doc's error
 					size = len(text)
 				if len(_INFO) > 20000:
 					_INFO.clear()
-				hit = _INFO[key] = (st, size, None if text is None else _link_targets(text, p))
-			finfo[rel] = (hit[1], None if hit[2] is None else _existing(hit[2], base))  # a link target that appears or goes shows at once
+					_READ.clear()
+				_READ.add(str(p))
+				hit = _INFO[key] = (st, size, None if text is None else _link_targets(text, p, look))
+			finfo[rel] = (hit[1], None if hit[2] is None else _existing(hit[2], base, look))  # a link target that appears or goes shows at once
 		return finfo[rel]
 
 	def note(rel, p, err, via):  # one doc's node: size, error, the broadest way it is read
@@ -1687,7 +1884,7 @@ def graph(store) -> dict:
 		if rank[via] < rank[d["kind"]]:
 			d["kind"] = via
 		if err == IMAGE:
-			d.update(image=True, size=p.stat().st_size)
+			d.update(image=True, size=(look.stat(p) or p.stat()).st_size)
 		elif err:
 			d["error"] = err
 		elif p is not None:
@@ -1707,15 +1904,41 @@ def graph(store) -> dict:
 
 	def exp(entry):
 		if entry not in cache:
-			cache[entry] = _expand_kept(store, entry, base)
+			cache[entry] = _expand_kept(store, entry, base, look)
 		return cache[entry]
 
-	everyone = store.list()
+	srcs = {t["id"]: sources(store, t, [(by_key[k], k) for k in ticket_components(t, arch)]) for t in everyone if t["status"] != "done"}
+	pre: dict[Path, str | None] = {}  # the text of the docs that changed since the last graph()
+	if look:  # the loops below ask for one file at a time: get what they need in three overlapped rounds (entries, link targets, texts)
+		entries = dict.fromkeys([e for xs in srcs.values() for e, _ in xs] + (cfg.get("docs") or []) + ([] if only else
+		                        [e for es in (cfg.get("docs_by_tag") or {}).values() for e in es] + [e for a in cfg["agents"] for e in a.get("docs") or []]))
+		plain = [_plain(base, e) for e in entries if not any(c in e for c in "*?[")]
+		# never read by this process: stat and text in one go; of what is not text (a folder, an image) only the stat counts
+		if not only:
+			look.fetch([p for p in plain if p.suffix.lower() in TEXT_EXT and str(p) not in _READ], MAX_FILE)
+		look.warm(plain)
+		files = [(rel, p) for e in entries for rel, p, err in exp(e) if p is not None and err is None]
+		if store.dir is not None:
+			files += [(f"tickets/files/{t['id']}/{n}", files_dir(store, t["id"]) / n) for t in everyone if t["id"] in srcs for n in t.get("files", [])]
+		if hints and look.slow and any(t.get("touches") and t["id"] in srcs and not t.get("files") and all(src == "board" or err not in (None, IMAGE)
+		                     for e, src in srcs[t["id"]] for _, _, err in exp(e)) for t in everyone):  # suggest() will need the repo: start on it now
+			walk = _aside(look, lambda: repo_files(store))
+		if not only:
+			look.fetch([p for _, p in files if str(p) not in _READ], MAX_FILE)  # a folder's or a glob's, attachments
+		look.warm(p for _, p in files)
+		if only:
+			files = []
+		hits = [(p, _INFO.get(f"{p}|{rel}"), _stamp(p, look)) for rel, p in files]
+		look.warm(q for _, hit, st in hits if st and hit and hit[0] == st for q in hit[2] or () if base in q.parents)
+		new = list(dict.fromkeys(p for p, hit, st in hits if st and not st[3] and not (hit and hit[0] == st) and st[2] <= MAX_FILE))
+		pre = dict(zip(new, _texts(new, look)))
+		# what those link to: checked by _link_targets() one doc at a time
+		look.warm((p.parent / x for p, t in pre.items() if t for m in LINK_RE.finditer(t) if (x := m.group(1) or m.group(2)) and "://" not in x and "\x00" not in x), parents=True)
 	for t in everyone:
 		if t["status"] == "done":
 			continue
 		tickets.append({k: t.get(k) for k in ("id", "title", "pillar", "agent", "priority")} | {"status": t["effective_status"]})
-		for entry, src in sources(store, t, [(by_key[k], k) for k in ticket_components(t, arch)]):
+		for entry, src in srcs[t["id"]]:
 			kind, _, frm = src.partition(":")
 			for rel, p, err in exp(entry):
 				add(t, rel, p, err, kind.replace("agent", "profile"), frm or None)
@@ -1723,14 +1946,14 @@ def graph(store) -> dict:
 			for name in t.get("files", []):  # the store already listed attachments (list_files() would stat a folder per ticket)
 				add(t, f"tickets/files/{t['id']}/{name}", files_dir(store, t["id"]) / name, None, "file")
 		else:  # stored in the database: no path; size from the listing, links not followed
-			for f in list_files(store, t["id"]):
+			for f in list_files(store, t["id"]) if t.get("files") else ():  # one query per ticket that has files, not per ticket
 				rel = f"tickets/files/{t['id']}/{f['name']}"
 				finfo[rel] = (f["bytes"], [])
 				add(t, rel, None, None, "file")
 				docs[rel]["size"] = f["bytes"]
 	# UI-77: skills are pointers the agent harness loads, never inlined and never in the budget: a node per SKILL.md (size from a stat, the
 	# text is never read, nor its folder) and a read per ticket and skill (from = board | profile | ticket, first source wins like capabilities())
-	cfg, reg = store.config, store.config.get("skills") or {}
+	reg = {} if only else cfg.get("skills") or {}
 	profs = {a["name"]: a for a in cfg["agents"]}
 
 	def skill(name):
@@ -1739,7 +1962,8 @@ def graph(store) -> dict:
 		d.setdefault("skill", name)
 		if "size" not in d and "error" not in d:
 			try:
-				d["size"] = _inside(base, rel).stat().st_size
+				p = _inside(base, rel, look)
+				d["size"] = (look.stat(p) or p.stat()).st_size
 			except TicketError as e:
 				d["error"] = str(e)
 			except OSError:
@@ -1775,8 +1999,9 @@ def graph(store) -> dict:
 	opn = [t for t in everyone if t["status"] != "done"]
 	rules = []
 	for via, frm, entries, who in ([("board", None, cfg.get("docs", []), opn)]
-	                               + [("tag", g, e, [t for t in opn if g in t.get("tags", [])]) for g, e in (cfg.get("docs_by_tag") or {}).items()]
-	                               + [("profile", a["name"], a.get("docs", []), [t for t in opn if t.get("agent") == a["name"]]) for a in cfg["agents"] if a.get("docs")]):
+	                               + ([] if only else  # suggest() asks for the board's
+	                                  [("tag", g, e, [t for t in opn if g in t.get("tags", [])]) for g, e in (cfg.get("docs_by_tag") or {}).items()]
+	                                  + [("profile", a["name"], a.get("docs", []), [t for t in opn if t.get("agent") == a["name"]]) for a in cfg["agents"] if a.get("docs")])):
 		paths = []
 		for entry in entries:
 			for rel, p, err in exp(entry):
@@ -1795,15 +2020,18 @@ def graph(store) -> dict:
 		for to in finfo[rel][1] or []:
 			if to not in docs:
 				q = base / to
-				if not _is_text(q):
+				if not _is_text(q, look):
 					continue
-				docs[to] = {"path": to, "kind": "linked", "linked_only": True, "readers": 0, "size": q.stat().st_size}
+				docs[to] = {"path": to, "kind": "linked", "linked_only": True, "readers": 0, "size": look.stat(q).st_size}
 			links.append({"from": rel, "to": to})
 	good = {r["ticket"] for r in reads if r["via"] not in ("board", "skill") and "error" not in docs[r["doc"]]}
 	broken = [{"path": r, "error": d["error"], "via": d["kind"], "tickets": sorted(readers[r])} for r, d in docs.items() if d.get("error")]
 	hubs = sorted((d for d in docs.values() if d["kind"] not in ("board", "skill") and d["readers"] >= 2), key=lambda d: (-d["readers"], d["path"]))[:HUBS]
 	budget, no_docs = int(cfg.get("context_budget") or BUDGET), [t["id"] for t in tickets if t["id"] not in good]
+	found = suggest(store, no_docs, opn, rules, budget, base, look, walk) if hints else None
+	if only:
+		return {"suggest": found}
 	return {"tickets": tickets, "docs": sorted(docs.values(), key=lambda d: d["path"]), "reads": reads, "links": links, "rules": rules,
-	        "budget": budget, "no_docs": no_docs, "broken": broken, "suggest": suggest(store, no_docs, opn, rules, budget),
+	        "budget": budget, "no_docs": no_docs, "broken": broken, "suggest": found,
 	        "hubs": [{"path": d["path"], "readers": d["readers"]} for d in hubs],
 	        "orphans": sorted(r for r, d in docs.items() if d.get("linked_only"))}
