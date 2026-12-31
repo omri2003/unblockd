@@ -184,6 +184,14 @@ class CoChangeTest(unittest.TestCase):
 			kn.context(s, tid)
 			self.assertEqual(len(runs), first + 3)
 
+	def test_history_is_read_without_rename_detection(self):  # AI-114: rename detection reads blobs; a blobless clone fetched them and timed out
+		calls = []
+		with mock.patch.object(cochange, "_git", lambda root, *a: calls.append(a) or ""):
+			cochange.build(Path("."), "HEAD", "")
+		log = next(a for a in calls if a[0] == "log")
+		self.assertIn("--no-renames", log)
+		self.assertIn("--name-only", log)
+
 	def test_a_failed_build_is_remembered_until_head_moves(self):
 		from unblockd.branches import GitError
 		calls = []

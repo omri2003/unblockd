@@ -778,7 +778,7 @@ def main(argv: list[str] | None = None) -> int:
 				raise st.TicketError(bd.deleted_msg(row["board"], row["purge_after"]))
 			if row is not None:
 				s.archived = bd.archived_msg(row["board"])
-		ctx = (lambda tid: s.context(tid, ticket=False)) if url else lambda tid: kn.context(s, tid)  # a claim's: its reply holds body and notes
+		ctx = (lambda tid: kn.lean(s.context(tid, ticket=False))) if url else lambda tid: kn.lean(kn.context(s, tid))  # a claim's: its reply holds body, notes, done_when
 		ses = os.environ.get("UNBLOCKD_SESSION") or None  # CORE-88: the worker session's id; unset = no session check (one command per process)
 		with_ctx = lambda got: {**got, "context": ctx(got["id"])} if "id" in got else got  # no id = {ticket: null, reason, counts}
 		if a.cmd == "list":
