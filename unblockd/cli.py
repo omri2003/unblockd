@@ -40,6 +40,10 @@
     python -m unblockd.cli system add-connector NAME "s3://ACCESS_KEY_ID@host/bucket" --password-stdin | check-bucket NAME   # a bucket for a database board's attachments
     python -m unblockd.cli db status|upgrade [--url URL]...   # schema versions of the system database + every database boards live in; upgrade applies missing steps
     python -m unblockd.cli note ID "text" [--by NAME]   # appends a signed, timestamped note to the ticket's notes (by defaults to "human")
+    python -m unblockd.cli users add NAME [--admin] [--display X] | list | reset NAME | disable NAME | enable NAME | admin NAME --on|--off | remove NAME [--all] | unlock NAME | status | audit
+    python -m unblockd.cli members list BOARD | add BOARD USER viewer|member|admin | remove BOARD USER   # who may use a board when sign-in is on
+    python -m unblockd.cli keys add USER [--label X] | list [USER] | revoke ID   # personal keys (the key is printed once); a remote CLI sends one as UNBLOCKD_TOKEN
+        # users / members / keys work on the system database directly: whoever runs them on the server is trusted (no sign-in)
 
 --dir defaults to $TICKETS_DIR, then ./tickets; it may be a database location instead (`sqlite:///x.db#board`, see docs/reference.md, or run: unblockd docs storage-connectors). With $UNBLOCKD_URL set (plus $UNBLOCKD_TOKEN, and $UNBLOCKD_BOARD for a non-default board) every
 command goes to that server's REST API instead of a local folder, so agents on other machines share one board and one lock. Settings come from
@@ -189,6 +193,8 @@ class Remote:
 		except (TimeoutError, ConnectionError) as e:  # the server went away mid-reply, or hangs
 			raise self.down(e)
 
+	def board_state(self, bid, state, by=None):  # PATCH /api/boards/<id> (never under /b/<board>)
+		return Remote(self.origin, self.token)._call("PATCH", "/boards/" + urllib.parse.quote(bid, safe=""), {"state": state, **({"by": by} if by else {})})
 	def list(self, **f): return self._call("GET", "/tickets", **{**f, **({"ids": ",".join(f["ids"])} if isinstance(f.get("ids"), (list, tuple)) else {})})
 	def next_ready(self, **f): return self._call("GET", "/next", **f)
 	def roadmap(self): return self._call("GET", "/roadmap")
@@ -322,7 +328,7 @@ def _system(a) -> dict | list:
 	if a.scmd == "add-board":
 		return b.register(a.id, a.location, a.connector, a.title)
 	if a.scmd == "remove-board":
-		return sysdb.remove_board(a.id)
+		return b.unregister(a.id)
 	if a.scmd == "connectors":
 		return sysdb.connectors()
 	if a.scmd == "add-connector":
@@ -331,12 +337,92 @@ def _system(a) -> dict | list:
 		if a.clear == a.password_stdin:
 			raise st.TicketError("pass --password-stdin (and the password on stdin) or --clear")
 		return sysdb.set_password(a.name, None if a.clear else _stdin_password())
+	if a.scmd == "purge":
+		if a.now and not a.yes:
+			raise st.TicketError(f"--now moves {a.now} to the trash at once, with no undo in unblockd: add --yes if you mean it")
+		return b.purge_due(a.now, force=bool(a.now))
 	if a.scmd == "check-bucket":
 		from . import s3  # noqa: PLC0415
 		bk = s3.bucket(a.name)
 		bk.check()
 		return {"connector": a.name, "bucket": bk.bucket, "host": bk.host, "ok": True}
 	return sysdb.remove_connector(a.name)
+
+
+BOARD_STATES = {"archive": "archived", "unarchive": "active", "delete": "deleting", "restore": "active"}
+
+
+def _boards(a) -> dict:
+	"""boards archive | unarchive | delete | restore ID: on the server named by UNBLOCKD_URL (as the key's person), else here,
+	straight on the system database (trusted, like `users`)."""
+	state = BOARD_STATES[a.bcmd]
+	by = a.agent or a.by  # a worker-shaped name (an agent profile's) is refused: a person's action
+	url = os.environ.get("UNBLOCKD_URL")
+	if url:
+		return Remote(url, sy.env("UNBLOCKD_TOKEN")).board_state(a.id, state, by)
+	return bd.from_env().set_state(a.id, state, by=by or "cli")
+
+
+def _users(a) -> dict | list:
+	"""users / members / keys: the local, trusted side of sign-in (users.py), straight on the system database."""
+	from . import users as us  # noqa: PLC0415
+	b = bd.from_env()
+	u = us.Users(b.system, lambda: us.profile_names(b))
+	reading = (a.cmd, getattr(a, "ucmd", None) or getattr(a, "mcmd", None) or getattr(a, "kcmd", None)) in (
+		("users", "status"), ("users", "list"), ("users", "audit"), ("members", "list"), ("keys", "list"))
+	if reading:  # a read never creates or upgrades the system database
+		if not b.system.exists():
+			if a.cmd == "users" and a.ucmd == "status":
+				return {"system_database": b.system.where, "users": 0, "UNBLOCKD_USERS": os.environ.get(us.ENV) or None,
+				        "sign_in_at_next_start": us.wanted() == "on", "note": "no system database yet: the first start or `users add` creates it"}
+			return []
+		have = b.system.schema("status")
+		if have.get("error") or int(have.get("schema") or 0) < int(have.get("latest") or 0):
+			raise st.TicketError(f"{b.system.where} is at schema {have.get('schema')}, this version needs {have.get('latest')}: "
+			                     "run python -m unblockd.cli db upgrade first (or start the server, which upgrades it)")
+	if a.cmd == "members":
+		if a.mcmd == "list":
+			return u.members(a.board)
+		if a.mcmd == "add":
+			if a.board not in b.all():
+				raise st.NotFound(f"no board {a.board!r} on this server: {', '.join(b.all()) or 'none yet'}")
+			return u.set_member(a.board, a.user, a.role, by="cli")
+		return u.remove_member(a.board, a.user, by="cli")
+	if a.cmd == "keys":
+		if a.kcmd == "add":
+			out = u.add_key(a.user, a.label or "", by="cli")
+			return {**out, "note": "the key is shown once: put it where the client reads it (UNBLOCKD_TOKEN for a remote CLI, the MCP client's Authorization header)"}
+		if a.kcmd == "list":
+			return u.keys(a.user)
+		return u.revoke_key(a.id, by="cli")
+	c = a.ucmd
+	if c == "add":
+		first = u.count() == 0
+		out = u.add(a.name, a.display or "", a.admin, by="cli")
+		out["note"] = "a one-time password: they choose their own at the first sign-in"
+		if first and us.wanted() != "on":
+			out["note"] += ". This is the first user: restart the server to turn sign-in on"
+		return out
+	if c == "list":
+		return u.list()
+	if c == "reset":
+		return {**u.update(a.name, reset_password=True, by="cli"), "note": "a one-time password: they choose their own at the next sign-in"}
+	if c in ("disable", "enable"):
+		return u.update(a.name, disabled=c == "disable", by="cli")
+	if c == "admin":
+		if a.on == a.off:
+			raise st.TicketError("say --on (make a server admin) or --off")
+		return u.update(a.name, server_admin=a.on, by="cli")
+	if c == "remove":
+		return u.remove(a.name, by="cli", every=a.all)
+	if c == "audit":
+		return u.audit(a.limit)
+	if c == "unlock":
+		return u.unlock(a.name, by="cli")
+	n = u.count()
+	want = us.wanted()
+	return {"system_database": b.system.where, "users": n, "UNBLOCKD_USERS": os.environ.get(us.ENV) or None,
+	        "sign_in_at_next_start": want == "on" or (want is None and n > 0)}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -557,6 +643,54 @@ def main(argv: list[str] | None = None) -> int:
 	sp_.add_argument("--clear", action="store_true", help="remove the stored password")
 	ss.add_parser("remove-connector", help="refused while a registered board uses it").add_argument("name")
 	ss.add_parser("check-bucket", help="an s3 connector: does the bucket answer with its keys (HEAD bucket)").add_argument("name")
+	x = ss.add_parser("purge", help="move every deleted board past its 24 h to the trash now (the web and HTTP MCP servers do it every 5 min; for cron)")
+	x.add_argument("--now", metavar="ID", help="this deleted board, without waiting for its 24 h (on the server only; needs --yes)")
+	x.add_argument("--yes", action="store_true", help="confirm --now: no undo in unblockd after it")
+	bp = sub.add_parser("boards", help="archive a board (read-only), delete it (hidden, restorable for 24 h, then moved to the trash) or restore it")
+	bs = bp.add_subparsers(dest="bcmd", required=True)
+	for name, what in (("archive", "read-only: every write refused until unarchived"), ("unarchive", "writable again"),
+	                   ("delete", "hidden now; restore it within 24 h, after that its tickets folder moves to <root>/.unblockd-trash"),
+	                   ("restore", "undo delete (members kept)")):
+		x = bs.add_parser(name, help=what)
+		x.add_argument("id")
+		x.add_argument("--by", help="who does it (recorded in the audit list); a worker's name is refused")
+		x.add_argument("--agent", help="the same as --by")
+	usp = sub.add_parser("users", help="local users who sign in to the web board (the system database; trusted: no sign-in here)")
+	uss = usp.add_subparsers(dest="ucmd", required=True)
+	x = uss.add_parser("add", help="a new user with a one-time password (printed once)")
+	x.add_argument("name")
+	x.add_argument("--admin", action="store_true", help="a server admin: admin on every board, manages users")
+	x.add_argument("--display", default="", help="the name the board shows")
+	uss.add_parser("list", help="every user with their boards and roles")
+	for name, what in (("reset", "a new one-time password (their sessions end)"), ("disable", "they can't sign in; their keys stop"), ("enable", "undo disable")):
+		uss.add_parser(name, help=what).add_argument("name")
+	x = uss.add_parser("admin", help="make (--on) or unmake (--off) a server admin")
+	x.add_argument("name")
+	x.add_argument("--on", action="store_true")
+	x.add_argument("--off", action="store_true")
+	x = uss.add_parser("remove", help="delete a user (memberships, keys, sessions too); the last one only with --all, which turns sign-in off at the next restart")
+	x.add_argument("name")
+	x.add_argument("--all", action="store_true")
+	uss.add_parser("unlock", help="forget NAME's failed sign-ins (running servers too, within seconds)").add_argument("name")
+	uss.add_parser("status", help="how many users, and whether the next server start has sign-in on")
+	uss.add_parser("audit", help="the log of user, member, key and password changes, newest first").add_argument("--limit", type=int, default=100)
+	mp = sub.add_parser("members", help="who may use a board when sign-in is on, with which role (viewer < member < admin)")
+	ms = mp.add_subparsers(dest="mcmd", required=True)
+	ms.add_parser("list").add_argument("board")
+	x = ms.add_parser("add", help="add a person to a board, or change their role")
+	x.add_argument("board")
+	x.add_argument("user")
+	x.add_argument("role", choices=("viewer", "member", "admin"))
+	x = ms.add_parser("remove")
+	x.add_argument("board")
+	x.add_argument("user")
+	kp = sub.add_parser("keys", help="personal keys: what a person's CLI, scripts and agents send instead of a password")
+	ks = kp.add_subparsers(dest="kcmd", required=True)
+	x = ks.add_parser("add", help="a new key for USER, printed once")
+	x.add_argument("user")
+	x.add_argument("--label", default="", help="what it is for (\"laptop CLI\", \"CI\")")
+	ks.add_parser("list", help="keys (not revoked), of one user or everyone").add_argument("user", nargs="?")
+	ks.add_parser("revoke").add_argument("id")
 	dbp = sub.add_parser("db", help="database schema versions: the system database and every database boards live in (built-in upgrades)")
 	dbs = dbp.add_subparsers(dest="dcmd", required=True)
 	for name, what in (("status", "each database's schema version and the one this unblockd needs; changes nothing"),
@@ -574,6 +708,22 @@ def main(argv: list[str] | None = None) -> int:
 			return _fail(e, as_json)
 		print(json.dumps(out, indent=2, ensure_ascii=False))
 		return 1 if any(r.get("error") for r in out) else 0
+
+	if a.cmd in ("users", "members", "keys"):  # sign-in's data in the system database (--dir is not used)
+		try:
+			out = _users(a)
+		except st.TicketError as e:
+			return _fail(e, as_json)
+		print(json.dumps(out, indent=2, ensure_ascii=False))
+		return 0
+
+	if a.cmd == "boards":  # a board's state in the system database (--dir is not used)
+		try:
+			out = _boards(a)
+		except st.TicketError as e:
+			return _fail(e, as_json)
+		print(json.dumps(out, indent=2, ensure_ascii=False))
+		return 0
 
 	if a.cmd == "system":  # unblockd's own data, not a board (--dir is not used)
 		try:
@@ -603,6 +753,10 @@ def main(argv: list[str] | None = None) -> int:
 		return _print_usage(a, a.since, as_json)
 	if a.cmd == "migrate":  # needs no board of its own (--dir is not used)
 		try:
+			if (row := bd.state_for(a.dst)) is not None:
+				raise st.TicketError(f"{connectors.describe(a.dst)} is board {row['board']}, which is {row['state']}: "
+				                     f"{'unarchive' if row['state'] == 'archived' else 'restore'} it first (python -m unblockd.cli boards "
+				                     f"{'unarchive' if row['state'] == 'archived' else 'restore'} {row['board']})")
 			out = connectors.migrate(a.src, a.dst, force=a.force)
 		except st.TicketError as e:
 			return _fail(e, as_json)
@@ -615,6 +769,15 @@ def main(argv: list[str] | None = None) -> int:
 			                     "(in a git worktree, the main checkout's). To start a new board, create the folder first.")
 		s = Remote(url, sy.env("UNBLOCKD_TOKEN"), os.environ.get("UNBLOCKD_BOARD")) if url else \
 			st.Store(a.dir, [p for p in os.environ.get("UNBLOCKD_LEGACY", "").split(os.pathsep) if p])
+		if not url:  # archived: read-only; deleted: no board; states unreadable: read-only (CORE-170)
+			try:
+				row = bd.state_for(a.dir)
+			except st.TicketError as e:
+				row, s.archived = None, f"{e}: writes are refused until it can be read"
+			if row is not None and row["state"] != "archived":
+				raise st.TicketError(bd.deleted_msg(row["board"], row["purge_after"]))
+			if row is not None:
+				s.archived = bd.archived_msg(row["board"])
 		ctx = (lambda tid: kn.lean(s.context(tid, ticket=False))) if url else lambda tid: kn.lean(kn.context(s, tid))  # a claim's: its reply holds body, notes, done_when
 		ses = os.environ.get("UNBLOCKD_SESSION") or None  # CORE-88: the worker session's id; unset = no session check (one command per process)
 		with_ctx = lambda got: {**got, "context": ctx(got["id"])} if "id" in got else got  # no id = {ticket: null, reason, counts}
