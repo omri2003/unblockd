@@ -47,12 +47,10 @@ class MissingToolTest(unittest.TestCase):
 		self.assertEqual(s.claim("gui-2", tid="UI-1")["id"], "UI-1")
 
 	def test_needs_you_lists_it(self):
-		from unblockd import web
 		from unblockd.boards import Boards
 		self.s.claim("gui-1", tid="UI-1")
 		self.s.release("UI-1", "gui-1", missing="browser", why="click it")
-		web.BOARDS = Boards(dirs=[str(self.s.dir)])
-		items = [i for g in web._needs() for i in g["items"]]
+		items = [i for g in Boards(dirs=[str(self.s.dir)]).needs() for i in g["items"]]
 		self.assertEqual([(i["id"], i["kind"], i["needs"][0]["tool"]) for i in items], [("UI-1", "stuck", "browser")])
 
 

@@ -522,7 +522,7 @@ class ReviewFixesTest(unittest.TestCase):
 	def test_per_person_replies_are_private(self):
 		_, _, hd = self.e.req("GET", "/api/b/alpha/tickets", key=self.ann)
 		h = {k.lower(): v for k, v in hd}
-		self.assertEqual((h["cache-control"], h["vary"]), ("private, no-cache", "Cookie, Authorization"))
+		self.assertEqual((h["cache-control"], h["vary"]), ("private, no-cache", "Cookie, Authorization, Accept-Encoding"))
 
 	def test_mcp_delete_ticket_member_needs_a_proposal_and_a_reason(self):
 		try:

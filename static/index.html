@@ -233,6 +233,8 @@ a.btn{display:inline-block;text-decoration:none}
 .colhead .n{margin-left:auto;color:var(--c);font-variant-numeric:tabular-nums;font-weight:700}
 .col.todo{--c:var(--muted)} .col.doing{--c:var(--amber)} .col.pending{--c:var(--slate)} .col.review{--c:var(--plum)} .col.done{--c:var(--jade)}
 .cards{display:grid;gap:8px}
+/* cards below the first screens are laid out and painted when they come near the screen (600 tickets: 50 -> 20 ms per draw). The first 16 of a list never wait; the margin keeps shadows and focus rings, an open menu lifts the clip */
+@supports (overflow-clip-margin:24px){.cards>.cw:nth-child(n+17):not(:has(.mv[open])){content-visibility:auto;contain-intrinsic-size:auto 112px;overflow-clip-margin:24px} .lsec>.lrow:nth-child(n+45){content-visibility:auto;contain-intrinsic-size:auto 41px;overflow-clip-margin:6px}}
 .card{--pc:var(--p-other);display:block;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--pc);border-radius:var(--r);padding:8px 10px 8px 9px;cursor:pointer;min-width:0}
 /* .card.p-<key>{--pc:...} per pillar: generated from the config (applyConfig) */
 .card:hover{border-color:color-mix(in srgb,var(--ink) 40%,var(--line));border-left-color:var(--pc);box-shadow:0 1px 3px rgba(0,0,0,.1)}
@@ -609,6 +611,7 @@ form.edit .ddcb input{width:100%;font:700 .95em/calc(1.45em/.95) var(--mono);tex
 .dprob{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
 .dprob button{border:1px solid var(--line);background:var(--surface);border-radius:8px;padding:6px 12px;cursor:pointer;font-weight:600;text-align:left}
 .dprob button.bad{border-color:var(--cinnabar);color:var(--cinnabar)}
+.dchk{font-size:.82rem;color:var(--muted);padding:6px 12px;border:1px solid transparent} /* as tall as the chip that takes its place */
 .dok{align-self:center;font-size:.82rem;color:var(--muted)} /* UI-91: what is all clear, one muted line (no 0 chips) */
 .munm{align-self:center;font-size:.85rem;color:var(--ink)} /* CORE-93: Unmapped N (M in progress) · Show */
 .munm.doing b{color:var(--cinnabar)}
@@ -947,7 +950,6 @@ aside:not([hidden]){animation:arrive-side .2s ease-out}
 .ind.go{transition:transform .2s ease-out,width .2s ease-out,height .2s ease-out,background .2s ease-out}
 .vl{display:grid;grid-template-columns:0fr;opacity:0;transition:grid-template-columns .2s ease-out,margin-left .2s ease-out,opacity .15s ease-out} .vl>span{overflow:hidden;white-space:nowrap}
 .vico[aria-pressed="true"] .vl{grid-template-columns:1fr;margin-left:6px;opacity:1}
-@media (prefers-reduced-motion:no-preference){::view-transition-old(root),::view-transition-new(root){animation-duration:.15s;animation-timing-function:ease-out}}
 /* one control height (--ctl): text-size .btn.sm and things inside a card keep their own */
 .btn:not(.sm),.ddb,.bar input[type=search],form.edit :is(input:not([type=checkbox]):not([type=radio]),select){min-height:var(--ctl)} .btn:not(.sm){display:inline-flex;align-items:center;justify-content:center;gap:6px;padding-block:0} .bar input[type=search]{height:var(--ctl);padding-block:0} /* height from --ctl, not padding: padding made 34 / 36 / 38 px neighbours */
 .bulk :is(.btn,.ddb,input,select){min-height:var(--ctl-sm)}
@@ -1258,7 +1260,7 @@ const state0=()=>({layout:pickOf(store.get('layout','cols'),LAYOUTS,'cols'),dep:
   showBoard:pickOf(store.get('showModeBoard','only'),SHOWS,'only'),showGraph:pickOf(store.get('showModeGraph','dim'),SHOWS,'dim')});
 const state=state0(); // a board switch re-reads it the way a page load does (UI-74)
 const ui0=()=>({mode:null,add:false,ce:null,del:false,noc:null,err:'',errAt:''}); // mode: new|edit (the panel's form); add: "+ Connection" open; ce: "from>to" whose contract is being edited; del: delete confirm; noc: the form that asked "save without a contract?"
-const MV0=()=>({data:null,links:[],tried:false,p:null,err:'',foc:null,multi:null,f:null,pan:false,sig:'',v:{x:0,y:0,k:1},fitted:false,pos:null,drag:null,L:null,sig:'',ui:ui0(),gen:0});
+const MV0=()=>({old:false,data:null,tag:null,pre:null,links:[],tried:false,p:null,err:'',foc:null,multi:null,f:null,pan:false,sig:'',v:{x:0,y:0,k:1},fitted:false,pos:null,drag:null,L:null,sig:'',ui:ui0(),gen:0});
 const MV=MV0(); // the Map's state (see the Map view); declared here because the board's Component filter / Group by / picker read MV.data
 const COMPS=()=>MV.data?.components||[], ctitle=k=>COMPS().find(c=>c.key===k)?.title||k;
 const MSL=()=>CFG.milestones||[], mtitle=k=>MSL().find(m=>m.key===k)?.title||k, msOf=t=>MSL().some(m=>m.key===t.milestone)?t.milestone:''; // the roadmap (config order); a key no longer listed counts as unscheduled
@@ -1355,48 +1357,74 @@ const fetch0=window.fetch.bind(window), HANG=new Promise(()=>{});
 // UI-74: a request started before an in-page board switch must not write the old board's answer into the new board's state. Its promise
 // never settles (so no handler, catch or finally runs); the body is read here, so a switch between headers and body is caught too.
 const rawFetch=(...a)=>{ const g=BGEN; return fetch0(...a).then(async r=>{ if(g!==BGEN) return HANG; const b=[101,204,205,304].includes(r.status)?null:await r.arrayBuffer(); return g!==BGEN?HANG:new Response(b,{status:r.status,statusText:r.statusText,headers:r.headers}); },e=>g!==BGEN?HANG:Promise.reject(e)); };
-window.fetch=(...a)=>{ if(!BUSY.n&&Date.now()-BUSY.at>1500) return rawFetch(...a);
+const track=p=>{ if(!BUSY.n&&Date.now()-BUSY.at>1500) return p;
   if(BUSY.n++===0) BUSY.t=setTimeout(()=>{$('topbar').hidden=false;},250); const g=BGEN;
-  return rawFetch(...a).finally(()=>setTimeout(()=>{ if(g===BGEN&&--BUSY.n===0){clearTimeout(BUSY.t);$('topbar').hidden=true;} },0)); }; // after the caller's next step, so a chained reload counts
+  return p.finally(()=>setTimeout(()=>{ if(g===BGEN&&--BUSY.n===0){clearTimeout(BUSY.t);$('topbar').hidden=true;} },0)); }; // after the caller's next step, so a chained reload counts
+window.fetch=(...a)=>track(rawFetch(...a));
+// A GET with the SNAP header may be answered from the server's memory; the reply then has the same header and is checked by a strict request right after.
+// Only for what is read-only on screen: /api/boards, /knowledge, /architecture. The tickets, the settings, Needs you and git are always strict.
+const SNAP='X-Unblockd-Snapshot', isSnap=r=>!!r.headers.get(SNAP);
+const KEPT=new Map(); // board id -> {docs, map}: the Docs and Map answers of the last 5 boards left, with their ETags (memory only). Going back paints them, then the strict request checks them
+const ask=(url,snap)=>{ const p=fetch0(url,{cache:'no-store',headers:snap?{[SNAP]:'1'}:{}}).then(async r=>({status:r.status,ok:r.ok,text:await r.text(),tag:r.headers.get('ETag'),snap:isSnap(r)})); p.catch(()=>{}); return p; }; // a GET sent before its board is shown: fetch would drop its answer at the switch
 const ldHtml=(what,rows=3,tag='div')=>`<${tag} class="ld" role="status">${'<i aria-hidden="true"></i>'.repeat(rows)}<span>${esc(what)}…</span></${tag}>`; // a panel or view waiting for its first data
 async function jf(url, method='GET', body, hdr){ // JSON in, JSON out; throws Error(server's message) on a non-2xx
-  const r=await fetch(url,{method,cache:'no-store',headers:method==='GET'||method==='DELETE'?undefined:{'Content-Type':'application/json',...hdr},body:body?JSON.stringify(body):undefined});
+  return (await jr(url,method,body,hdr)).j;
+}
+async function jr(url, method='GET', body, hdr){ // jf + what a checked view needs: {j, tag, snap, same: 304}
+  const r=await fetch(url,{method,cache:'no-store',headers:method==='GET'||method==='DELETE'?hdr:{'Content-Type':'application/json',...hdr},body:body?JSON.stringify(body):undefined});
+  if(r.status===304) return {same:true};
   const j=await r.json().catch(()=>({error:'bad response'}));
   if(!r.ok){ const e=new Error(j.error||('HTTP '+r.status)); e.status=r.status; e.data=j; // UI-131: callers read the status (429) and the reply (retry_after_s)
-    if(r.status===401&&j.code==='signin'&&!/\/api\/(session|me\/password)$/.test(url)) needSignin(); // those two answer in their own form (a wrong password) else if(r.status===403&&j.code==='must_change') gate('change'); // a session that ended, or a password to change first
+    if(r.status===401&&j.code==='signin'&&!/\/api\/(session|me\/password)$/.test(url)) needSignin(); // those two answer in their own form (a wrong password)
+    else if(r.status===403&&j.code==='must_change') gate('change'); // a session that ended, or a password to change first
     throw e; }
-  return j;
+  return {j,tag:r.headers.get('ETag'),snap:isSnap(r)};
 }
 const api=(method,path,body,rev)=>jf(API+'/tickets'+path,method,body,rev==null?undefined:{'If-Match':String(rev)}); // rev: the ticket's rev as the user saw it; a write since then = 409
 let authShown=false,authMsg='';
 function authFail(text){ // 401: say how to get in, once (the 4 s poll must not repeat it or reload)
   let m,c; try{ ({error:m,code:c}=JSON.parse(text)); }catch{}
   if(c==='signin'){ needSignin(); return; } if(c==='must_change'){ gate('change'); return; } // UI-131: users on: the sign-in screen, not the shared-token hint
-  if(authShown) return; authShown=true;
+  KEPT.clear(); if(authShown) return; authShown=true;
   toast(m||'Unauthorized: open the board once with ?token=...',{err:1});
   authMsg=m||'Unauthorized: open the board once with ?token=...'; renderBoard(); // the board says why it is empty, not "No tickets yet"
 }
 let LOADED=false, LERR=''; // the first /tickets answer arrived / why it failed: until then the board shows loading, not "No tickets yet"
 let etag=null; // ETag of the last /tickets response; sent back so an unchanged board costs a 304
-async function load(force){
-  let text, msg404; // msg404: the server's "no board 'x'. Boards: ..."
-  try{ const r=await fetch(API+'/tickets',{cache:'no-store',headers:etag&&!force?{'If-None-Match':etag}:{}}); if(r.status===304) return; // unchanged since the last ETag
-    text=await r.text(); if(r.status===401){ authFail(text); return; } if(r.status===404){ try{ msg404=JSON.parse(text).error; }catch{} } if(!r.ok) throw 0; etag=r.headers.get('ETag'); }
+let lSeq=0, lDone=0; // /tickets requests are numbered when they are ASKED: an answer older than the one on screen is dropped
+const askTickets=api=>({seq:++lSeq,p:ask(api+'/tickets')});
+async function load(force,pre){ // pre: askTickets(), sent with /meta (page load, board switch)
+  const seq=pre?.seq||++lSeq, g=BGEN; let text, msg404; // msg404: the server's "no board 'x'. Boards: ..."
+  try{ const r=await(pre?track(pre.p).then(x=>g===BGEN?x:HANG,e=>g===BGEN?Promise.reject(e):HANG):fetch(API+'/tickets',{cache:'no-store',headers:etag&&!force?{'If-None-Match':etag}:{}})); if(r.status===304) return; // unchanged since the last ETag
+    text=pre?r.text:await r.text(); if(seq<lDone){ if(force) paint?paint():render(); return; }
+    if(r.status===401){ authFail(text); return; } if(r.status===404){ try{ msg404=JSON.parse(text).error; }catch{} } if(!r.ok) throw 0; etag=pre?r.tag:r.headers.get('ETag'); lDone=seq; }
   catch{ const m=msg404||'Cannot load tickets: is the server running, and does this board exist?'; toast(m,{err:1}); if(!LOADED){LERR=m; if(state.view==='board') render();} return; }
   if(text===raw && !force) return;
-  if(LOADED&&!force&&hbOnly(text,raw)){ raw=text; T=JSON.parse(text); BY=new Map(T.map(t=>[t.id,t])); paintBeats(); return; } // UI-73: only heartbeats moved: no refetch, no re-render
-  const first=!LOADED; raw=text; T=JSON.parse(text); LOADED=true; LERR=''; setCols(); loadNeeds(); if(!first&&dgQ&&SET.digest!=='off') loadDigest(); /* API-7: the same window, grouped again by the server */ if(first) loadGit(); if(first&&STOR&&!STOR.passes){const a=API;fetch(a+'/meta',{cache:'no-store'}).then(r=>r.json()).then(m=>{if(a===API){STOR=m.storage||null;renderStore();}}).catch(()=>{});} /* UI-81: a fresh server timed its first stat pass with this /tickets read: ask again */ const prev=BY; BY=new Map(T.map(t=>[t.id,t])); // git: its own 15 s poll after the first answer
-  const as=sigOf(T,ARCHF), ds=sigOf(T,DOCF); if(as!==archSig){archSig=as;archDue=true;} if(ds!==docSig){docSig=ds;docDue=true;} // what the Map / Docs fetch reads changed: due until the next paint
+  if(MINE){ MINE=false; if(!force&&JSON.stringify(JSON.parse(text))===raw){ raw=text; return; } } // the read after a write says what its reply said: nothing to draw
+  showTickets(text,force);
+}
+let MINE=false; // raw is this page's own text (written()), not the server's
+// A write's reply is the ticket as the server stored it: show it now, then read the tickets for what else the write changed (blockers, parents).
+// A read asked before this moment may lack the write, so it is dropped; a reply older than what is on screen changes nothing.
+function written(r){ if(!LOADED) return load(true);
+  const m=new Map((r.tickets||[r]).map(({warnings,...t})=>[t.id,t])), now=t=>m.get(t.id)?.rev>=t.rev?m.get(t.id):t;
+  lDone=++lSeq; etag=null; MINE=true; showTickets(JSON.stringify(T.map(now)),true); load(false); }
+function showTickets(text,force){ const g=BGEN;
+  DV.drawn=null; if(LOADED&&!force&&hbOnly(text,raw)){ raw=text; T=JSON.parse(text); BY=new Map(T.map(t=>[t.id,t])); paintBeats(); return; } // UI-73: only heartbeats moved: no refetch, no re-render
+  const first=!LOADED; raw=text; T=JSON.parse(text); LOADED=true; LERR=''; setCols(); if(!first){ loadNeeds(); if(dgQ&&SET.digest!=='off') loadDigest(); } /* API-7: the same window, grouped again by the server */ else gitHere(true); if(first&&STOR&&!STOR.passes){const a=API;fetch(a+'/meta',{cache:'no-store'}).then(r=>r.json()).then(m=>{if(a===API){STOR=m.storage||null;renderStore();}}).catch(()=>{});} /* UI-81: a fresh server timed its first stat pass with this /tickets read: ask again */ const prev=BY; BY=new Map(T.map(t=>[t.id,t])); // git: its own 15 s poll after the first answer
+  const as=sigOf(T,ARCHF), ds=sigOf(T,DOCF); if(as!==archSig){archSig=as;MV.old=archDue=true;} if(ds!==docSig){docSig=ds;docDue=true;} // what the Map / Docs fetch reads changed: due until the next paint. Also on the first answer: a view asked before it may miss a change these tickets have
   if(prev.size&&!reduce.matches) noteFinished(prev);
   paint=()=>{ paint=null;
-    renderBar(); DATA=live; try{render();}finally{DATA=false;live=true;} if(state.view==='docs'&&docDue){docDue=false;loadDocs();} if((state.view==='map'||CFG.architecture)&&archDue){archDue=false;loadMap();} if(!$('chat').hidden&&!CH.busy) renderChat();
+    renderBar(); DATA=live; try{render();}finally{DATA=false;live=true;} if(state.view==='docs'&&docDue)DV.p?DV.p.then(()=>docDue&&loadDocs()):loadDocs(); if(state.view==='map'&&archDue)MV.p?MV.p.then(()=>archDue&&loadMap()):loadMap(); if(!$('chat').hidden&&!CH.busy) renderChat();
     if(openId && !editing){ BY.has(openId) ? showTicket(openId,true) : closeDrawer(); }
   };
   if($('apanel').open&&AP.tab==='stats'&&AP.ev&&liveSig()!==apLive){const f=document.activeElement,k=f?.dataset?.open??f?.dataset?.aprange??f?.dataset?.aptab;renderAgents();if(k!=null)$('abody').querySelector(`[data-open="${k}"],[data-aprange="${k}"],[data-aptab="${k}"]`)?.focus();} // UI-53: a claim came or went while the panel is open: its lists follow, focus kept
   if(!force&&menuBusy()) return; // a re-render would destroy the open menu: keep the data, paint when it closes
-  paint();
+  paint(); if(first) setTimeout(()=>idle(async()=>{ if(g!==BGEN) return; // the board is up: a first Map click finds its data or joins this request
+    if(!MV.data&&!MV.tried) await loadMap(); if(!DV.data&&!DV.p) idle(()=>{ if(g===BGEN&&!DV.data&&!DV.p) loadDocs(); }); },150)); // then Docs, one at a time: only a head start, a first Docs click is fast without it
 }
 let paint=null; // the deferred render, if any
+const soon=f=>{ if(!menuBusy()) return f(); const was=paint; paint=()=>{paint=null;was?.();f();}; }; // never under an open menu
 // UI-73: a heartbeat changes claim.heartbeat_at (and the inbox mark `seen`) and nothing else, but every worker beats every few minutes:
 // that must not refetch /api/needs, /git and /architecture in every open tab. hbOnly = the two texts differ only there;
 // sigOf = the fields a server view reads, so the Map and Docs refetch only when one of those changed (archDue/docDue survive a deferred paint).
@@ -1417,11 +1445,11 @@ const flushPaint=()=>setTimeout(()=>{ if(paint&&!menuBusy()) paint(); });
 
 // A ticket just turned done: its outgoing edges fade solid -> dashed, and whatever it unblocked pulses once.
 function noteFinished(prev){
-  const done=new Set(T.filter(t=>t.status==='done'&&prev.get(t.id)&&prev.get(t.id).status!=='done').map(t=>t.id)); if(!done.size) return;
+  const done=new Set(T.filter(t=>t.status==='done'&&prev.get(t.id)&&prev.get(t.id).status!=='done').map(t=>t.id)); if(!done.size&&!justDone.size) return; // justDone: done in this page a moment ago; what it unblocked comes with the read after it
   for(const id of [...done].slice(0,3)) justDone.set(id,Date.now()); setTimeout(()=>{for(const [id,t0] of justDone) if(Date.now()-t0>1500) justDone.delete(id);},1600); // UI-121: noteFinished runs only on a poll's data (never first paint) and not under reduced motion
   const now=performance.now();
   for(const id of done) G.anims.push({type:'fade',id,t0:now,dur:600});
-  for(const t of T){const p=prev.get(t.id); if(p&&p.effective_status==='pending'&&t.effective_status==='todo'&&t.blocked_by.some(b=>done.has(b))){
+  for(const t of T){const p=prev.get(t.id); if(p&&p.effective_status==='pending'&&t.effective_status==='todo'&&t.blocked_by.some(b=>done.has(b)||justDone.has(b))){
     G.anims.push({type:'pulse',id:t.id,t0:now,dur:900}); flash.set(t.id,Date.now());}}
   setTimeout(()=>{for(const [id,t0] of flash) if(Date.now()-t0>1300) flash.delete(id);},1400);
 }
@@ -1436,6 +1464,7 @@ const reduce=matchMedia('(prefers-reduced-motion: reduce)');
 const PL=new Map(); // control key -> {k: pressed value, r: rect}
 const plRO=new ResizeObserver(es=>es.forEach(({target:el})=>{if(!el.isConnected)return plRO.unobserve(el);const z=el.offsetWidth+'x'+el.offsetHeight;if(z!==el._sz){el._sz=z;slidePill(el,true);}}));
 function slidePill(el,instant){
+	const dt=el.closest('details'); if(dt&&!dt.open){if(!el._sz){el._sz='0x0';plRO.observe(el);}return;} // in a closed panel: nothing to place, and asking for its size would force a layout per control; the observer places it when the panel opens
 	if(!el._sz){el._sz=el.offsetWidth+'x'+el.offsetHeight;plRO.observe(el);}
 	const on=el.querySelectorAll(':scope>[aria-pressed="true"]'); let ind=el.querySelector(':scope>.ind');
 	if(on.length!==1||!el.offsetWidth){el.classList.remove('sl');if(ind)ind.hidden=true;return;}
@@ -1538,9 +1567,11 @@ function activeFilters(){
   const dm=state.view==='graph'?'dim':'only'; if(showMode()!==dm) ps.push([`data-show="${dm}"`,'Show: '+showMode()]);
   return ps;
 }
+let PILLS='';
 function renderPills(){
   const ps=activeFilters();
-  $('pills').innerHTML=ps.map(([a,l])=>`<button type="button" class="pill" ${a} aria-label="Remove filter ${esc(l)}">${esc(l)}</button>`).join('');
+  const h=ps.map(([a,l])=>`<button type="button" class="pill" ${a} aria-label="Remove filter ${esc(l)}">${esc(l)}</button>`).join('');
+  if(h!==PILLS) $('pills').innerHTML=PILLS=h; // same filters: keep the buttons, or a refresh between press and release loses the click
   $('fcount').hidden=!ps.length;$('fcount').textContent=ps.length;
 }
 const VIEWK=['board','graph','docs','map','roadmap'], DEPS=['ALL','FREE','BLOCKED'];
@@ -1554,9 +1585,10 @@ function urlWrite(){ // the view lives in the address bar (non-default values on
   const qs=u+'',now=location.search.slice(1);
   if(qs!==now.replace(/\+/g,'%20'))history.replaceState(null,'',location.pathname+(qs?'?'+qs:'')+location.hash);
 }
+const VPAR=['view','q','pillar','owner','me','agent','parent','comp','milestone','priority','show','group','layout','dep'];
 function urlRead(){ // after applyConfig. Any of our params present = the link defines the whole view (the rest back to defaults); bad values are ignored
-  const u=new URLSearchParams(location.search),K=['view','q','pillar','owner','me','agent','parent','comp','milestone','priority','show','group','layout','dep'];
-  if(!K.some(k=>u.has(k)))return;
+  const u=new URLSearchParams(location.search);
+  if(!VPAR.some(k=>u.has(k)))return;
   const g=k=>u.get(k)||'';
   state.view=pickOf(g('view'),VIEWK,'board');
   state.pillar=pickOf(g('pillar'),['OTHER',...PILLARS],'ALL');
@@ -1671,13 +1703,15 @@ function renderBulk(){ // rebuilt only when the selection changes or after an ed
   el.innerHTML=`<b>${n} selected</b>${sel('status','Status',COLS.filter(c=>c[0]!=='pending').map(ddStatus))}${sel('owner','Owner',CFG.owners.map(ddOwner))}${sel('priority','Priority',PLAB.map(([v,l])=>[v||'-',l,l.split(' – ')[1],`var(--${({P0:'cinnabar',P1:'amber',P2:'jade',P3:'slate'})[v]||'muted'})`,v||'None']))}${PILLARS.length?sel('pillar',CFG.pillar_label,[...PILLARS.map(ddPillar),['-','None']]):''}${COMPS().length?sel('components','Component',COMPS().map(c=>[c.key,c.title])):''}<input data-bulk="tags" placeholder="+ tag" aria-label="Add tag">${pickHtml('bulkParent',[],{single:1,none:1,ph:'Parent…'})}<button type="button" class="btn ghost sm" data-bulkclear>Clear</button>`;
   ddScan(el); document.documentElement.style.setProperty('--bulkh',el.offsetHeight+'px');
 }
+const re409=er=>{ if(er.status===409) return load(true); }; // the ticket changed since: show its new version, so doing it again works
 async function bulk(field,val){ // ONE request for the whole selection (PATCH tickets = update_many, all or nothing); its Undo is one request too
   const ids=[...SEL].filter(id=>BY.has(id)); if(!ids.length) return;
+  const add=field==='tags'||field==='components', rv=id=>add?{expected_rev:BY.get(id)?.rev}:{}; // a list is sent whole: refuse it when the ticket changed since
   const was=ids.map(id=>({id,changes:{[field]:BY.get(id)[field]??null}}));
-  const items=ids.map(id=>({id,changes:{[field]:field==='tags'?[...new Set([...BY.get(id).tags||[],val.toLowerCase()])]:field==='components'?[...new Set([...BY.get(id).components||[],val])]:val==='-'?null:val}})); // tags and components are ADDED
-  try{await api('PATCH','',{tickets:items});}catch(er){await load(true);renderBulk();toast(er.message,{err:1});return;} // the server names every refused ticket; nothing changed
-  await load(true); renderBulk();
-  toast(`${ids.length} updated`,{undo:async()=>{try{await api('PATCH','',{tickets:was});toast('Reverted');}catch(er){toast(`Couldn't undo: ${er.message}`,{err:1});} await load(true);}});
+  const items=ids.map(id=>({id,...rv(id),changes:{[field]:field==='tags'?[...new Set([...BY.get(id).tags||[],val.toLowerCase()])]:field==='components'?[...new Set([...BY.get(id).components||[],val])]:val==='-'?null:val}})); // tags and components are ADDED
+  let got; try{got=(await api('PATCH','',{tickets:items})).tickets;}catch(er){await load(true);renderBulk();toast(er.message,{err:1});return;} // the server names every refused ticket; nothing changed
+  written({tickets:got}); renderBulk();
+  toast(`${ids.length} updated`,{undo:async()=>{try{written(await api('PATCH','',{tickets:was.map((x,i)=>add?{...x,expected_rev:got[i].rev}:x)}));toast('Reverted');}catch(er){toast(`Couldn't undo: ${er.message}`,{err:1});await load(true);}}});
 }
 document.addEventListener('change',e=>{const f=e.target.dataset?.bulk,v=e.target.value.trim();if(f&&v)bulk(f,v);});
 const SKEY={'1':'todo','2':'doing','3':'review','4':'done',x:'done'}; // UI-7: status keys (the drawer's status buttons name them)
@@ -1690,13 +1724,14 @@ const ago=iso=>{const s=Math.max(0,(Date.now()-Date.parse(iso))/1000);return s<6
 // teammate sees the same digest for the same window. This browser keeps only when it last dismissed it (unblockd.lastSeen.<board>:
 // the default since) and the rows it dismissed one by one. Fetched on load, on a since pick and when the tickets change; clock times only.
 const LSK=()=>'unblockd.lastSeen.'+(BOARD||'default'); let DG=null, dgOpen=false; // DG = the digest reply {since, sections, counts}
-let dgSince=null, dgQ=null, dgSeen=null, dgPicked=false, dgTok=0; // the range (seen|24h|mon), the ISO it asked for, the last visit read on load, a range picked by hand, the newest request
+let dgLate=false, dgSince=null, dgQ=null, dgSeen=null, dgPicked=false, dgTok=0; // the range (seen|24h|mon), the ISO it asked for, the last visit read on load, a range picked by hand, the newest request
 const dgMon=()=>{const d=new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()-(d.getDay()+6)%7); return d;}; // this week's Monday 00:00, the viewer's time
 const dgFrom=k=>k==='seen'?dgSeen:k==='mon'?dgMon().toISOString():new Date(Date.now()-864e5).toISOString();
 async function loadDigest(pick){
   if(pick){dgSince=pick; dgPicked=true; dgQ=dgFrom(pick); dgMore.clear();}
   else if(!dgSince){dgSeen=store.get(LSK(),null); dgSince='seen'; dgQ=dgSeen; if(!dgSeen) store.set(LSK(),new Date().toISOString());} // first visit in this browser: start counting now, show nothing (as before API-7)
   if(!dgQ) return; // dismissed: nothing until the next visit
+  dgLate=SET.digest==='off'||state.view!=='board'; if(dgLate) return; // only the Board shows it: asked for when it opens
   const tok=++dgTok, a=API;
   try{const d=await jf(API+'/digest?since='+encodeURIComponent(dgQ)); if(tok!==dgTok||a!==API||!dgQ) return; DG=d;}catch{return;}
   renderDigest(); renderGit();
@@ -1793,14 +1828,15 @@ function qsHtml(t,DB){ // the drawer's Questions section: the open one (with the
 function notesHtml(t){const all=(t.notes||[]).filter(n=>!sameAsResult(n,t.result)),ns=oneEach(all.filter(n=>!QKIND.has(n.kind))); if(!ns.length) return '';
   return `<h3>Notes <span class="hint">${ns.length}${all.some(n=>QKIND.has(n.kind))?' · questions are above':''}</span></h3><ol class="nn">${ns.map(n=>`<li><b>${esc(n.by)}</b> <time datetime="${esc(n.at)}">${esc(ntime(n.at))}</time>${n.pinned&&!n.superseded_by?' <span class="hint" title="Always sent to the next agent">· pinned</span>':''}${n.superseded_by?` <span class="hint">· replaced by note ${esc(n.superseded_by)}</span>`:''}${repHtml(n)}${noteHtml(n)}</li>`).join('')}</ol>`;}
 async function loadNeeds(){ // ETag: an idle poll costs headers only; ?board= = this board only (API-18: every board cost ~1 s per call)
-  if(!BOARDS.length) return; const tok=++nTok;
-  try{ const r=await fetch('/api/needs?board='+encodeURIComponent(curBoard()),{cache:'no-store',headers:nEtag?{'If-None-Match':nEtag}:{}}); if(r.status===304||tok!==nTok) return; if(!r.ok){ nErr='the server answered '+r.status; if(!$('npanel').hidden) renderNeedsPanel(); return; } const j=await r.json(); if(tok!==nTok) return; NEEDS=j; nLoaded=true; nErr=''; nEtag=r.headers.get('ETag'); } // the tag moves WITH the data: a superseded request must not leave a tag whose data was dropped (later polls would 304 forever)
+  if(!curBoard()) return; const tok=++nTok;
+  try{ const r=await fetch('/api/needs?board='+encodeURIComponent(curBoard()),{cache:'no-store',headers:nEtag?{'If-None-Match':nEtag}:{}}); if(r.status===304||tok!==nTok) return; if(!r.ok){ nErr='the server answered '+r.status; if(!$('npanel').hidden) renderNeedsPanel(); return; } const j=await r.json(); if(tok!==nTok) return; NEEDS=j; if(state.view!=='board'){ BDUE=true; boardLater(); } nLoaded=true; nErr=''; nEtag=r.headers.get('ETag'); } // the tag moves WITH the data: a superseded request must not leave a tag whose data was dropped (later polls would 304 forever)
   catch{ if(tok===nTok){ nErr='the server did not answer'; if(!$('npanel').hidden) renderNeedsPanel(); } return; }
   paintNeeds();
 }
 // The board shows the files of its checkout; branches.py tells how far that checkout is behind origin (GET git, polled with Needs you).
 const BRDAYS=14; let GIT=null, gEtag=null, gTok=0, gHtml=null;
-async function loadGit(){ const tok=++gTok;
+let gAt=0; const gitHere=now=>{ if(state.view==='board'&&(now||Date.now()-gAt>14000)) loadGit(); }; // only the Board shows it
+async function loadGit(){ const tok=++gTok; gAt=Date.now();
   try{ const r=await fetch(API+'/git',{cache:'no-store',headers:gEtag?{'If-None-Match':gEtag}:{}}); if(r.status===304||!r.ok||tok!==gTok) return; const j=await r.json(); if(tok!==gTok) return; GIT=j; gEtag=r.headers.get('ETag'); } // the tag moves WITH the data
   catch{ return; }
   renderGit();
@@ -2170,8 +2206,8 @@ function agentRow(t){
   return `<span class="pfa">${cur}${also.length?`<span class="pfalso">also matches ${also.map(esc).join(', ')}</span>`:''}${sel}</span>`;
 }
 async function pinAgent(id,name){ const t=BY.get(id); if(!t) return; const old=t.tags||[], tags=[...old.filter(x=>!x.startsWith('agent:')),...(name?['agent:'+name]:[])];
-  try{ await api('PATCH','/'+id,{tags},t.rev); await load(true); if(openId===id&&!$('drawer').hidden) showTicket(id,true);
-    toast(name?`${id} pinned to ${name}`:`${id} goes by the rules again`,{undo:()=>api('PATCH','/'+id,{tags:old}).then(()=>load(true)).then(()=>{if(openId===id&&!$('drawer').hidden)showTicket(id,true);}).catch(er=>toast(er.message,{err:1}))}); }
+  try{ const n=await api('PATCH','/'+id,{tags},t.rev); written(n); if(openId===id&&!$('drawer').hidden) showTicket(id,true);
+    toast(name?`${id} pinned to ${name}`:`${id} goes by the rules again`,{undo:()=>api('PATCH','/'+id,{tags:old},n.rev).then(written).then(()=>{if(openId===id&&!$('drawer').hidden)showTicket(id,true);}).catch(er=>{toast(er.message,{err:1});re409(er);})}); }
   catch(er){ toast(er.message,{err:1}); await load(true); if(openId===id&&!$('drawer').hidden) showTicket(id,true); } }
 // UI-87: a claim whose heartbeat promised `until` (AI-58): busy while that time is ahead; past it with no heartbeat since = overdue; otherwise '' (live / quiet as before).
 // Computed here from timestamps, never stored (the JSON stays stable between polls)
@@ -2368,11 +2404,12 @@ function listHtml(vis){
   return [...m].sort(gSort(g)).map(([k,ts])=>sec(gName(g,k),ts,true)).join('')+more;
 }
 let LPROPS='';
-const cardRects=()=>new Map([...document.querySelectorAll('#board .card[data-open]')].map(c=>[c.dataset.open,c.getBoundingClientRect()]));
+const cwOf=c=>c.closest('.cw')||c; // measure a card by its wrapper: asking anything inside a card far below the screen would lay that card out
+const cardRects=()=>new Map([...document.querySelectorAll('#board .card[data-open]')].map(c=>[c.dataset.open,cwOf(c).getBoundingClientRect()]));
 function playFlip(prev){ // FLIP: cards that moved glide from their old spot, new ones fade in. More than 60 moved = just jump.
 	const mv=[],nw=[];
 	for(const c of document.querySelectorAll('#board .card[data-open]')){
-		const id=c.dataset.open,n=c.getBoundingClientRect(),w=c.closest('.cw'); let o=prev.get(id);
+		const id=c.dataset.open,w=c.closest('.cw'),n=w.getBoundingClientRect(); let o=prev.get(id);
 		if(!n.width) continue; // another mobile tab: not on screen
 		if(DROP?.id===id&&o) o={left:DROP.x-n.width/2,top:DROP.y-12,width:n.width};
 		if(!o){nw.push(w);continue;} if(!o.width) continue;
@@ -2383,6 +2420,7 @@ function playFlip(prev){ // FLIP: cards that moved glide from their old spot, ne
 	for(const w of nw) w.animate([{opacity:0,transform:'scale(.96)'},{opacity:1,transform:'none'}],{duration:160,easing:'ease-out'});
 }
 function renderBoard(){
+  BSIG=bSig(); BDUE=flash.size>0||justDone.size>0; // cards drawn mid-flash are drawn again next time, or the flash would replay
   const flip=DATA&&state.view==='board'&&!reduce.matches?cardRects():null, all=T.filter(onBoard),qa=document.querySelector('.qa-t'),keep=qa&&{v:qa.value,p:document.querySelector('.qa-p').value,f:document.activeElement===qa,s:qa.selectionStart}; // a re-render must not eat a half-typed ticket
   const props=state.q?[]:all.filter(t=>t.proposed_by&&t.effective_status==='pending'),vis=foldOut(props.length?all.filter(t=>!props.includes(t)):all); // UI-100: folded parents' parts leave the columns and the counts // proposals wait in Needs you, not in Waiting (UI-45); a search still finds them
   const pline=props.length?`<button type="button" class="btn ghost props" data-needsopen title="Accept or reject them in Needs you (i)">${props.length} proposal${props.length>1?'s':''} to review →</button>`:'';
@@ -2548,7 +2586,7 @@ function showTicket(id,refresh){
     t.waiting_on&&!why&&[t.asked_by?'Question from':'Parked',esc(t.asked_by||t.waiting_on)],
     (t.branches||[]).length&&['Branches',brList(t.branches)],
     ['Updated',esc(t.updated)+(t.created&&t.created!==t.updated?` <span class="hint">· created ${esc(t.created)}</span>`:'')]].filter(Boolean);
-  if(!MV.data&&!MV.tried)loadMap().then(()=>{if(openId===t.id&&!editing&&!$('drawer').hidden)showTicket(t.id,true);}); // so "Show on map" knows whether this ticket has a component
+  if(MV.old||!MV.data&&!MV.tried)loadMap().then(()=>{if(openId===t.id&&!editing&&!$('drawer').hidden)showTicket(t.id,true);}); // so "Show on map" knows whether this ticket has a component
   openDrawer(`<div class="dhead"><span class="tid">${esc(t.id)}</span>${t.priority?`<span class="seal ${t.priority.toLowerCase()}">${t.priority}</span>`:''}<span class="sp"><span class="pstep" role="group" aria-label="Step through tickets"><button type="button" class="btn ghost sm" data-pstep="-1" title="Previous ticket (k)" aria-label="Previous ticket">↑</button><button type="button" class="btn ghost sm" data-pstep="1" title="Next ticket (j)" aria-label="Next ticket">↓</button></span><button type="button" class="btn" data-edit title="Edit (e)">Edit</button><button type="button" class="btn ghost" data-close>Close</button><details class="ovf"><summary class="btn ghost" aria-label="More actions">⋯</summary><div class="ovm">${t.status!=='done'?'<button type="button" data-split>Split…</button>':''}<button type="button" data-ask-about="${esc(t.id)}">Ask about this</button><button type="button" data-ingraph>Show in graph</button>${!MV.data||MV.data.ticket_map[t.id]?'<button type="button" data-onmap>Show on map</button>':''}<button type="button" class="dz" data-delete>Delete</button></div></details></span></div>
     <h2 id="dTitle">${inline(t.title)}</h2>
     <div class="srow"><div class="segc" role="group" aria-label="Status" data-pk="${esc(t.id)}">${chipsHtml(COLS.filter(c=>c[0]!=='pending'),t.status,'setstatus')}</div>${ownHtml(t.owner)}${s!==t.status?`<span class="status ${s}">shows as ${NAME[s]}</span>`:''}${why?`<span class="why">${esc(why)}</span>`:''}</div>
@@ -2679,7 +2717,7 @@ async function submitForm(f){
     tags:pickIds('f-tags'),touches:pickIds('f-touches'),docs:pickIds('f-docs'),done_when:$('f-done').value.split('\n').map(s=>s.trim()).filter(Boolean),guidelines:$('f-guide').value.split('\n').map(s=>s.trim()).filter(Boolean)};
   try{
     const t=f.dataset.id ? await api('PATCH','/'+f.dataset.id,data,f.dataset.rev) : await api('POST','',{prefix:$('f-prefix').value.trim().toUpperCase(),...data});
-    editing=false; await load(true); showTicket(t.id); if(f.dataset.id) toast(`Saved ${t.id}`); else{ store.set(qaKey(),t.id.replace(/-\d+[a-z]?$/,'')); createdToast(t); }
+    editing=false; f.dataset.id?written(t):await load(true); showTicket(t.id); if(f.dataset.id) toast(`Saved ${t.id}`); else{ store.set(qaKey(),t.id.replace(/-\d+[a-z]?$/,'')); createdToast(t); }
   }catch(e){ m.className='msg err'; m.textContent=e.message;
     if(/changed since you loaded/.test(e.message)){ // 409: someone else wrote it. Reload the ticket, keep the typed draft in the form, take the new rev so the next Save is a conscious overwrite
       await load(true); f.dataset.rev=BY.get(f.dataset.id)?.rev??''; toast('Changed by someone else, reloaded. Your edits are still in the form: check them and Save again.',{err:1}); }
@@ -2694,7 +2732,7 @@ function setPref(k,v){
   SET[k]=v; store.set(k,v); const r=document.documentElement;
   if(k==='theme'){if(v==='system')delete r.dataset.theme;else r.dataset.theme=v;readColors();kick();} // canvas colours are read from the resolved theme
   if(k==='density')r.classList.toggle('compact',v==='compact');
-  if(k==='digest')renderDigest();
+  if(k==='digest'){renderDigest();if(dgLate)loadDigest();}
   if(k==='tags')render();
   if(k==='me'){renderBar();render();}
   renderSettings();
@@ -2771,7 +2809,7 @@ document.addEventListener('click',async e=>{
   if(g('[data-nclose]')||(e.target===$('scrim')&&!$('npanel').hidden)){closeNeeds();return;}
   if(b=g('[data-nsug]')){const k=b.dataset.dk,el=[...document.querySelectorAll('[data-draft]')].find(x=>x.dataset.draft===k); if(el){const v=nTxt(DRAFTS[k]||el.value);DRAFTS[k]=el.value=(v?v+' ':'')+b.dataset.nsug;el.focus();el.setSelectionRange(el.value.length,el.value.length);growTa(el);}return;} // UI-54: a quick start for the note, edited before Add note
   if(b=g('.nr')){ if(g('[data-ntoggle]')||(e.target.closest('.nd-h,.nd-q')&&!e.target.closest('a,button,time')&&!getSelection().toString())){toggleNX(b.dataset.key);return;} if(!e.target.closest('[data-open]'))return; }
-  if(b=g('[data-resume]')){api('PATCH','/'+b.dataset.resume,{waiting_on:''}).then(()=>load(true)).then(()=>toast('Resumed: '+b.dataset.resume)).catch(er=>toast(er.message,{err:1}));return;}
+  if(b=g('[data-resume]')){api('PATCH','/'+b.dataset.resume,{waiting_on:''}).then(written).then(()=>toast('Resumed: '+b.dataset.resume)).catch(er=>toast(er.message,{err:1}));return;}
   if(g('[data-splitcancel]')){SPLIT=null;showTicket(openId,true);return;}
   if(g('#kbBtn')){toggleKb();return;}
   if(b=g('[data-ask-about]')){const id=b.dataset.askAbout;closeDrawer();openChat('#'+id);return;}
@@ -2830,12 +2868,12 @@ document.addEventListener('click',async e=>{
 async function moveTo(id,to,undoable=true){
   const t=BY.get(id),from=t?.status; if(!t) return;
   if(from===to&&to==='todo'&&onBr(t).length){ const b=onBr(t)[0].name; // dismiss the branch evidence (Store._ignore_branches)
-    try{ await api('PATCH','/'+id,{status:'todo'}); await load(true); toast(`${id} back in To do: branch ${b} no longer marks it in progress. A new commit on it will.`); }catch(er){ toast('Move failed: '+er.message,{err:1}); }
+    try{ written(await api('PATCH','/'+id,{status:'todo'})); toast(`${id} back in To do: branch ${b} no longer marks it in progress. A new commit on it will.`); }catch(er){ toast('Move failed: '+er.message,{err:1}); }
     return; }
   if(from===to) return;
   if(to==='pending') return toast('Waiting is derived: add a blocker (Blocked by) or a Waiting on note and the ticket shows there.',{err:1});
   if(to==='doing'&&t.open_blockers.length) return toast(`${id} is blocked by ${t.open_blockers.join(', ')}: it can't start yet.`,{err:1});
-  try{ await api('PATCH','/'+id,{status:to,...by()}); await load(true); // by: who moved it (the done event records it, CORE-68)
+  try{ written(await api('PATCH','/'+id,{status:to,...by()})); // by: who moved it (the done event records it, CORE-68)
     const n=BY.get(id);
     toast(n.effective_status!==to?`${id} is ${NAME[to]} but shows as ${NAME[n.effective_status]}: blocked by ${n.open_blockers.join(', ')}.`:undoable?`${id} moved to ${NAME[to]}`:`${id} back in ${NAME[to]}`,undoable&&from?{undo:()=>moveTo(id,from,false)}:{});
   }catch(er){ toast('Move failed: '+er.message,{err:1}); load(true); }
@@ -2846,7 +2884,7 @@ function renderMore(){ // UI-12: the phone's ⋯ menu, filled when it opens (Age
   $('mbody').innerHTML=`<button type="button" class="mi" data-more="chat">Ask AI <kbd>c</kbd></button><button type="button" class="mi" data-more="agents">${esc($('agBtn').textContent)}</button><button type="button" class="mi" data-more="settings">Settings</button>${lay}`;
 }
 function moreAct(k){ $('mpanel').open=false; if(k==='chat') $('chatBtn').click(); else if(k==='agents') $('apanel').open=true; else if(k==='settings') $('spanel').open=true; else document.querySelector(`#layoutSeg [data-layout="${k}"]`)?.click(); }
-document.addEventListener('toggle',e=>{ if(e.target.id==='mpanel'&&e.target.open) renderMore(); },true);
+document.addEventListener('toggle',e=>{ if(e.target.id==='mpanel'&&e.target.open) renderMore(); if(e.target.id==='fpanel'&&e.target.open) mapAsk(); },true);
 document.addEventListener('toggle',e=>{ // toggle doesn't bubble: capture. Remember the knowledge fold; keep the panels inside the viewport; flush a deferred paint
   const d=e.target;
   if(d.id==='kn'&&BY.get(openId)?.status!=='review') store.set('knOpen',d.open);
@@ -2880,8 +2918,8 @@ function startP(){
 async function setPrio(id,p){
   const t=BY.get(id); if(!t) return toast('Priority: focus a card or open a ticket first.',{err:1});
   const card=$('drawer').hidden&&document.activeElement?.closest?.('[data-open]'), from=t.priority||null; if(from===p) return toast(`${id} is already ${p||'without a priority'}.`);
-  try{ await api('PATCH','/'+id,{priority:p}); await load(true); if(card) document.querySelector(`#board [data-open="${id}"]`)?.focus(); // keep the card focused so `p` can be chained
-    toast(`${id}: ${p?`${p}, ${PDEF[p]}`:'no priority'}`,{undo:()=>api('PATCH','/'+id,{priority:from}).then(()=>load(true)).catch(er=>toast(er.message,{err:1}))}); }
+  try{ written(await api('PATCH','/'+id,{priority:p})); if(card) document.querySelector(`#board [data-open="${id}"]`)?.focus(); // keep the card focused so `p` can be chained
+    toast(`${id}: ${p?`${p}, ${PDEF[p]}`:'no priority'}`,{undo:()=>api('PATCH','/'+id,{priority:from}).then(written).catch(er=>toast(er.message,{err:1}))}); }
   catch(er){ toast('Priority failed: '+er.message,{err:1}); }
 }
 let kbFocus=null;
@@ -2940,13 +2978,13 @@ async function verbKey(id,k){
   if(k==='e'){ openId=id; editForm(t); return; }
   if(k==='o'){ const m=meOwner(); if(!m) return toast(HUMAN.size>1?'Assign to me: pick who you are in Settings (I am) first.':'Assign to me: this board has no human owner (owners in unblockd.json).',{err:1});
     if(t.owner===m) return toast(`${id} is already ${m}'s.`); const from=t.owner||null;
-    try{ await api('PATCH','/'+id,{owner:m}); await load(true); back(); toast(`${id} assigned to ${m}`,{undo:()=>api('PATCH','/'+id,{owner:from}).then(()=>load(true)).catch(er=>toast(er.message,{err:1}))}); }
+    try{ written(await api('PATCH','/'+id,{owner:m})); back(); toast(`${id} assigned to ${m}`,{undo:()=>api('PATCH','/'+id,{owner:from}).then(written).catch(er=>toast(er.message,{err:1}))}); }
     catch(er){ toast('Assign failed: '+er.message,{err:1}); } return; }
   const to=SKEY[k]; if(to==='done'&&t.status==='review'){ await approveTicket(curBoard(),id); back(); return; } // review: done = Approve, like Needs you
   if(to===t.status) return toast(`${id} is already ${NAME[to]}.`);
   await moveTo(id,to); back();
 }
-const visibleCards=()=>[...document.querySelectorAll('#nextUp .nx, #board .card, #board .lrow')].filter(c=>c.offsetParent!==null);
+const visibleCards=()=>[...document.querySelectorAll('#nextUp .nx, #board .card, #board .lrow')].filter(c=>cwOf(c).offsetParent!==null);
 document.addEventListener('keydown',e=>{
   if(GATED) return; // UI-131: the sign-in screen takes no shortcuts
   if(e.key==='Escape'){
@@ -3299,8 +3337,8 @@ function renderPanel(){const t=BY.get(G.focus);if(!t)return setFocus(null);const
 async function addLink(aId,bId){ // A blocks B  =  B.blocked_by gains A
   const b=BY.get(bId);if(!b)return;
   if(b.blocked_by.includes(aId)){toast(`${aId} already blocks ${bId}.`);return;}
-  try{await api('PATCH','/'+bId,{blocked_by:[...b.blocked_by,aId]});await load(true);toast(`${aId} now blocks ${bId}.`);}
-  catch(er){toast(er.message,{err:1});}
+  try{written(await api('PATCH','/'+bId,{blocked_by:[...b.blocked_by,aId]},b.rev));toast(`${aId} now blocks ${bId}.`);}
+  catch(er){toast(er.message,{err:1});re409(er);}
 }
 // UI-8: add a link from the drawer in one pick. blk = the picked ticket blocks this one; blks = this one blocks the picked ticket.
 // The PATCH sends the rev of the ticket it changes (If-Match, like the edit form); a loop or a 409 shows the server's message and reloads.
@@ -3324,8 +3362,8 @@ function blockerKey(){ // b: the open ticket's (else the focused card's) Blocked
 }
 async function removeLink(aId,bId){
   const b=BY.get(bId);if(!b)return;
-  try{await api('PATCH','/'+bId,{blocked_by:b.blocked_by.filter(x=>x!==aId)});clearEdge();await load(true);toast(`${aId} no longer blocks ${bId}.`);}
-  catch(er){toast(er.message,{err:1});}
+  try{const n=await api('PATCH','/'+bId,{blocked_by:b.blocked_by.filter(x=>x!==aId)},b.rev);clearEdge();written(n);toast(`${aId} no longer blocks ${bId}.`);}
+  catch(er){toast(er.message,{err:1});re409(er);}
 }
 function startPinch(){const [a,b]=[...G.pts.values()],r=cv.getBoundingClientRect(),mx=(a.x+b.x)/2-r.left,my=(a.y+b.y)/2-r.top;
   G.ptr=null;G.link=null;cv.classList.remove('grabbing');G.pinch={d0:Math.hypot(a.x-b.x,a.y-b.y)||1,k0:G.k,wx:(mx-G.tx)/G.k,wy:(my-G.ty)/G.k};}
@@ -3389,7 +3427,7 @@ readColors();
 // everything its rule sends (graph()'s `rules`, from the config): a doc an earlier band already lists is a dashed "also here" row, never drawn twice.
 // Clicking a ticket shows what its agent gets (GET tickets/<id>/context?content=0: each doc's `sent`, against the budget). DOM + SVG on purpose:
 // rows are real buttons (keyboard, a11y, the <=700px list), tokens resolve in CSS.
-const DV0=()=>({data:null,f:null,hl:null,sel:null,ctx:{},busy:false,err:'',q:'',shut:null,opened:null}), DV=DV0();
+const DV0=()=>({data:null,tag:null,pre:null,preSug:null,p:null,gen:0,sug:null,sugFor:null,sugMore:false,sugErr:false,drawn:null,f:null,hl:null,sel:null,ctx:{},err:'',q:'',shut:null,opened:null}), DV=DV0();
 const DPROB=[['nodocs',['ticket without docs','tickets without docs'],g=>g.no_docs,'bad',"Open tickets whose agent would get no task-specific doc: only board-wide docs, or nothing, or broken references. Profile docs, ticket docs and attached files count.",'every open ticket has a doc'],
   ['broken',['broken reference','broken references'],g=>g.broken,'bad','A docs entry that is missing, outside the project, not text, or too big.','no broken references'],
   ['big',['doc too big to send','docs too big to send'],g=>dBig(g),'bad','Docs bigger than the context budget: agents get the path only, never the text. Split or shorten them.','nothing too big to send'],
@@ -3398,13 +3436,38 @@ const DPROB=[['nodocs',['ticket without docs','tickets without docs'],g=>g.no_do
   ['suggest',['ticket could get a doc','tickets could get a doc'],g=>dSugIds(g),'','Tickets without docs where a doc of this repo clearly names what they touch (the exact path, or it in a heading or a link). Click a ticket to see why and add it.']];
 const dSugIds=g=>Object.keys(g.suggest||{}).filter(id=>!g.suggest[id][0]?.weak); // tickets with a real suggestion (weak matches: only in the preview)
 const dBig=g=>g.docs.filter(d=>!d.builtin&&!d.image&&d.kind!=='skill'&&d.size>g.budget).map(d=>d.path); // a skill is never inlined, so never too big
-async function loadDocs(){
-  if(!DV.shut){DV.shut=new Set(store.get('docsShut.'+curBoard(),[]));DV.opened=new Set(store.get('docsOpen.'+curBoard(),[]));}
-  if(DV.busy)return;DV.busy=true;DV.err='';
-  try{DV.data=await jf(API+'/knowledge');DV.ctx={};if(DV.sel&&DV.sel.startsWith('t:'))dLoadCtx(DV.sel.slice(2));}
-  catch(e){DV.err=e.message||'Could not load';}
-  DV.busy=false;if(state.view==='docs')renderDocs();
-}
+// DV.drawn: the data the Docs view shows, also while it is hidden: drawn before it is opened, only its layout and lines are left for the click
+const docsPaint=()=>{ if(state.view==='docs') return renderDocs(); DV.drawn=null; idle(()=>{ if(state.view!=='docs'&&DV.data&&DV.drawn!==DV.data) renderDocs(); }); };
+// One reader for Docs (V = DV) and Map (MV). V.pre: a request sent before the view opened (viewAsk). With nothing to show yet the server may answer
+// from its memory (SNAP); whatever is on screen is then checked strictly. V.gen moved = a newer request or a write answered first: drop this one.
+async function readView(V,k,paint){ const g=BGEN, gen=V.gen; let pre=V.pre; V.pre=null;
+  for(;;){ let r=pre&&await track(pre).catch(()=>null); pre=null;
+    r=r?.ok?{j:JSON.parse(r.text),tag:r.tag,snap:r.snap}:await jr(API+'/'+k,'GET',null,!V.data?{[SNAP]:'1'}:V.tag?{'If-None-Match':V.tag}:undefined);
+    if(g!==BGEN) return HANG; if(gen!==V.gen) return;
+    if(!r.same){ V.data=r.j; V.tag=r.tag; V.err=''; paint(); }
+    if(!r.snap) return; } }
+// The suggestions (docs for tickets without any) take the server longest, so /knowledge comes without them (?suggest=0: `suggest` is null), Docs paints,
+// and ?suggest=only fills them in: sent together on a first visit (loadDocs, viewAsk: V.preSug), after the knowledge answer later on. DV.sug = their last answer {d, tag}; DV.sugFor = the knowledge answer the request under way belongs to.
+const dChecking=g=>g.suggest===null&&g.no_docs?.length>0&&!DV.sugErr; // not known yet: say so, never "none"
+const dSugFor=d=>Object.fromEntries(Object.entries(DV.sug.d).filter(([id])=>d.no_docs.includes(id)));
+function docsLand(){ const d=DV.data; DV.sugFor=null; DV.sugErr=false; DV.split=d.suggest===null; // false: an older server, which sent them along
+  if(DV.split&&DV.sug) d.suggest=dSugFor(d); // those on screen stay until the new answer
+  docsPaint(); }
+function docsSuggest(pre){ const d=DV.data, g=BGEN; // pre: the request sent along with /knowledge
+   if(!DV.split||!d.no_docs.length) return;
+  if(DV.sugFor===d){ DV.sugMore=true; return; } DV.sugFor=d; DV.sugMore=false;
+  (pre||jr(API+'/knowledge?suggest=only','GET',null,DV.sug?.tag?{'If-None-Match':DV.sug.tag}:undefined)).then(r=>{ if(g!==BGEN||DV.sugFor!==d) return false; // its knowledge answer was replaced
+      if(r.same&&d.suggest) return false; if(!r.same) DV.sug={d:r.j.suggest||{},tag:r.tag}; d.suggest=dSugFor(d); return true; },()=>DV.sugFor===d&&(DV.sugErr=true))
+    .then(paint=>{ if(DV.sugFor!==d) return; DV.sugFor=null;
+      if(paint){ const n=document.activeElement?.dataset?.n; docsPaint(); if(n&&state.view==='docs') document.querySelector(`#dStage [data-n="${CSS.escape(n)}"]`)?.focus({preventScroll:true}); }
+      if(DV.sugMore) docsSuggest(); }); }
+function loadDocs(){ // the newest request wins
+  docDue=false; const gen=++DV.gen, p=DV.p=(async()=>{ let sug=DV.preSug, used; DV.preSug=null; // used: the knowledge answer `sug` was filled into
+    try{ const k=readView(DV,'knowledge?suggest=0',()=>{ docsLand(); if(sug&&!used&&DV.split&&DV.data.no_docs.length){ used=DV.data; docsSuggest(sug); } });
+      if(!DV.data&&!sug){ sug=jr(API+'/knowledge?suggest=only'); sug.catch(()=>{}); }
+      await k; if(gen!==DV.gen) return; if(LOADED&&!docDue&&used!==DV.data) docsSuggest(); /* else the read that follows the tickets asks */ DV.ctx={};if(DV.sel&&DV.sel.startsWith('t:'))dLoadCtx(DV.sel.slice(2)); }
+    catch(e){ if(gen!==DV.gen) return; DV.err=e.message||'Could not load'; docsPaint(); }
+  })().finally(()=>{ if(DV.p===p) DV.p=null; }); return p; }
 const dBase=p=>p.split('/').pop(),dDir=p=>p.includes('/')?p.slice(0,p.lastIndexOf('/')+1):'';
 const dKind={board:'board',builtin:'built-in',tag:'by tag',profile:'profile',component:'from the Map',ticket:'ticket',file:'attached',linked:'linked only',skill:'skill'};
 const dK=x=>x.via==='tag'||x.via==='profile'?x.via+':'+x.from:x.via; // a read's / rule's band key
@@ -3558,23 +3621,24 @@ function dWeak(x,h){const c=n=>h?`<code>${esc(n)}</code>`:n, fo=x.why.every(w=>w
 // A doc bigger than the budget comes last, only when its mentions sit under a heading (too_big + outline + sections), with a cinnabar mark:
 // added whole it would send a path only, so its button is Pick sections = add the path, then open that doc's AI-14 fold (dSecOpen) in this
 // preview with the sections that name the ticket's files already ticked (dPick: why it was suggested); Send swaps the path for them.
-function dSugHtml(id){const xs=(DV.data?.suggest||{})[id];if(!xs)return '';const B=DV.data.budget, wk=xs[0].weak;
+function dSugHtml(id){const xs=(DV.data?.suggest||{})[id];if(!xs)return dChecking(DV.data)&&DV.data.no_docs.includes(id)?`<div class="dsug"><p>Checking which docs name what ${esc(id)} touches…</p></div>`:DV.sugErr&&DV.data?.no_docs?.includes(id)?`<div class="dsug"><p>Could not check which docs name what ${esc(id)} touches. Refresh to try again.</p></div>`:'';const B=DV.data.budget, wk=xs[0].weak;
   const card=x=>`<li class="dcard${x.too_big?' bad':''}${x.weak?' weak':''}"><div class="dch">${x.weak?`<span class="dsrc k-weak" title="${esc(dWeak(x))}">weak match</span>`:'<span class="dsrc k-sug" title="Not added yet: Add puts it in the ticket\'s Docs">suggested</span>'}<span class="pw">${dLink(x.path)}${x.too_big?`<span class="dsc out" title="${dTk(x.size)} tokens, more than the ${dTk(B)} budget: sent whole it would arrive as a path only. Pick some of its ${x.outline.length} sections instead.">too big: pick sections</span>`:''}</span><span class="z" title="${dCh(x.size)}">${dTk(x.size)}</span><button type="button" class="btn sm ghost" data-dadd="${esc(id)}" data-path="${esc(x.path)}"${x.too_big?' data-pick="1"':''}>${x.too_big?'Pick sections':'Add to '+esc(id)}</button></div><ul>${x.weak?`<li>${dWeak(x,1)}</li>`:x.why.map(w=>`<li>${dWhy(w)}</li>`).join('')}</ul></li>`;
   return `<div class="dsug">${wk?`<h4>Weak matches for ${esc(id)}</h4><p>No doc clearly names what ${esc(id)} touches. ${xs.length>1?'These come':'This comes'} closest: check before you add.</p>`:`<h4>Docs that name what ${esc(id)} touches</h4><p>Not sent yet. Add one and ${esc(id)}'s agent gets it with the ticket.</p>`}<ol>${xs.map(card).join('')}</ol></div>`;}
 async function dAddDoc(id,path,pick){
-  const old=[...(BY.get(id)?.docs||[])], k=id+'|'+path, x=((DV.data?.suggest||{})[id]||[]).find(s=>s.path===path);
-  try{await api('PATCH','/'+encodeURIComponent(id),{docs:[...old,path]});}catch(e){toast('Could not add the doc: '+e.message,{err:1});return;}
+  let t=BY.get(id); if(!t) try{t=await api('GET','/'+encodeURIComponent(id));}catch(e){return toast('Could not add the doc: '+e.message,{err:1});} // Docs may know a ticket the list has not brought yet; its docs are sent whole
+  const old=[...(t.docs||[])], k=id+'|'+path, x=((DV.data?.suggest||{})[id]||[]).find(s=>s.path===path);
+  let n; try{n=await api('PATCH','/'+encodeURIComponent(id),{docs:[...old,path]},t.rev);}catch(e){toast('Could not add the doc: '+e.message,{err:1});re409(e);return;}
   if(pick){dSecOpen.add(k); // the preview reloads with the doc as "Didn't fit" and its fold open, the sections that name the ticket's files ticked
     if(x?.sections?.length){dPick[k]=new Set(x.sections);dSugPick[k]={names:x.why.filter(w=>w.kind!=='folder').map(w=>w.name).join(', '),secs:[...x.sections]};}}
-  await load(true);loadDocs();
-  toast(pick?`Added ${path} to ${id}: check the ticked sections, then Send`:`Added ${path} to ${id}`,{undo:async()=>{try{delete dPick[k];delete dSugPick[k];dSecOpen.delete(k);await api('PATCH','/'+encodeURIComponent(id),{docs:old});await load(true);loadDocs();}catch(e){toast('Undo failed: '+e.message,{err:1});}}});}
+  written(n);loadDocs();
+  toast(pick?`Added ${path} to ${id}: check the ticked sections, then Send`:`Added ${path} to ${id}`,{undo:async()=>{try{delete dPick[k];delete dSugPick[k];dSecOpen.delete(k);await api('PATCH','/'+encodeURIComponent(id),{docs:old},n.rev).then(written);loadDocs();}catch(e){toast('Undo failed: '+e.message,{err:1});re409(e);}}});}
 async function dSecApply(k){
   const [id,f]=[k.slice(0,k.indexOf('|')),k.slice(k.indexOf('|')+1)], t=BY.get(id), c=DV.ctx[id]; if(!t||!c?.docs) return;
   const S=dSecState(id,f,c.docs), old=[...(t.docs||[])], keep=S.hs.filter(h=>h.on&&!h.cov).map(h=>f+'#'+h.a);
   const nw=[...old.filter(x=>x!==f&&!x.startsWith(f+'#')),...(keep.length?keep:S.whole?[]:[f])];
-  try{ await api('PATCH','/'+encodeURIComponent(id),{docs:nw}); delete dPick[k]; delete dSugPick[k]; await load(true); loadDocs();
-    toast(keep.length?`${id} now gets ${keep.length} section${keep.length>1?'s':''} of ${dBase(f)}`:`${id} no longer picks sections of ${dBase(f)}`,{undo:async()=>{try{await api('PATCH','/'+encodeURIComponent(id),{docs:old}); await load(true); loadDocs(); toast(`${id}'s docs restored`);}catch(e){toast('Undo failed: '+e.message,{err:1});}}});
-  }catch(e){ toast('Could not change the docs: '+e.message,{err:1}); }
+  try{ const n=await api('PATCH','/'+encodeURIComponent(id),{docs:nw},t.rev); delete dPick[k]; delete dSugPick[k]; written(n); loadDocs();
+    toast(keep.length?`${id} now gets ${keep.length} section${keep.length>1?'s':''} of ${dBase(f)}`:`${id} no longer picks sections of ${dBase(f)}`,{undo:async()=>{try{await api('PATCH','/'+encodeURIComponent(id),{docs:old},n.rev).then(written); loadDocs(); toast(`${id}'s docs restored`);}catch(e){toast('Undo failed: '+e.message,{err:1});re409(e);}}});
+  }catch(e){ toast('Could not change the docs: '+e.message,{err:1}); re409(e); }
 }
 document.addEventListener('change',e=>{const b=e.target; if(!b.dataset?.dsbox) return; const k=b.dataset.dsbox, c=DV.ctx[k.slice(0,k.indexOf('|'))];
   const S=dSecState(k.slice(0,k.indexOf('|')),k.slice(k.indexOf('|')+1),c?.docs||[]), s=new Set([...S.sel].filter(a=>S.hs.some(h=>h.a===a&&!h.cov)));
@@ -3583,7 +3647,7 @@ document.addEventListener('change',e=>{const b=e.target; if(!b.dataset?.dsbox) r
 async function dLoadCtx(id){
   if(DV.ctx[id])return;DV.ctx[id]={busy:1};
   try{DV.ctx[id]=await jf(API+'/tickets/'+encodeURIComponent(id)+'/context?content=0');}catch(e){DV.ctx[id]={err:e.message||'Could not load'};}
-  if(state.view==='docs'&&DV.sel==='t:'+id)renderDocs();
+  if(DV.sel==='t:'+id)docsPaint();
 }
 function dSelect(n){DV.sel=DV.sel===n?null:n;if(DV.sel&&DV.sel.startsWith('t:'))dLoadCtx(DV.sel.slice(2));renderDocs();
   document.querySelector(`#dStage [data-n="${CSS.escape(n)}"]`)?.focus({preventScroll:true});}
@@ -3599,7 +3663,8 @@ const dQm=()=>{const q=DV.q.trim().toLowerCase();return {q,tm:t=>!!q&&(t.id+' '+
 const dWarn=a=>a.filter(([n])=>n).map(([n,w,soft])=>`<span class="dwarn${soft?' soft':''}">${n} ${w}</span>`).join(''); // a collapsed header keeps the problems its rows had
 const dChev=(k,open,name,idle)=>`<button type="button" class="dchev" data-dshut="${esc(k)}"${idle?' data-didle="1"':''} aria-expanded="${open}" aria-label="${open?'Collapse':'Expand'} ${esc(name)}" title="${open?'Collapse':'Expand'}"><i class="chev" aria-hidden="true"></i></button>`;
 function renderDocs(){
-  const g=DV.data,P=$('dProb'),T_=$('dT'),D_=$('dD');
+  if(!DV.shut){DV.shut=new Set(store.get('docsShut.'+curBoard(),[]));DV.opened=new Set(store.get('docsOpen.'+curBoard(),[]));}
+  const g=DV.data,P=$('dProb'),T_=$('dT'),D_=$('dD'); DV.drawn=g;
   if(!g){P.innerHTML=D_.innerHTML='';$('dSvg').replaceChildren();
     T_.innerHTML=`<li class="dempty">${DV.err?`<span class="msg err">${esc(DV.err)}</span>`:ldHtml('Reading docs')}</li>`;return;}
   if(!Array.isArray(g.rules)||typeof g.budget!=='number'){ // a server started before this page's code (the page is served live, Python loads once): say so, never hang
@@ -3609,7 +3674,7 @@ function renderDocs(){
   const dn=DPROB.filter(p=>p[2](g).length),clear=DPROB.filter(p=>p[5]&&!p[2](g).length).map(p=>p[5]).join(', '); // UI-91: chips only for problems you have; the all-clear ones are one muted line
   if(DV.f&&!dn.some(p=>p[0]===DV.f))DV.f=null; // its problem is gone
   P.innerHTML=dn.map(([k,l,get,bad,tip])=>{const n=get(g).length;
-    return `<button type="button" class="${bad?'bad':''}" data-dprob="${k}" aria-pressed="${DV.f===k}" title="${esc(tip)}">${bad?'⚠ ':''}${n} ${l[n===1?0:1]}</button>`;}).join('')
+    return `<button type="button" class="${bad?'bad':''}" data-dprob="${k}" aria-pressed="${DV.f===k}" title="${esc(tip)}">${bad?'⚠ ':''}${n} ${l[n===1?0:1]}</button>`;}).join('')+(dChecking(g)?`<span class="dchk" role="status">Looking for docs to suggest…</span>`:DV.sugErr?`<span class="dchk" role="status">Could not check for docs to suggest. Refresh to try again.</span>`:'')
     +`<span class="dbud" title="${dCh(g.budget)} (context_budget in unblockd.json). Tokens are estimated as characters ÷ 4.">Context budget <b>${dTk(g.budget)} tokens</b> per ticket</span>`+(clear?`<span class="dok">✓ ${esc(clear[0].toUpperCase()+clear.slice(1))}</span>`:'');
   const hubs=new Set(g.hubs.map(h=>h.path)),bad=new Set(g.broken.map(b=>b.path)),nod=new Set(g.no_docs),B=g.budget,byP=new Map(g.docs.map(d=>[d.path,d]));
   const bands=dBands(g),tagRules=g.rules.filter(r=>r.via==='tag'),{q,tm,dm}=dQm();
@@ -3700,11 +3765,11 @@ $('dQ').addEventListener('input',e=>{DV.q=e.target.value;if(DV.data)renderDocs()
 // (minus the side panel when it is open: `mapCenter`, a margin transition).
 // Not a force layout on purpose: the same notes must always draw the same picture. Cards are real buttons over ONE <svg> of edges.
 function loadMap(){
-  return MV.p||(MV.p=(async()=>{MV.tried=true;MV.err='';const gen=MV.gen;
-    try{const r=await jf(API+'/architecture');if(gen===MV.gen)MV.data=r;}catch(e){MV.err=e.message||'Could not load';} // a write that finished meanwhile is newer than this answer
-    mapApply();
-  })().finally(()=>{MV.p=null;}));
-}
+  return MV.p||(MV.p=(async()=>{MV.tried=true;MV.old=archDue=false;MV.err='';
+    try{ await readView(MV,'architecture',mapApply); }catch(e){MV.err=e.message||'Could not load';mapApply();}
+  })().finally(()=>{MV.p=null;}));}
+const mapWanted=()=>state.view==='map'||!!CFG.architecture&&(state.comp!=='ALL'||state.group==='component'||$('fpanel').open); // who reads the components: the Map, or a board filtered or grouped by them (the drawer asks for itself)
+const mapAsk=()=>{ if(state.view!=='map'&&mapWanted()&&(MV.old||!MV.data&&!MV.tried)) MV.p?MV.p.then(mapAsk):loadMap(); };
 function mapApply(){ // MV.data changed (fetched, or the answer of a write): repaint everything that reads it
     const has=k=>MV.data?.components.some(c=>c.key===k);
     if(MV.foc&&!has(MV.foc))MV.foc=null;
@@ -3713,8 +3778,8 @@ function mapApply(){ // MV.data changed (fetched, or the answer of a write): rep
     const sig=JSON.stringify([MV.data?.ticket_map,COMPS().map(c=>[c.key,c.title])]);
     if(sig!==MV.sig){ // the board's Component filter / Group by / picker / drawer chips read it: repaint them, but never under an open menu
       MV.sig=sig; const again=()=>{renderBar();render();if(openId&&!editing&&!$('drawer').hidden&&BY.has(openId))showTicket(openId,true);};
-      if(state.view==='map'||!T.length) return; // the Map just rendered itself
-      if(menuBusy()){const was=paint;paint=()=>{paint=null;was?.();again();};} else again();
+      if(state.view==='map'||!T.length){ BDUE=true; boardLater(); return; } // the Map just rendered itself; the cards name components too
+      if($('fpanel').open) renderBar(); soon(again); // the open Filters panel gets its Component row at once
     }
 }
 const MW=184,MH=76,MGX=36,MGY=56,MPAD=20,DW=14; // card w/h, gaps, width of a dummy slot, padding
@@ -3999,7 +4064,7 @@ function mapNewPanel(keep){
 }
 async function archDo(method,path,body,at){ // one write; the payload repaints the Map. On failure: the message inline at `at`, or a toast
   MV.gen++;
-  try{const r=await jf(API+'/architecture/'+path,method,body);MV.data=r;MV.ui.err='';return r;}
+  try{const r=await jf(API+'/architecture/'+path,method,body);MV.gen++;MV.data=r;MV.tag=null;MV.ui.err='';return r;}
   catch(er){if(!at)toast(er.message,{err:1});else{MV.ui.err=er.message;MV.ui.errAt=at;if(MV.foc||MV.ui.mode==='new')mapPanel(true);}return null;}
 }
 function mapAfter(focusSel){ // repaint from MV.data, keep the focus where the user was working
@@ -4046,11 +4111,11 @@ async function archDeleteComp(){
   if(r){MV.ui=ui0();dropDrafts(`ae:${k}:`);dropDrafts(`ac:${k}:`);toast(`Deleted ${k}`);mapAfter(null);}
 }
 async function showComp(k){ // a component chip -> the Map, focused on it
-  await loadMap(); if(!COMPS().some(c=>c.key===k)) return toast(`No component ${k} on this board's map.`,{err:1});
+  { const p=loadMap(); if(!COMPS().some(c=>c.key===k)) await p; } if(!COMPS().some(c=>c.key===k)) return toast(`No component ${k} on this board's map.`,{err:1});
   MV.ui=ui0();MV.foc=k;MV.multi=MV.f=null;setView('map');openMapPanel();
 }
 async function showOnMap(id){ // ticket drawer -> Map, focused on its component(s)
-  await loadMap();const ks=MV.data?.ticket_map?.[id];
+  { const p=loadMap(); if(!MV.data?.ticket_map?.[id]) await p; } const ks=MV.data?.ticket_map?.[id]; // what is known already shows at once; the check follows
   if(!ks)return toast(`${id} is not on the map: it has no components and its touches match no component's paths.`,{err:1});
   MV.foc=ks.length===1?ks[0]:null;MV.multi=ks.length>1?{id,keys:ks}:null;MV.f=null;
   setView('map');if(MV.foc)openMapPanel();
@@ -4063,12 +4128,18 @@ function paintViews(v){const s=$('viewSeg'); // built once: the buttons stay, on
 	slidePill(s);}
 function viewTo(v){ // user-driven switch (toggle, g, d): cross-fade where the browser can. Callers that need the view NOW (focus, scroll) call setView.
 	if(v===state.view) return;
-	if(!document.startViewTransition||reduce.matches) return setView(v);
-	document.startViewTransition(()=>setView(v));
+	setView(v); if(reduce.matches) return; // the new view is painted in the next frame, already readable, and eases in (startViewTransition held that frame back ~45 ms to photograph the old one)
+	$({board:'board',graph:'graphWrap',docs:'docsWrap',map:'mapWrap',roadmap:'roadWrap'}[v]).animate([{opacity:.4},{opacity:1}],{duration:150,easing:'ease-out'});
 }
 function setView(v){if(v!=='graph')leaveIsolate();if(v!=='map'&&state.view==='map')mapClear();if(v!=='docs'&&state.view==='docs'&&!$('drawer').hidden&&!openId)closeDrawer();state.view=v;store.set('view',v);urlWrite();$('board').hidden=$('tabs').hidden=v!=='board';$('graphWrap').hidden=v!=='graph';$('docsWrap').hidden=v!=='docs';$('mapWrap').hidden=v!=='map';$('roadWrap').hidden=v!=='roadmap';$('bar').hidden=v==='docs'||v==='map'||v==='roadmap';$('depSeg').hidden=v!=='graph';$('layoutSeg').hidden=v!=='board';foldAllPaint();
-  paintViews(v);renderShow();if(v!=='graph')render();else{renderDigest();renderStore();renderRoute();renderNext();resize();syncGraph();}if(v==='docs'){renderDocs();loadDocs();}if(v==='map'){renderMap();loadMap();}}
-function render(){urlWrite();if([...SEL].some(id=>!BY.has(id))){[...SEL].forEach(id=>BY.has(id)||SEL.delete(id));renderBulk();}BV=showSet(T,state.showBoard);renderBoard();renderDigest();renderStore();renderRoute();renderNext();renderAgBtn();renderQn();tickAges();if(state.view==='graph')syncGraph();if(state.view==='roadmap')renderRoad();}
+  paintViews(v);renderShow();if(v!=='graph')render(true);else{renderDigest();renderStore();renderRoute();renderNext();resize();syncGraph();}if(v==='board'&&LOADED){gitHere();if(dgLate)loadDigest();}if(v==='docs'){DV.data&&DV.drawn===DV.data?markDocs():renderDocs();loadDocs();}if(v==='map'){renderMap();loadMap();}}
+// The board is rebuilt only when something it shows changed. A view switch alone (render(true)) shows the cards that are already there;
+// a change while another view is open is drawn when the browser is idle, so coming back is instant.
+let BDUE=true, BSIG='', BIDLE=0; const bSig=()=>JSON.stringify({...state,view:0,showGraph:0,dep:0,tab:TAB,sel:[...SEL]});
+const idle=(f,max)=>window.requestIdleCallback?requestIdleCallback(f,max&&{timeout:max}):setTimeout(f); // max: at the latest after this many ms
+function boardLater(){ if(!BDUE||BIDLE) return; BIDLE=1; idle(()=>{ BIDLE=0; if(!BDUE||state.view==='board') return;
+  const v=state.view, bv=BV; state.view='board'; try{ BV=showSet(T,state.showBoard); renderBoard(); }finally{ state.view=v; BV=bv; foldAllPaint(); } }); } // as the board would draw it: the Graph's own filters stay out
+function render(view){urlWrite();mapAsk();if([...SEL].some(id=>!BY.has(id))){[...SEL].forEach(id=>BY.has(id)||SEL.delete(id));renderBulk();}BV=showSet(T,state.showBoard);if(!view)BDUE=true;if(state.view!=='board')boardLater();else if(BDUE||BSIG!==bSig())renderBoard();renderDigest();renderStore();renderRoute();renderNext();renderAgBtn();renderQn();tickAges();if(state.view==='graph')syncGraph();if(state.view==='roadmap')renderRoad();}
 // ---------- Roadmap: the board's milestones (unblockd.json, in order) as progress rows; a row expands to its tickets (chips) and exit criteria ----------
 const RMS=[['done','done'],['review','in review'],['doing','in progress'],['ready','not started'],['waiting','waiting on a person'],['blocked','blocked']]; // bar order = legend order
 const RMC=[['ready','ready'],['doing','in progress'],['review','in review'],['waiting','waiting on a person'],['blocked','blocked']];
@@ -4115,8 +4186,11 @@ const curBoard=()=>BOARD||LIVE()[0]?.id||'';
 const bState=b=>BOARDS.find(x=>x.id===b)?.state||'active';
 const LIVE=()=>BOARDS.filter(b=>b.state!=='deleting'); // every list but the overview's Deleted section
 const ARO=new Set(['ticket.edit','board.config','ticket.delete']); // what an archived board refuses
-async function loadBoards(){ // the board menu and the overview read BOARDS; a failed list keeps the last one (BERR says why)
-  try{BOARDS=await jf('/api/boards'); BERR='';}catch(er){ BERR=er.message; }
+let bSeq=0, bDone=0, BSURE=null; // BSURE: the strict answer that follows a snapshot of the list
+async function loadBoards(snap){ // the board menu and the overview read BOARDS; a failed list keeps the last one (BERR says why)
+  const seq=++bSeq; let r;
+  try{ r=await jr('/api/boards','GET',null,snap?{[SNAP]:'1'}:undefined); if(seq>=bDone){ bDone=seq; BOARDS=r.j; BERR=''; } }catch(er){ if(seq>=bDone) BERR=er.message; }
+  if(r?.snap) BSURE=loadBoards().then(applyCan); // the kept list may miss an archive or restore made elsewhere
   BLOADED=true;
   return paintBoards();
 }
@@ -4129,7 +4203,7 @@ let BRETRY=false;
 async function retryBoard(id){
   const root=OV?$('ovGrid'):$('bbody');
   if(BRETRY) return; BRETRY=true; const btn=root.querySelector(`[data-bretry="${CSS.escape(id)}"]`); if(btn){btn.disabled=true;btn.textContent='Checking…';}
-  try{ BOARDS=await jf('/api/boards'); BERR=''; paintBoards(); const b=BOARDS.find(x=>x.id===id);
+  try{ const l=await jf('/api/boards'); bDone=++bSeq; BOARDS=l; BERR=''; paintBoards(); const b=BOARDS.find(x=>x.id===id);
     toast(!b?`${id} is no longer listed`:b.error?`Still can’t open ${b.title}. What to do is ${OV?'on its card':'in the board menu'}.`:`${b.title} opens now`,b?.error?{err:1}:{});
     (root.querySelector(`[data-bretry="${CSS.escape(id)}"]`)||root.querySelector(`[data-bd="${CSS.escape(id)}"]`)||root.querySelector('[data-bd]'))?.focus();
   }catch(er){ toast(`Could not check the boards: ${er.message}`,{err:1}); if(btn){btn.disabled=false;btn.textContent='Retry';} }
@@ -4189,26 +4263,32 @@ async function submitBoard(){
 // from localStorage (urlRead finds no params in the new URL), old requests never land (BGEN), and history gets a ?board= entry so Back
 // returns to the previous board (popstate). A failed meta falls back to the old full navigation.
 let SWTOK=0, SWTO=null; const QT0=$('q').title; // SWTO = the board a pending switch is going to (null: none pending)
+// The view a page or a switch is about to open is known before the board's settings are: Docs and Map ask for their data right away, with the tickets
+function viewAsk(b,api){ const u=new URLSearchParams(location.search), v=(u.get('board')||BOARD0)===b&&VPAR.some(k=>u.has(k))?u.get('view'):store.get('view','board'), e=KEPT.get(b);
+  const docs=v==='docs'&&!e?.docs, k=docs?ask(api+'/knowledge?suggest=0',true):null, sug=docs?ask(api+'/knowledge?suggest=only').then(r=>{ if(!r.ok) throw r; return {j:JSON.parse(r.text),tag:r.tag}; }):null; sug?.catch(()=>{});
+  return {docs:k, sug, map:v==='map'&&!e?.map?ask(api+'/architecture',true):null}; }
 async function switchBoard(v,push=true){
-  const my=++SWTOK, api=v?`/api/b/${v}`:'/api'; let m; SWTO=v;
-  try{ const r=await fetch(api+'/meta',{cache:'no-store'}); if(!r.ok) throw 0; m=await r.json(); }catch{ if(my===SWTOK) location.href='?board='+encodeURIComponent(v); return; }
+  const my=++SWTOK, api=v?`/api/b/${v}`:'/api', mp=track(ask(api+'/meta')), tp=askTickets(api), va=viewAsk(v,api); let m; SWTO=v; // all at once
+  try{ const r=await mp; if(!r.ok) throw 0; m=JSON.parse(r.text); }catch{ if(my===SWTOK) location.href='?board='+encodeURIComponent(v); return; }
   if(my!==SWTOK) return; // a later switch (or a popstate back to this board) won
   SWTO=null;
   const was=BOARDS.find(b=>b.id===curBoard()); if(was&&LOADED){ was.open=T.filter(t=>t.status!=='done').length; was.ready=T.filter(t=>t.effective_status==='todo').length; } // the menu's counts for the board we leave, without /api/boards
+  const old=curBoard(), of=V=>V.data&&{data:V.data,tag:V.tag,...(V===DV&&{sug:DV.sug,split:DV.split})}; KEPT.delete(old); KEPT.set(old,{docs:of(DV),map:of(MV)}); if(KEPT.size>5) KEPT.delete(KEPT.keys().next().value);
   // close every layer first, while their state still describes the old board
   closeMenus(); cmdClose(true); toggleKb(false); endP(); closeDoc(); hideAc(); closeNeeds(true); if(G.isolate) endIsolate(); if(MV.foc||MV.pan||MV.multi) mapClear(true); closeDrawer();
-  BGEN++; nTok++; gTok++; apTok++; BUSY.n=0; clearTimeout(BUSY.t); $('topbar').hidden=true;
+  BGEN++; lDone=0; nTok++; gTok++; apTok++; BUSY.n=0; clearTimeout(BUSY.t); $('topbar').hidden=true;
   BOARD=v; API=api; setBoard(v);
   if(push) history.pushState(null,'','?board='+encodeURIComponent(v)); // no view params: like the reload, the remembered choices apply
   // per-board state, as a fresh page has it
   CFG=CFG0(); Object.assign(state,state0()); for(const k of Object.keys(MV)) delete MV[k]; Object.assign(MV,MV0()); for(const k of Object.keys(DV)) delete DV[k]; Object.assign(DV,DV0());
-  T=[]; BY=new Map(); raw=''; etag=null; LOADED=false; LERR=''; paint=null; DATA=false; live=false; DROP=null; authShown=false; authMsg='';
+  Object.assign(DV,KEPT.get(v)?.docs,{pre:va.docs,preSug:va.sug}); Object.assign(MV,KEPT.get(v)?.map,{pre:va.map}); // painted when opened, then checked
+  T=[]; BY=new Map(); raw=''; etag=null; LOADED=false; LERR=''; BDUE=true; paint=null; DATA=false; live=false; DROP=null; authShown=false; authMsg='';
   openId=null; editing=false; lastFocus=null; SPLIT=null; SPLITD={text:'',seq:false}; armedDelete=false; kbFocus=null; dragId=null; LPROPS=''; qaBusy=false; NEXTN=0;
   SEL.clear(); flash.clear(); ACTS.clear(); dSecOpen.clear(); for(const o of [KNOW,dPick,RQ,RMX,RMD,DRAFTS]) for(const k of Object.keys(o)) delete o[k];
   DG=null; dgOpen=false; dgMore.clear(); dgHtml=''; dgSince=dgQ=dgSeen=null; dgPicked=false; dgTok++;
   archSig=null; docSig=null; archDue=false; docDue=false; // UI-73: the Map / Docs fetch is due again on the first load, as on a fresh page
   NEEDS=[]; nLoaded=false; nErr=''; NX=null; npSig=''; npShown=false; nEtag=null; lastNFocus=null; NMARK='';
-  GIT=null; gEtag=null; gHtml=null; renderGit(); rHtml=null;
+  GIT=null; gEtag=null; gAt=0; gHtml=null; renderGit(); rHtml=null;
   Object.assign(AP,{ev:null,err:'',tl:null,draft:null,terr:'',more:false,pf:null});
   Object.assign(G,{nodes:new Map(),edges:[],ments:[],down:{},k:1,tx:0,ty:0,alpha:0,key:'',lkey:'',hover:null,focus:null,isolate:null,saved:null,restore:false,ptr:null,sized:false,fitted:false,lanes:[],preds:new Map(),critG:null,critF:null,selEdge:null,link:null,pts:new Map(),pinch:null,anims:[],last:0,fitSettle:false});
   CH.busy=false; CH.others.clear(); chatLoad(); renderChat();
@@ -4217,7 +4297,7 @@ async function switchBoard(v,push=true){
   // the page-load sequence (below), minus /api/boards
   paintBoards(); applyCan(); loadNeeds(); STOR=m.storage||null; sHtml=null; applyConfig(m.config);
   urlRead(); readColors(); renderBar(); setView(state.view);
-  load(true).then(loadDigest);
+  loadDigest(); load(true,tp);
 }
 addEventListener('popstate',()=>{ // Back / Forward between boards switched in the page, and to or from the overview; a hash-only entry of the same board is left alone
   if(GATED) return;
@@ -4260,22 +4340,26 @@ async function startApp(after){ // after: straight from the sign-in or new-passw
   if(ME.users_on&&!ME.user) return gate('signin');
   if(ME.must_change) return gate('change');
   ungate(); paintAcct(); applyCan();
-  const u=new URLSearchParams(location.search), K=['view','q','pillar','owner','me','agent','parent','comp','milestone','priority','show','group','layout','dep'];
+  const u=new URLSearchParams(location.search);
   if(u.has('board')) return bootBoard();
-  await loadBoards();
-  if(!u.has('boards')&&(K.some(k=>u.has(k))||location.hash.length>1)){ // an old link with view params or #ID: the remembered (else the first) board, as before
+  await loadBoards(true); if(LIVE().length<2||BOARD&&!LIVE().some(b=>b.id===BOARD)) await BSURE; // where to go is not decided on an old list
+  if(!u.has('boards')&&(VPAR.some(k=>u.has(k))||location.hash.length>1)){ // an old link with view params or #ID: the remembered (else the first) board, as before
     if(BOARD&&!LIVE().some(b=>b.id===BOARD)){ BOARD=''; API='/api'; } if(!BOARD&&LIVE()[0]) BOARD=LIVE()[0].id; // API '/api' = the first board too
     if(BOARD){ history.replaceState(null,'','?'+new URLSearchParams([['board',BOARD],...u])+location.hash); chatLoad(); } // every board page names its board: a reload stays on it (urlWrite drops default view params)
     return bootBoard(true); }
   if(u.has('boards')||after||LIVE().length!==1){ OV0=!u.has('boards'); showOverview(false); return; }
   bootBoard(true); // one board: straight in, as before
 }
+function readyText(){ // while the first answers are on their way: one hidden card makes the browser load the fonts the first draw needs (25 ms here, 40 less there)
+  const d=document.createElement('div'); d.style.cssText='position:absolute;visibility:hidden'; d.setAttribute('aria-hidden','true');
+  d.innerHTML='<div class="card"><span class="tid">AB-12</span><span class="ttl">Quick brown fox <code>jumps</code></span><span class="meta">over 3</span></div><h2>Lazy</h2><h3 class="lane">dog ▸</h3>'; document.body.append(d); d.offsetHeight; d.remove(); }
 function bootBoard(haveBoards){ // the page-load sequence of one board (BOARD / API)
   BOOTED=true; applyCan();
-  (haveBoards?Promise.resolve(paintBoards()):loadBoards()).then(()=>{ applyCan(); paintBoards(); loadNeeds(); });
-  fetch(API+'/meta',{cache:'no-store'}).then(r=>{if(r.status===404&&BOARD&&!location.search.includes('board=')){try{localStorage.removeItem('unblockd.board')}catch{} location.search='';}return r.json();}).then(m=>{STOR=m.storage||null;applyConfig(m.config);}).catch(()=>applyConfig()).finally(()=>{
+  const mp=track(ask(API+'/meta')), tp=askTickets(API), va=viewAsk(BOARD,API), g=BGEN; DV.pre=va.docs; DV.preSug=va.sug; MV.pre=va.map; setTimeout(readyText); if(curBoard()) loadNeeds(); // all at once: nothing waits for the list of boards
+  (haveBoards?Promise.resolve(paintBoards()):loadBoards(true)).then(()=>{ applyCan(); paintBoards(); if(!nTok) loadNeeds(); });
+  mp.then(x=>{ if(g!==BGEN) return HANG; if(x.status===404&&BOARD&&!location.search.includes('board=')){try{localStorage.removeItem('unblockd.board')}catch{} location.search='';} const m=JSON.parse(x.text);STOR=m.storage||null;applyConfig(m.config); }).catch(()=>applyConfig()).then(()=>{
     urlRead(); readColors(); renderBar(); setView(state.view);
-    load(true).then(loadDigest).then(()=>{const h=location.hash.slice(1);if(h&&BY.has(h))showTicket(h);});
+    loadDigest(); load(true,tp).then(()=>{const h=location.hash.slice(1);if(h&&BY.has(h))showTicket(h);});
   });
   if(store.get('chatOpen',false)&&can('chat')) openChat();
 }
@@ -4387,7 +4471,7 @@ $('drawer').addEventListener('click',e=>{ const b=e.target.closest('[data-bgo]')
 document.addEventListener('toggle',e=>{ if(OVDUE&&e.target.matches?.('#ovGrid .ovf')&&!e.target.open) renderOverview(); },true); // the poll that waited for the ⋯ menu
 $('logo').addEventListener('click',e=>{ if(e.button||e.ctrlKey||e.metaKey||e.shiftKey) return; e.preventDefault(); if(!GATED&&!OV) showOverview(); }); // a real link: a middle click opens the overview in a new tab
 // The sign-in, new-password and "users unavailable" screens: they cover the app (body.gated) and run before any board loads
-function gate(kind,msg){
+function gate(kind,msg){ KEPT.clear();
   if(GATED&&$('gate').dataset.kind===kind) return; GATED=true; document.body.classList.add('gated'); closeMenus(); if(!$('drawer').hidden) closeDrawer();
   const g=$('gate'); g.dataset.kind=kind; g.hidden=false;
   const logo='<div class="logo"><i class="mark" aria-hidden="true"></i>unblockd</div>';
@@ -4779,7 +4863,7 @@ async function attachFiles(files){
     try{const j=await jf(`${API}/tickets/${encodeURIComponent(id)}/files`,'POST',{name:f.name.replace(/[^A-Za-z0-9._-]/g,'_'),content:await f.text()});toast(`Attached ${j.name}`);}
     catch(e){toast(`Attach failed: ${e.message}`,{err:1});}
   }
-  await load(true);loadKnowledge(id);
+  loadKnowledge(id);await load(true);
 }
 document.addEventListener('click',async e=>{
   const g=s=>e.target.closest(s);let b;
@@ -4791,7 +4875,7 @@ document.addEventListener('click',async e=>{
   if(g('[data-docdiscard]')&&DOCE){const k=docKey(DOCE);delete DRAFTS[k];delete DOCB[k];docEdit(DOCE.path||null);return;}
   if(g('[data-attach]')){$('kfile').click();return;}
   if(b=g('[data-detach]')){const id=openId;try{await jf(`${API}/tickets/${encodeURIComponent(id)}/files/${encodeURIComponent(b.dataset.detach)}`,'DELETE');toast(`Removed ${b.dataset.detach}`);}catch(er){toast('Remove failed: '+er.message,{err:1});}
-    await load(true);loadKnowledge(id);return;}
+    loadKnowledge(id);await load(true);return;}
 },true);
 document.addEventListener('change',e=>{if(e.target.id==='kfile'){attachFiles([...e.target.files]);e.target.value='';}});
 $('drawer').addEventListener('dragover',e=>{if(openId&&!editing&&e.dataTransfer?.types?.includes('Files')){e.preventDefault();$('drawer').classList.add('dropping');}});
@@ -4801,7 +4885,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('docv').hidden){
 const pollOn=()=>BOOTED&&!OV&&!GATED&&document.visibilityState==='visible'; // UI-131: no board polls under the overview or the sign-in screen
 setInterval(()=>{ if(pollOn()) load(false); },4000);
 document.addEventListener('visibilitychange',()=>{ if(pollOn()){ load(false); loadNeeds(); } else if(OV&&!GATED&&document.visibilityState==='visible') loadBoards(); }); // back on the tab: fresh at once, not up to 4 s later
-setInterval(()=>{ if(pollOn()){ loadNeeds(); loadGit(); } },15000); // other boards' questions: no tickets poll covers them // picks up edits made through the MCP
+setInterval(()=>{ if(pollOn()){ loadNeeds(); gitHere(); } },15000); // other boards' questions: no tickets poll covers them // picks up edits made through the MCP
 })();
 </script>
 </body>

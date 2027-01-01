@@ -412,14 +412,17 @@ class KnowledgeTest(unittest.TestCase):
 		"""graph()'s suggestions, and how many .md / .txt files it opened to make them."""
 		import io
 		from unittest import mock
-		n, real = [0], io.open
+		n = [0]
 
-		def counted(f, *a, **k):
-			if str(f).endswith((".md", ".txt")):
-				n[0] += 1
-			return real(f, *a, **k)
+		def counted(real):
+			def f(p, *a, **k):
+				got = real(p, *a, **k)
+				if str(p).endswith((".md", ".txt")):  # after the call: a missing doc (nope.md) was not opened
+					n[0] += 1
+				return got
+			return f
 
-		with mock.patch.object(io, "open", counted):
+		with mock.patch.object(io, "open", counted(io.open)), mock.patch.object(os, "open", counted(os.open)):
 			sug = kn.graph(self.s)["suggest"]
 		return sug, n[0]
 
@@ -453,7 +456,7 @@ class KnowledgeTest(unittest.TestCase):
 		names = [("path", "src/store.py"), ("folder", "src/"), ("file", "store.py"), ("path", "Dockerfile"), ("path", "docs/a b.md"),
 		         ("folder", "static/"), ("path", "static/index.html")]
 		want = kn._mentions(text, "docs/T.md", names, {})
-		self.assertEqual(kn._mentions_kept(kn._index(text, "docs/T.md"), self.repo, "docs/T.md", names, {}), want)
+		self.assertEqual(kn._mentions_kept(kn._index(text, "docs/T.md"), names), want)
 		self.assertGreater(len(want), 8)
 
 	def test_a_docs_entry_can_name_a_section(self):

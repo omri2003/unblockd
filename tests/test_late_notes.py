@@ -34,12 +34,7 @@ class LateNotesTest(unittest.TestCase):
 		self.tmp.cleanup()
 
 	def needs(self):
-		from unblockd import web
-		old, web.BOARDS = web.BOARDS, Boards(dirs=[str(self.dir)])
-		try:
-			return {i["id"]: i for g in web._needs() for i in g["items"]}
-		finally:
-			web.BOARDS = old
+		return {i["id"]: i for g in Boards(dirs=[str(self.dir)]).needs() for i in g["items"]}
 
 	def test_complete_release_and_ask_return_notes_the_worker_never_read(self):
 		s = self.s

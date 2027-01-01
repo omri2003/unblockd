@@ -64,6 +64,15 @@ class _Docs:
 		self.assertEqual(pre["docs"][0]["sent"], "full")
 		self.assertEqual(kn.repo_files(self.s)["files"], ["docs/api.md", "docs/other.md"])
 
+	def test_docs_view_asks_for_attachments_only_where_there_are_some(self):
+		"""One query per ticket made it ~300 ms on a 500-ticket database board (CORE-173)."""
+		ids = [self.s.create({"title": f"t{i}"}, prefix="PAY")["id"] for i in range(5)]
+		kn.attach(self.s, ids[2], "log.txt", "hello\n")
+		with mock.patch.object(kn, "list_files", wraps=kn.list_files) as asked:
+			g = kn.graph(self.s)
+		self.assertEqual([c.args[1] for c in asked.call_args_list], [ids[2]])
+		self.assertEqual([(d["path"], d["size"]) for d in g["docs"] if d["kind"] == "file"], [(f"tickets/files/{ids[2]}/log.txt", 6)])
+
 	def test_the_map_lives_in_the_database(self):
 		kn.add_component(self.s, "web", "Web", "Serves the board.", paths=["unblockd/web.py"])
 		kn.add_component(self.s, "store", "Store")

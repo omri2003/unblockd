@@ -51,7 +51,7 @@ POST   tickets/<id>/reject               {"by"?, "reason"}  review -> todo with 
 POST   tickets/<id>/complete             {"agent", "summary", "files"?: [paths], "refs"?: [PR/commit/URL], "handoff"?: text, "principal"?, "followup"?: {title, done_when?, blocked_by?, body?, priority?, touches?}, "closes"?: [ids], "touched"?: [paths], "usage"?: {input, output, cache_read?, cache_write?, model?, source, from?, to?}, "tests"?: ["cmd -> last line"], "images"?: [paths], "not_verified"?: [...], "worked_minutes"?: int, "evidence"?: [{"before"?, "after", "caption"}] (images on the ticket, AI-72)}  also stored as the ticket's `result`; followup = the rest as a new ticket; closes = other tickets this work finished (done under it, all or nothing); touched = paths really edited (warns on ones outside touches, CORE-47)
 POST   tickets/<id>/split                {"titles": [...], "sequential"?, "by"?}  too big: make children, the parent waits on them -> {"parent", "children"}
 GET    tickets/<id>/context              docs + attached files to read before working it (?content=0: each doc's `sent` without its text; a sent doc over a third of the budget also gets `outline` + `outline_chars`; when a doc did not fit, `fits_budget` = the smallest budget that sends all)
-GET    knowledge                         who reads what: tickets, docs, ticket->doc (with the tag / profile it came from) and doc->doc edges, the rules that send docs, plus no_docs / broken / hubs / orphans
+GET    knowledge[?suggest=0|only]        who reads what: tickets, docs, ticket->doc (with the tag / profile it came from) and doc->doc edges, the rules that send docs, plus no_docs / broken / hubs / orphans
 GET    files                             project file paths (no .git / node_modules / tickets/, capped at 3000): what the form suggests for docs and touches
 GET    tools                             worker tool sets: {all, default, base, colors, profiles: [{name, tools, tools_off, color, effective}]}
 PUT    tools                             {"base": [...], "profiles": {name: {"tools", "tools_off", "color"?}}, "by"?}  save them (and badge colours) to unblockd.json -> the same
@@ -109,6 +109,10 @@ must_change = 403 {code: must_change} (only GET /api/me, PUT /api/me/password, D
 unreadable = 503 {code: users_unavailable}. A write with the session cookie needs Origin = this server or Sec-Fetch-Site: same-origin.
 
 Writes (POST/PATCH/PUT) must send Content-Type: application/json (else 415); an Origin header, when present, must be this server (else 403).
+Snapshots (the UI only): GET /api/boards, /api/needs and per board knowledge (each ?suggest= apart) and architecture with the
+request header X-Unblockd-Snapshot: 1 may be answered with the last strict answer, marked by the same response header, without
+reading any file; no such response header = a normal, strict answer (always so with sign-in on). The client follows a snapshot
+with a normal request.
 GET    /healthz                          (no /api, never needs auth) {"status": "ok", "version"}: container health / k8s probes
 Auth: none by default (binds to 127.0.0.1; a non-loopback HOST without a token or sign-in refuses to start unless UNBLOCKD_ALLOW_OPEN=1). With UNBLOCKD_TOKEN set
 and sign-in off, /api/* needs `Authorization: Bearer <token>` or the `unblockd_token` cookie, which any page visited with `?token=<token>` sets.
@@ -116,10 +120,18 @@ A shared secret, not per-user identity: with sign-in on, UNBLOCKD_TOKEN and ?tok
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import hmac
 import json
 import os
+import re
+import sys
+import threading
+import time
+from collections import OrderedDict
+from datetime import date, datetime, timedelta
+from datetime import time as dtime
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -161,6 +173,7 @@ def _num(q: dict, key: str, default: int) -> int:
 # too); what an idle poll still costs is the board read (files: the stat pass; databases: the version query).
 _BODY: dict[str, tuple] = {}  # board key -> (board signature, body bytes, ETag)
 _NEEDS: dict = {}  # (requested board (None = every board), boards the person may see (None = all)) -> (key, body, ETag); entries replaced whole
+_ROWS: dict = {}  # (board id, store key) -> (key part, what /api/boards and /api/needs say about that board, see _row)
 _BOARDS: dict = {}  # (the person's {board: role} as a tuple (None = sign-in off), plain) -> (key, body, ETag) of GET /api/boards
 CACHE_MAX = 256
 TICKET_FILTERS = ("status", "pillar", "owner", "priority", "q", "tag", "agent", "parent", "milestone", "ids")  # ids=A-1,B-2 (API-23)
@@ -236,7 +249,7 @@ def _etag(data: bytes) -> str:
 
 
 def _tickets_body(store) -> tuple[bytes, str]:
-	"""GET tickets with no filter = store.list(), serialized once per board change."""
+	"""GET tickets with no filter = store.list(), serialized once per board change: (body, ETag)."""
 	sig, board = store.board_sig()
 	hit = _BODY.get(store._key)
 	if sig is not None and hit and hit[0] == sig:
@@ -257,100 +270,125 @@ def _keep(cache: dict, k, v) -> None:
 
 
 def _inputs(bid: str, s) -> tuple:
-	"""What a board's Needs-you items are made from: (key part, PR cache). Key part None = unreadable now (no reuse)."""
-	sig, _ = s.board_sig()
+	"""What a board's Needs-you items are made from: (key part, PR cache, the board). Key part None = unreadable now (no reuse)."""
+	sig, board = s.board_sig()
 	prs = s.backend.get_doc("prs")
-	return (None if sig is None else (bid, sig, s.backend.events_after(None)[1], prs)), prs
+	return (None if sig is None else (bid, sig, s.backend.events_after(None)[1], prs)), prs, board
 
 
-def _needs_body(board: str | None = None, allowed: frozenset | None = None) -> tuple[bytes, str]:
+def _read_boards(items: list, L: dict) -> list[tuple]:
+	"""[(id, location)] -> [(key part, _claims_until, _row's dict or the TicketError the board raised, _where)], in the given order; the key
+	part of a board that can't be opened is the error. Boards.over() reads folder boards side by side on slow storage."""
+	def one(bid, p):
+		try:
+			s = BOARDS._open(bid, p, L)
+			part, prs, board = _inputs(bid, s)
+		except st.TicketError as e:
+			return e, float("inf"), e, None
+		try:
+			row = _row(bid, s, part, prs, board, bid in L["archived"])
+		except st.TicketError as e:
+			row = e
+		return part, _claims_until(s, board), row, _where(s)
+	at = dict(items)
+	return BOARDS.over(lambda bid: one(bid, at[bid]), at)
+
+
+def _row(bid: str, s, part, prs, board: dict, archived: bool = False) -> dict:
+	"""What the two lists say about one board, made again only when that board's own key part changed: {title, tickets, open,
+	ready, items, gated}. items / gated as Boards.needs; an archived board is read-only: nothing on it can be answered."""
+	k, part = (bid, s._key), part and (*part, archived)
+	hit = _ROWS.get(k)
+	if part is not None and hit and hit[0] == part:
+		return hit[1]
+	s._board = lambda raw=None: board  # this Store lives for this request: needs() and gated() use the board just read (the one `part` names)
+	row = {"title": s.config["title"], "tickets": len(board), "open": sum(t["status"] != "done" for t in board.values()),
+	       "ready": sum(t["effective_status"] == "todo" for t in board.values()),
+	       "items": [] if archived else s.needs(prs), "gated": None if archived else s.gated()}  # gated: ready tickets nobody marked go yet (CORE-90)
+	if part is not None:
+		_keep(_ROWS, k, (part, row))
+	return row
+
+
+def _needs_body(L: dict, board: str | None = None, allowed: frozenset | None = None) -> tuple:
 	"""/api/needs, serialized again only when its inputs changed: per board the board signature, the activity log's cursor
 	(failing(); files: activity.jsonl's size, databases: the event counter) and the PR cache (github). Any connector. A board
 	whose signature can't be read (a racing writer) means no reuse. `board` = that board only (API-18; unknown = NotFound),
 	None = every board; each request kind has its own entry, so one board's body never answers another's request.
 	allowed = the boards the signed-in person may see (None = every board: sign-in off, or a server admin): part of the cache
-	key, so one person's body never answers another's."""
-	L = BOARDS.listing()
-	boards, key, every = [], [], L["boards"]
+	key, so one person's body never answers another's. L = BOARDS.listing(). -> (body, ETag, _claims_until, _where of the
+	one board)."""
+	if board is not None and board not in L["boards"]:
+		L = BOARDS.listing(fresh=True)  # the folder scan may be a few seconds old (DISCOVER_REUSE_S): look again before "no board"
+	key, every = [], L["boards"]
 	if allowed is not None:
 		every = {k: v for k, v in every.items() if k in allowed}
 	if board is not None:
 		if board not in every:
 			raise st.NotFound(access.NO_BOARD if allowed is not None else f"no board {board!r}. Boards: {', '.join(every)}")
 		every = {board: every[board]}
-	for bid, path in every.items():
-		if bid in L["archived"]:  # read-only: nothing on it can be answered
-			key.append((bid, "archived"))
-			continue
-		try:
-			s = BOARDS.open(path)
-			part, prs = _inputs(bid, s)
-			key.append(part)
-		except st.TicketError:
-			key.append((bid, "broken"))
-			continue
-		boards.append((bid, s, prs))
+	key += [(bid, "archived") for bid in every if bid in L["archived"]]  # read-only: nothing on it can be answered
+	live = [(bid, p) for bid, p in every.items() if bid not in L["archived"]]
+	read = _read_boards(live, L)
+	until, where = min((r[1] for r in read), default=float("inf")), read[0][3] if board and read else None
+	key += [(bid, "broken") if isinstance(part, st.TicketError) else part for (bid, _), (part, *_) in zip(live, read)]
 	key = None if None in key else tuple(key)
 	hit = _NEEDS.get((board, allowed))
 	if key is not None and hit and hit[0] == key:
-		return hit[1], hit[2]
-	data = json.dumps(_needs(boards), ensure_ascii=False).encode()
+		return hit[1], hit[2], until, where
+	out = [(bid, r) for (bid, _), (_, _, r, _) in zip(live, read) if not isinstance(r, st.TicketError)]
+	data = json.dumps([_needs_item(bid, r) for bid, r in out if r["items"] or r["gated"]], ensure_ascii=False).encode()
 	etag = _etag(data)
 	_keep(_NEEDS, (board, allowed), (key, data, etag))  # key None = never matches; the ETag stored WITH its data
-	return data, etag
+	return data, etag, until, where
 
 
-def _boards_body(actor: access.Actor | None = None) -> tuple[bytes, str]:
+def _needs_item(bid: str, r: dict) -> dict:
+	return {"id": bid, "title": r["title"], "items": r["items"], **({"gated": r["gated"]} if r["gated"] else {})}
+
+
+def _boards_body(L: dict, actor: access.Actor | None = None) -> tuple:
 	"""GET /api/boards: Boards.summary's rows plus `needs` (how many items wait on a person, as /api/needs lists them) and, with
 	sign-in on, `role`; only the boards the person may see. Reused while every listed board's Needs-you inputs are unchanged
-	(the overview polls it). Someone who is not a server admin gets no folder paths and a generic error for a broken board."""
-	L = BOARDS.listing()
+	(the overview polls it), and one changed board remakes only its own row (_row). Someone who is not a server admin gets no
+	folder paths and a generic error for a broken board. L = BOARDS.listing(). -> (body, ETag, _claims_until, None = every board)."""
 	every, reg, archived, deleting = L["boards"], L["registered"], L["archived"], L["deleting"]
 	plain = actor is not None and not actor.server_admin  # no paths, no error text
 	roles = {b: actor.role_on(b) for b in L["order"] if actor.role_on(b)} if actor is not None else None
 	# a deleted board: listed only to who may restore it (board.delete: its admins, server admins; sign-in off: everyone)
 	ids = [b for b in L["order"] if (roles is None or b in roles) and (b not in deleting or roles is None or roles[b] == "admin")]
-	rows_in, key = [], []
+	read = iter(_read_boards([(b, every[b]) for b in ids if b not in deleting], L))
+	rows_in, key, until = [], [], float("inf")
 	for bid in ids:
 		if bid in deleting:
 			p, row = deleting[bid]
 			key.append((bid, "deleting", row["purge_after"], row.get("error") or ""))
 			rows_in.append((bid, p, "deleting", row))
 			continue
-		p = every[bid]
+		part, u, r, _ = next(read)
 		state = "archived" if bid in archived else "active"
-		try:
-			s = BOARDS._open(bid, p, L)
-			part, prs = _inputs(bid, s)
-			key.append(None if part is None else (*part, state))
-			rows_in.append((bid, p, s, prs))
-		except st.TicketError as e:
-			key.append((bid, "broken", str(e), state))
-			rows_in.append((bid, p, e, None))
+		key.append((bid, "broken", str(part), state) if isinstance(part, st.TicketError) else None if part is None else (*part, state))
+		until = min(until, u)
+		rows_in.append((bid, every[bid], state, r))
 	ck = (tuple(sorted(roles.items())) if roles is not None else None, plain)
 	key = None if None in key else tuple(key)
 	hit = _BOARDS.get(ck)
 	if key is not None and hit and hit[0] == key:
-		return hit[1], hit[2]
+		return hit[1], hit[2], until, None
 	rows = []
-	for bid, p, s, prs in rows_in:
+	for bid, p, state, r in rows_in:
 		extra = {"registered": True} if bid in reg else {}
 		if roles is not None:
 			extra["role"] = roles[bid]
-		if isinstance(s, str):  # "deleting"; prs = its state row
-			rows.append({"id": bid, "title": BOARDS._title(bid, p, L), "state": "deleting", "purge_after": prs["purge_after"], **extra})
+		if state == "deleting":  # r = its state row
+			rows.append({"id": bid, "title": BOARDS._title(bid, p, L), "state": state, "purge_after": r["purge_after"], **extra})
 			continue
-		extra["state"] = "archived" if bid in archived else "active"
-		if isinstance(s, st.TicketError):
-			row = {"id": bid, "title": bid, "path": "" if isinstance(p, sy.Broken) else connectors.describe(str(p)), "error": str(s), **extra}
+		extra["state"] = state
+		if isinstance(r, st.TicketError):
+			row = {"id": bid, "title": bid, "path": "" if isinstance(p, sy.Broken) else connectors.describe(str(p)), "error": str(r), **extra}
 		else:
-			try:
-				ts = s.list()
-				row = {"id": bid, "title": s.config["title"], "path": connectors.describe(str(p)), "tickets": len(ts),
-				       "open": sum(t["status"] != "done" for t in ts), "ready": sum(t["effective_status"] == "todo" for t in ts),
-				       **extra, "needs": 0 if bid in archived else len(s.needs(prs))}  # archived: read-only, nothing to answer
-			except st.TicketError as e:
-				row = {"id": bid, "title": bid, "path": connectors.describe(str(p)), "error": str(e), **extra}
+			row = {"id": bid, "title": r["title"], "path": connectors.describe(str(p)), "tickets": r["tickets"], "open": r["open"],
+			       "ready": r["ready"], **extra, "needs": len(r["items"])}
 		if plain:
 			row.pop("path", None)
 			if "error" in row:
@@ -359,23 +397,141 @@ def _boards_body(actor: access.Actor | None = None) -> tuple[bytes, str]:
 	data = json.dumps(rows, ensure_ascii=False).encode()
 	etag = _etag(data)
 	_keep(_BOARDS, ck, (key, data, etag))
+	return data, etag, until, None
+
+
+def _board_body(L: dict, route: str, bid: str | None) -> tuple:
+	"""One of SNAP_ROUTES for a board: (body, ETag, _claims_until, _where)."""
+	store = BOARDS.get(bid, L)
+	data = json.dumps(SNAP_ROUTES[route](store), ensure_ascii=False).encode()
+	hit = st._DEC.get(store._key)  # the board that call just read: no file call for it
+	return data, _etag(data), _claims_until(store, hit[1]) if hit else float("inf"), _where(store)
+
+
+# ---------- snapshots ----------
+# On a Docker Desktop mount a read that only proves "nothing changed" costs 0.1-7 s of file calls. A client that sends SNAP: 1 gets
+# the last strict answer at once instead, and asks again without it. The rules, each pinned by tests/test_snapshot.py:
+# 1. only with sign-in off, where everyone may see every board: with it on, none is kept, served or warmed.
+# 2. never older than this server's own last write to that board (_GEN). 3. not past midnight or a claim's expiry: a strict read is
+#    what sweeps those. 4. bounded in bytes and entries.
+SNAP = "X-Unblockd-Snapshot"
+SNAP_ROUTES = {"knowledge": lambda s: kn.graph(s), "knowledge?suggest=0": lambda s: kn.graph(s, False),
+               "knowledge?suggest=only": lambda s: kn.graph(s, "only"), "architecture": lambda s: kn.architecture(s)}  # per board -> its answer
+READ_POSTS = ("tickets/hints", "profiles/preview")  # they write nothing: no snapshot goes
+
+
+class _Bytes:
+	"""key -> (bytes, ...), least recently used first out, at most `cap` bytes and 4 * CACHE_MAX entries."""
+
+	def __init__(self, cap: int):
+		self.cap, self.size, self.d, self.lock = cap, 0, OrderedDict(), threading.Lock()
+
+	def get(self, k):
+		with self.lock:
+			if (v := self.d.get(k)) is not None:
+				self.d.move_to_end(k)
+			return v
+
+	def put(self, k, v: tuple) -> None:
+		with self.lock:
+			if (old := self.d.pop(k, None)) is not None:
+				self.size -= len(old[0])
+			if len(v[0]) > self.cap:
+				return
+			self.d[k] = v
+			self.size += len(v[0])
+			while self.size > self.cap or len(self.d) > 4 * CACHE_MAX:
+				self.size -= len(self.d.popitem(last=False)[1][0])
+
+
+_SNAP = _Bytes(64 * 2**20)  # (route, board id) -> (body, ETag, valid until, _where, write counters when its read began)
+_GZ = _Bytes(16 * 2**20)  # ETag -> (gzip of the body,)
+_GEN: dict = {}  # what was written -> how often: "any", "every" (no one board), "docs", a board's _where
+_GEN_LOCK = threading.Lock()
+
+
+def _where(store) -> str:
+	"""What a board's writes are counted under: its key; a linked git worktree's folder counts as the main checkout's, whose
+	claims it shares (files.FileBackend.rt)."""
+	return store._key if store.rt is None or store.rt.parent == store.dir else str(store.rt.parent)
+
+
+def _bump(where: str | None, docs: bool = False) -> None:
+	"""A write to one board (None = not to one). docs = it may change files other boards on the same project folder show."""
+	with _GEN_LOCK:
+		for k in ("any", where or "every", *(["docs"] if docs else [])):
+			_GEN[k] = _GEN.get(k, 0) + 1
+
+
+def _gens(route: str, where: str | None, gen: dict) -> tuple:
+	"""The write counters an answer depends on: its board's, or any write when it is about every board."""
+	if where is None:
+		return (gen.get("any"),)
+	return gen.get("every"), gen.get(where), gen.get("docs") if route in SNAP_ROUTES else None
+
+
+def _claims_until(store, board: dict) -> float:
+	"""When the first claim on the board expires: a read after that sweeps it. An archived board is never swept."""
+	return min((st._ts(c["expires_at"]) for t in board.values() if (c := t.get("claim"))), default=float("inf")) if not store.archived else float("inf")
+
+
+def _snap(key: tuple) -> tuple | None:
+	"""The snapshot of key if it may be served now. No file call, no query."""
+	hit = _SNAP.get(key) if USERS is None else None
+	return hit if hit and hit[4] == _gens(key[0], hit[3], _GEN) and time.time() < hit[2] else None
+
+
+def _strict(key: tuple, build, seen: tuple | None = None) -> tuple[bytes, str]:
+	"""(body, ETag) read now by build(listing), and kept as key's snapshot. The write counters are taken before the read, so a
+	write that came in between makes _snap pass it by. seen = (dict(_GEN), listing) when the boards had to be listed for the key."""
+	gen, L = seen or (dict(_GEN), BOARDS.listing())
+	midnight = datetime.combine(date.today() + timedelta(days=1), dtime()).timestamp()
+	data, etag, claims, where = build(L)
+	if USERS is None:
+		_SNAP.put(key, (data, etag, min(midnight, claims), where, _gens(key[0], where, gen)))
 	return data, etag
 
 
-def _needs(boards: list | None = None) -> list[dict]:
-	"""Per board, Store.needs() (the items MCP needs_you returns too, via Boards.needs): [{id, title, items}], boards with items only.
-	boards = [(board id, Store, PR cache)] already opened by _needs_body; None = every board. A broken config hides only its own board."""
-	out = []
-	for bid, s, prs in boards if boards is not None else ((b, p, None) for b, p in BOARDS.all().items()):
-		try:
-			s = s if isinstance(s, st.Store) else BOARDS.open(s)
-			items = s.needs(prs)
-			gated = s.gated()  # claim_gate: ready tickets nobody marked go yet (CORE-90)
-		except st.TicketError:
+def _warm() -> None:
+	"""Read everything once after a start, one read at a time: the lists, then every board that is not archived, its tickets first (no
+	snapshot: the first strict read finds their files parsed), then what the UI asks snapshots of."""
+	if USERS is not None:
+		return
+	jobs = [(("boards", None), _boards_body), (("needs", None), _needs_body)]
+	try:
+		L = BOARDS.listing()
+	except Exception as e:  # noqa: BLE001 - the server works without it
+		return print(f"unblockd: warming: {e}", file=sys.stderr, flush=True)
+	for bid in L["boards"]:
+		if bid not in L["archived"]:
+			jobs += [(("tickets", bid), None), (("needs", bid), lambda L, bid=bid: _needs_body(L, bid)),
+			         *(((r, bid), lambda L, r=r, bid=bid: _board_body(L, r, bid)) for r in SNAP_ROUTES if r != "knowledge")]  # whole: only scripts ask for it
+	bad = set()
+	for key, build in jobs:
+		if key[1] in bad or _snap(key):  # a request was first
 			continue
-		if items or gated:
-			out.append({"id": bid, "title": s.config["title"], "items": items, **({"gated": gated} if gated else {})})
-	return out
+		try:
+			if build:
+				_strict(key, build)
+			else:
+				_tickets_body(BOARDS.get(key[1], L))
+		except Exception as e:  # noqa: BLE001 - one broken board must not stop the others
+			bad.add(key[1])
+			print(f"unblockd: warming {' '.join(k for k in key if k)}: {e}", file=sys.stderr, flush=True)
+
+
+_INDEX: tuple = (None, b"", "")  # static/index.html: (stamp, bytes, ETag)
+
+
+def _index() -> tuple[bytes, str]:
+	global _INDEX
+	f = STATIC / "index.html"
+	s = f.stat()
+	hit, stamp = _INDEX, (str(f), s.st_ino, s.st_mtime_ns, s.st_size)
+	if hit[0] != stamp:
+		data = f.read_bytes()
+		hit = _INDEX = (stamp, data, _etag(data))
+	return hit[1], hit[2]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -389,8 +545,11 @@ class Handler(BaseHTTPRequestHandler):
 		parts = [p for p in urlparse(self.path).path.split("/") if p]
 		return parts[:1] == ["api"] and parts[1:2] != [] and parts[1] not in OPEN_ROUTES
 
-	def _send(self, code: int, payload, ctype="application/json; charset=utf-8", etag: str | None = None):
-		"""etag = already computed with the body (a cached one, see _tickets_body); else md5 of the body for a 200 GET."""
+	def _send(self, code: int, payload, ctype="application/json; charset=utf-8", etag: str | None = None, gz: bool = False,
+	          snap: bool = False):
+		"""etag = already computed with the body (a cached one, see _tickets_body); else md5 of the body for a 200 GET.
+		gz = a big reply with no secret in it: may go out compressed (_gzip). snap = it is a snapshot."""
+		self._end_write()  # before the reply: whoever saw the write's answer never gets an older snapshot
 		if self._unchecked(code):
 			code, payload, ctype, etag = 500, {"error": "internal error: this route answered without a role check (refused)"}, "application/json; charset=utf-8", None
 		data = payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode()
@@ -398,14 +557,24 @@ class Handler(BaseHTTPRequestHandler):
 			etag = _etag(data)
 		if etag and etag in [x.strip() for x in (self.headers.get("If-None-Match") or "").split(",")]:
 			code, data = 304, b""  # unchanged: the 4 s poll costs headers, not the whole board
+		zipped = self._gzip(data, etag) if gz and etag and code == 200 else None
 		self.send_response(code)
 		self.send_header("Content-Type", ctype)
 		if etag:
 			self.send_header("ETag", etag)
+		if zipped:
+			data = zipped
+			self.send_header("Content-Encoding", "gzip")
+		if snap:
+			self.send_header(SNAP, "1")
 		self.send_header("Content-Length", str(len(data)))
+		vary = ["Cookie", "Authorization"] if USERS is not None else []
+		if gz:
+			vary.append("Accept-Encoding")
+		if vary:
+			self.send_header("Vary", ", ".join(vary))
 		if USERS is not None:  # replies differ per person: never from a shared cache, never one person's for another
 			self.send_header("Cache-Control", "private, no-cache")
-			self.send_header("Vary", "Cookie, Authorization")
 		else:
 			self.send_header("Cache-Control", "no-store")
 		self.send_header("X-Content-Type-Options", "nosniff")
@@ -417,6 +586,35 @@ class Handler(BaseHTTPRequestHandler):
 			self.send_header("Set-Cookie", v)
 		self.end_headers()
 		self.wfile.write(data)
+
+	def _gzip(self, data: bytes, etag: str) -> bytes | None:
+		"""data compressed, kept by ETag; None = send it plain. Not for a page opened on localhost: there the browser takes longer to
+		unpack 600 KB (2.5 ms) than the machine to hand it over; over a network 1.5 MB of tickets become ~90 KB."""
+		if len(data) < 1024 or (self.headers.get("Host") or "localhost").lower().startswith(("localhost", "127.0.0.1", "[::1]")):
+			return None
+		if not re.search(r"\bgzip\b(?!\s*;\s*q=0(\.0*)?\s*(,|$))", self.headers.get("Accept-Encoding") or "", re.I):
+			return None
+		hit = _GZ.get(etag)
+		if hit is None:
+			_GZ.put(etag, hit := (gzip.compress(data, 1, mtime=0),))
+		return hit[0]
+
+	def _begin_write(self, where: str | None, docs: bool = False) -> None:
+		"""A write is about to run: an answer read from here on may miss it, so the board's snapshots go now, and again when it is done."""
+		self._wrote = (where, docs)
+		_bump(where, docs)
+
+	def _end_write(self) -> None:
+		if w := getattr(self, "_wrote", None):
+			self._wrote = None
+			_bump(*w)
+
+	def _cached(self, key: tuple, build, seen: tuple | None = None) -> None:
+		"""key's answer: the snapshot when the client asked for one and there is one, else read now."""
+		if hit := self.headers.get(SNAP) == "1" and _snap(key):
+			return self._send(200, hit[0], etag=hit[1], gz=True, snap=True)
+		data, etag = _strict(key, build, seen)
+		self._send(200, data, etag=etag, gz=True)
 
 	def _authed(self, token: str) -> bool:
 		bearer = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
@@ -598,9 +796,9 @@ class Handler(BaseHTTPRequestHandler):
 			raise access.SignIn("sign in, or use a personal key (unblockd keys add)")
 		return USERS.session_actor(self._session_cookie())
 
-	def _first_board(self) -> str:
+	def _first_board(self, L: dict | None = None) -> str:
 		"""The default board for a path without /b/<board>: the first board this person may see."""
-		for bid in BOARDS.all():
+		for bid in (L or BOARDS.listing())["boards"]:
 			if self.actor.role_on(bid):
 				return bid
 		raise st.NotFound(access.NO_BOARD)
@@ -748,7 +946,7 @@ class Handler(BaseHTTPRequestHandler):
 		state = b.get("state")
 		if state not in bd.STATES:
 			raise st.TicketError(f"state must be one of {', '.join(bd.STATES)}")
-		L = BOARDS.listing()
+		L = BOARDS.listing(fresh=True)
 		a = self.actor
 		if bid in L["deleting"]:
 			p, cur = L["deleting"][bid][0], "deleting"
@@ -773,10 +971,11 @@ class Handler(BaseHTTPRequestHandler):
 
 	def _route(self, method: str):
 		"""One request: _dispatch, with the signed-in person (sign-in on) as access.ACTOR while it runs (the Store reads it)."""
-		self._checked, self.actor, self._cookies, self._ctx = False, None, [], None
+		self._checked, self.actor, self._cookies, self._ctx, self._wrote = False, None, [], None, None
 		try:
 			return self._dispatch(method)
 		finally:
+			self._end_write()  # a crash with no reply may have written something
 			if self._ctx is not None:
 				access.ACTOR.reset(self._ctx)
 				self._ctx = None
@@ -795,7 +994,8 @@ class Handler(BaseHTTPRequestHandler):
 				self.send_header("Content-Length", "0")
 				return self.end_headers()
 			if method == "GET" and parts in ([], ["index.html"]):
-				return self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
+				data, etag = _index()
+				return self._send(200, data, "text/html; charset=utf-8", etag=etag, gz=True)
 			if method == "GET" and parts == ["healthz"]:  # liveness/readiness probe: no auth, nothing sensitive
 				return self._send(200, {"status": "ok", "version": __version__})
 			if parts[:1] != ["api"]:
@@ -805,6 +1005,10 @@ class Handler(BaseHTTPRequestHandler):
 			if parts[1:2] in (["boards"], ["needs"], ["chat"]) and len(parts) > 2 and not (parts[1] == "boards" and len(parts) == 3 and method == "PATCH"):  # /api/needs/x: no such route
 				return self._send(404, {"error": "not found"})
 			board, rest = (parts[2], parts[3:]) if parts[1:2] == ["b"] and len(parts) > 2 else (None, parts[1:])
+			listed = None  # the SNAP_ROUTES entry asked for; an unknown ?suggest= is the whole reply
+			if method == "GET" and len(rest) == 1:
+				listed = next((r for r in (f"{rest[0]}?suggest={q.get('suggest')}", rest[0]) if r in SNAP_ROUTES), None)
+			seen = None  # the boards, when they had to be listed to know the board: one listing per request
 			if USERS is None:  # sign-in off: as before; the sign-in routes do not exist
 				if parts == ["api", "me"] and method == "GET":
 					return self._send(200, {"users_on": False, **_create_state(True)})
@@ -826,17 +1030,20 @@ class Handler(BaseHTTPRequestHandler):
 				if parts[1] in ("me", "users"):
 					return self._users_api(method, parts)
 				if parts[1] not in ("boards", "needs", "chat"):
-					board = board or self._first_board()
+					if board is None:
+						seen = dict(_GEN), BOARDS.listing(fresh=method != "GET")
+						board = self._first_board(seen[1])
 					self._check(board, self._floor(method, route_of(rest), q))
 					if rest[:1] == ["members"]:
 						return self._members(board, method, rest)
+			if method != "GET" and parts[1] == "boards":
+				self._begin_write(None)
 			if parts[1] == "boards" and len(parts) == 3:  # PATCH: archive / delete / restore (CORE-170)
 				return self._board_state(unquote(parts[2]), self._body())
 			if parts == ["api", "boards"]:
 				if method == "GET":
 					self._checked = True  # only the person's boards
-					data, etag = _boards_body(self.actor)
-					return self._send(200, data, etag=etag)
+					return self._cached(("boards", None), lambda L: _boards_body(L, self.actor))
 				if method == "POST":
 					return self._create_board(self._body())
 				return self._send(405, {"error": "method not allowed"})
@@ -845,8 +1052,8 @@ class Handler(BaseHTTPRequestHandler):
 					return self._send(405, {"error": "method not allowed"})
 				self._checked = True  # only the person's boards
 				allowed = None if self.actor is None or self.actor.server_admin else frozenset(self.actor.roles)
-				data, etag = _needs_body(q.get("board") or None, allowed)  # API-18: ?board= = that board; reused while no board, activity log or PR cache changed (CORE-65)
-				return self._send(200, data, etag=etag)
+				one = q.get("board") or None  # API-18: ?board= = that board; reused while no board, activity log or PR cache changed (CORE-65)
+				return self._cached(("needs", one), lambda L: _needs_body(L, one, allowed))
 			if parts == ["api", "chat"]:
 				if method == "GET":
 					self._checked = True
@@ -864,8 +1071,13 @@ class Handler(BaseHTTPRequestHandler):
 					except chat.ChatError as e:
 						return self._send(503, {"error": str(e)})
 				return self._send(405, {"error": "method not allowed"})
+			if seen is None and (board is None or not listed):
+				seen = dict(_GEN), BOARDS.listing(fresh=method != "GET")  # a write never goes by a reused folder scan: an id may name another folder by now
+			board = board or next(iter(seen[1]["boards"]), None)
 			try:
-				store = BOARDS.get(board)
+				if listed:
+					return self._cached((listed, board), lambda L: _board_body(L, listed, board), seen)
+				store = BOARDS.get(board, seen[1])
 			except st.NotFound:
 				if self.actor is not None:  # signed in: never name the other boards (a deleted board is "no such board" too)
 					raise st.NotFound(access.NO_BOARD) from None
@@ -875,15 +1087,17 @@ class Handler(BaseHTTPRequestHandler):
 				floor = self._floor(method, key, q)
 				if (exact := self._exact(store, board, method, key, rest, floor)) != floor:
 					self._check(board, exact)
+			if method != "GET" and not (method == "POST" and route_of(rest) in READ_POSTS):
+				self._begin_write(_where(store), docs=rest[:1] in (["docs"], ["architecture"]))
 			if method == "GET" and rest == ["meta"]:
 				return self._send(200, {"statuses": st.STATUSES, "priorities": st.PRIORITIES, "fields": list(st.FIELDS),
-				                        "config": store.config, "board": board or next(iter(BOARDS.all())), "version": __version__,
+				                        "config": store.config, "board": board, "version": __version__,
 				                        "settings_sha": store.settings_sha(store.backend.read_config()[0]),  # for PATCH config's expected
 				                        # UI-81: a slow Docker Desktop mount (files boards only; a database board has no folder)
-				                        "storage": files.storage(store.backend.dir, store.backend.key) if getattr(store.backend, "kind", "") == "files" else None})
+				                        "storage": files.storage(store.backend.dir, store.backend.key) if getattr(store.backend, "kind", "") == "files" else None}, gz=True)
 			if method == "GET" and rest == ["git"]:  # how the board's checkout compares with origin (branches.py); {} fields when git evidence is off
 				d = branches.load(store.rt) if store.rt else {}
-				return self._send(200, {k: d.get(k) for k in ("source", "remote", "base", "checkout", "error", "since")})
+				return self._send(200, {k: d.get(k) for k in ("source", "remote", "base", "checkout", "error", "since")}, gz=True)
 			if method == "GET" and rest == ["next"]:
 				return self._send(200, store.next_ready(owner=q.get("owner"), pillar=q.get("pillar"), agent=q.get("agent"),
 				                                        tag=q.get("tag"), limit=_num(q, "limit", 5)))
@@ -899,8 +1113,6 @@ class Handler(BaseHTTPRequestHandler):
 				b = self._body()
 				return self._send(200, store.claim_next(str(b.get("agent", "")), profile=b.get("profile"), note=str(b.get("note", "")), principal=b.get("principal"),
 				                                        branch=b.get("branch"), wait_s=b.get("wait_s") or 0, session=self._session(b)))
-			if method == "GET" and rest == ["knowledge"]:
-				return self._send(200, kn.graph(store))
 			if method == "GET" and rest == ["files"]:
 				return self._send(200, kn.repo_files(store))
 			if method == "GET" and rest == ["tools"]:
@@ -931,8 +1143,6 @@ class Handler(BaseHTTPRequestHandler):
 				return self._send(200, store.roadmap())
 			if method in ("GET", "DELETE") and rest == ["overlaps"]:  # CORE-91: claims refused for overlapping touches; DELETE = reset
 				return self._send(200, store.overlaps(reset=method == "DELETE", limit=int(q["limit"]) if q.get("limit", "").isdigit() else 20))
-			if method == "GET" and rest == ["architecture"]:
-				return self._send(200, kn.architecture(store))
 			if rest[:2] == ["architecture", "components"] and len(rest) <= 3 or rest == ["architecture", "edges"]:
 				return self._send(*self._arch(store, method, rest, q))
 			if method == "GET" and rest == ["docs"]:  # several docs in one reply (AI-45): docs?path=a&path=b[&budget=]
@@ -949,12 +1159,13 @@ class Handler(BaseHTTPRequestHandler):
 			if method == "GET" and rest == ["doc"]:
 				return self._send(200, kn.read_doc(store, q.get("path", "")))
 			if rest[:1] == ["tickets"] and len(rest) == 3 and rest[2] == "context" and method == "GET":
-				c = kn.context(store, rest[1], inline=q.get("inline") != "0")
+				seen = kn.reading(store)
+				c = kn.context(store, rest[1], inline=q.get("inline") != "0", seen=seen)
 				if q.get("content") == "0":  # what would be sent, without the text (the Docs view's preview)
 					for d in c["docs"]:
 						d.pop("content", None)
-					kn.preview_outlines(store, c)  # a sent doc with 2+ headings can be trimmed to sections (UI-72, UI-75)
-					if (f := kn.fits_budget(store, rest[1], c)):  # a doc did not fit: the budget at which everything would (UI-64)
+					kn.preview_outlines(store, c, seen)  # a sent doc with 2+ headings can be trimmed to sections (UI-72, UI-75)
+					if (f := kn.fits_budget(store, rest[1], c, seen)):  # a doc did not fit: the budget at which everything would (UI-64)
 						c["fits_budget"] = f
 				return self._send(200, c)
 			if rest[:1] == ["tickets"] and len(rest) in (3, 4) and rest[2] == "files":
@@ -1019,7 +1230,7 @@ class Handler(BaseHTTPRequestHandler):
 			if method == "GET" and tid is None:
 				if not any(q.get(k) for k in (*TICKET_FILTERS, "touches", "component", "fields", "limit", "stale_days")):  # the UI's poll: cached body + ETag while the board is unchanged (CORE-65)
 					data, etag = _tickets_body(store)
-					return self._send(200, data, etag=etag)
+					return self._send(200, data, etag=etag, gz=True)
 				# fields=a,b: summary rows with those keys (AI-47); touches= / component= add touches + holder (CORE-52); neither = whole tickets
 				keep = st.list_fields(q.get("fields"), matched=bool(q.get("touches") or q.get("component")), idle=bool(q.get("stale_days")) and bool(q.get("fields")))
 				res = store.list(**{k: q.get(k) for k in (*TICKET_FILTERS, "touches", "component")}, limit=_num(q, "limit", 0) if q.get("limit") else None,
@@ -1094,7 +1305,10 @@ def main():
 		print("purge: deleted boards move to the trash 24 h after their delete (checked now and every 5 min)", flush=True)
 	if branches.start(BOARDS):
 		print("branches: reading unmerged branches from git (UNBLOCKD_GIT=0 turns it off)", flush=True)
-	ThreadingHTTPServer((host, port), Handler).serve_forever()
+	bd.DISCOVER_REUSE_S = 5.0
+	srv = ThreadingHTTPServer((host, port), Handler)  # listening from here on
+	threading.Thread(target=_warm, name="warm", daemon=True).start()
+	srv.serve_forever()
 
 
 if __name__ == "__main__":

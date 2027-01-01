@@ -86,12 +86,10 @@ class GithubTest(unittest.TestCase):
 		self.assertEqual(SEEN[0][1], "Bearer tok")
 
 	def test_needs_exposes_pr_without_noted(self):
-		from unblockd import web
 		PRS[1] = pr(1)
 		self.review("BUG-1", self.url(1))
 		self.sync.poll()
-		with mock.patch.object(web, "BOARDS", self.boards):
-			item = web._needs()[0]["items"][0]
+		item = self.boards.needs()[0]["items"][0]
 		self.assertEqual(item["pr"]["number"], 1)
 		self.assertNotIn("noted", item["pr"])
 

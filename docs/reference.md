@@ -903,6 +903,10 @@ GET    /api/chat                      {"enabled", "model"}
 POST   /api/chat                      {"board", "messages": [{"role", "content"}]} -> {"reply", "tools", "refs"}
 POST   /api/boards                    {"id": "my-game", "title": "My game", "root"?: one of UNBLOCKD_ROOT}  -> the board + "path" (+ "host_path" in Docker);
                                       in a container a root that is not a mounted volume is refused (the board would vanish with the container)
+# snapshots: GET /api/boards, /api/needs and per board knowledge (each ?suggest= apart) and architecture take the request header
+# X-Unblockd-Snapshot: 1 = "the last answer you have, now": a reply with the same response header is that answer (no file read; it
+# may miss a change made outside this server), a reply without it is a normal one (always so with sign-in on). Follow a snapshot with a normal request.
+# The UI uses it to paint at once; scripts should not send it. / and these replies are gzipped when asked, except on localhost.
 # per board under /api/b/<board>/ ; without the prefix = the default board
 GET    meta                           statuses, priorities, fields, config, version, storage {per_file_ms, passes, slow} (files boards; null on a database board)
 GET    tickets?status=&pillar=&owner=&priority=&tag=&agent=&parent=&milestone=&q=&limit=&fields=&touches=&component=
@@ -918,6 +922,8 @@ GET    tickets/<id>/context?inline=0  docs + attached files to read before worki
 GET    overlaps[?limit=]              claims refused for overlapping touches, top pairs by count: {pairs: [{ticket, holder, agent, files, count, first, last}], pairs_total, refusals, since}; DELETE overlaps = the same, then empties it
 PATCH  config                         {"changes": {key: value | null}, "by"?, "expected"?}  change board settings (update_board): every problem in one 400, nothing written; a worker is refused; stale expected = 409 {sha, settings} -> {changed, settings, sha, warnings?}
 GET    knowledge                      who reads what (tickets, docs, edges with the tag / profile that sent them, rules, budget, problems)
+GET    knowledge?suggest=0            the same with "suggest": null (not computed): the repo is not searched for docs to suggest, much faster on slow storage
+GET    knowledge?suggest=only         {"suggest": {ticket: [docs that name what it touches]}} alone; any other value = the whole reply
 GET    architecture                   component notes, edges with contracts, open tickets per component, problems
 POST   architecture/components        {key, title, summary?, paths?: [globs], by?}  new note (folder created) -> the architecture payload (201)
 PATCH  architecture/components/<key>  {title?, summary?, paths?, by?}  only the managed parts of the note change

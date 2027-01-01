@@ -28,6 +28,10 @@ const stub = async (page, url, fn) => {
 	await page.route(url, h);
 	return async () => { while (live.size) await Promise.allSettled([...live]); await page.unroute(url, h); };
 };
+// the server's real answer for a route that rewrites it: asked without the page's ETag / snapshot headers (a 304 has no body to rewrite), and sent
+// on without the ETag, which describes the real body: the page would later be told that the rewritten one is still current
+const real = (r) => { const headers = { ...r.request().headers() }; delete headers['if-none-match']; delete headers['x-unblockd-snapshot']; return r.fetch({ headers }); };
+const rewrite = (r, res, json) => { const headers = { ...res.headers() }; for (const k of ['etag', 'x-unblockd-snapshot', 'content-length', 'content-encoding']) delete headers[k]; return r.fulfill({ status: res.status(), headers, json }); };
 // a gate: every request matching url waits until open() (UI-126: hold replies to force an order a slow machine produces by chance)
 const gate = async (page, url) => {
 	let open; const shut = new Promise((r) => { open = r; }); const g = { held: 0, done: 0 };
@@ -174,7 +178,7 @@ try {
 			await noOverflow(what);
 			await sum(sel);
 		};
-		const settle = () => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)); // view cross-fade, map zoom: done (the endless live-dot pulse aside), instead of a fixed pause
+		const settle = () => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)); // view fade, map zoom: done (the endless live-dot pulse aside), instead of a fixed pause
 		const refresh = () => backOnTab(page); // what the 4 s poll does, without waiting for it
 
 		const mdCheck = async () => { // UI-112: one markdown renderer for Details, notes and docs: tables scroll in their own box (the page never does), code and quotes, HTML stays text, false tables stay text
@@ -276,8 +280,9 @@ try {
 			ok(/^\d+ of 15 min lease used$/.test(await page.locator('.col.doing .liv.quiet + .lbar').getAttribute('aria-label')), `[${tag}] lease bar reads N of 15 min`);
 		}
 		{ // UI-73: a heartbeat changes only claim.heartbeat_at: no /needs, /git or /architecture refetch, the liveness line still moves;
-			// a component change refetches the architecture (Component filter) and Needs you, git stays on its own poll.
+			// a component change refetches Needs you; the architecture only when somebody looks at it (here: the Filters panel's Component row); git stays on its own poll.
 			// Waits for the real 4 s poll (refresh() fires visibilitychange, which asks for needs itself); a 15 s poll in the window asks for needs AND git, so needs is counted beyond git
+			await page.waitForLoadState('networkidle'); // the page's own head start on the Map (once, after the first paint) is not a refetch
 			const hits = { needs: 0, git: 0, architecture: 0 }; const onReq = (r) => { const m = /\/api\/(?:b\/[^/]+\/)?(needs|git|architecture)(\?|$)/.exec(r.url()); if (m) hits[m[1]]++; }; page.on('request', onReq);
 			const poll = async () => { await page.waitForResponse((r) => /\/api\/tickets$/.test(r.url()) && r.status() === 200, { timeout: 8000 }); await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 50)))); };
 			const mine = (await page.evaluate(() => fetch('/api/tickets').then((r) => r.json()))).find((t) => t.claim?.agent === 'backend-1');
@@ -287,10 +292,11 @@ try {
 			await page.waitForFunction(([i, h]) => document.querySelector(`#board .card[data-open="${i}"] time[data-hb]`)?.dataset.hb === h, [mine.id, hb]);
 			ok(!hits.architecture && hits.needs === hits.git, `[${tag}] a heartbeat-only change refetched ${JSON.stringify(hits)}`);
 			const comp = (await page.evaluate(() => fetch('/api/architecture').then((r) => r.json()))).components[0].key; hits.architecture = 0;
-			const arch = page.waitForResponse((r) => /\/api\/architecture$/.test(r.url()), { timeout: 8000 });
 			cli('update', mine.id, '--component', comp, '--agent', 'backend-1');
-			await poll(); await arch;
-			ok(hits.architecture >= 1 && hits.needs > hits.git, `[${tag}] a component change should refetch architecture + needs, not git: ${JSON.stringify(hits)}`);
+			await poll();
+			ok(!hits.architecture && hits.needs > hits.git, `[${tag}] a component change should refetch needs, not git, and leave the architecture until it is looked at: ${JSON.stringify(hits)}`);
+			await Promise.all([page.waitForResponse((r) => /\/api\/architecture$/.test(r.url()), { timeout: 8000 }), page.evaluate(() => { document.getElementById('fpanel').open = true; })]);
+			await page.evaluate(() => { document.getElementById('fpanel').open = false; });
 			page.off('request', onReq);
 			cli('update', mine.id, '--json', JSON.stringify({ components: mine.components || [] }), '--agent', 'backend-1'); await refresh();
 		}
@@ -501,7 +507,7 @@ try {
 		ok(!(await page.locator('#bpanel').evaluate((e) => e.open)), `[${tag}] Escape should close the board list`);
 		if (w > 600) { await page.keyboard.press('Shift+B'); ok(await page.locator('#bpanel').evaluate((e) => e.open), `[${tag}] Shift+B should open the board list`); await page.keyboard.press('Escape'); }
 		{ // UI-102: a board that fails to open says "Can't open" with the server's reason (a down database is not a config error)
-			const off = await stub(page, '**/api/boards', async (r) => { const res = await r.fetch(), j = await res.json(); j.push({ id: 'zdown', title: 'Payments', error: 'database unreachable: connection refused (postgres://db:5432)', open: 0, ready: 0 }); await r.fulfill({ response: res, json: j }); });
+			const off = await stub(page, '**/api/boards', async (r) => { const res = await real(r), j = await res.json(); j.push({ id: 'zdown', title: 'Payments', error: 'database unreachable: connection refused (postgres://db:5432)', open: 0, ready: 0 }); await rewrite(r, res, j); });
 			await page.reload(); await page.waitForSelector('#board .card'); await page.click('#bsum'); await visible('#bbody .bi', 'board list');
 			const b = await page.evaluate(() => { const x = [...document.querySelectorAll('#bbody .bi')].find((e) => e.dataset.bd === 'zdown'), d = x && document.getElementById(x.getAttribute('aria-describedby')), m = d?.querySelector('.bmsg'); return x && { tag: x.querySelector('.bx')?.textContent, next: d?.querySelector('.bnext')?.textContent, msg: m?.textContent, whole: m && m.scrollHeight <= m.clientHeight + 1 && m.scrollWidth <= m.clientWidth + 1, retry: !!d?.querySelector('[data-bretry=zdown]'), old: /config error/.test(x.textContent) }; });
 			ok(b && b.tag === 'Can’t open' && /database unreachable/.test(b.msg) && b.whole && /did not answer/.test(b.next) && b.retry && !b.old, `[${tag}] UI-102/UI-125: a broken board reads "Can't open", a plain next step, the whole reason and Retry: ${JSON.stringify(b)}`);
@@ -812,7 +818,7 @@ try {
 			await page.keyboard.press('Escape');
 			await page.waitForFunction(() => !document.querySelector('#dT .dctx'));
 			// a server started before this page (no `rules` / `budget` in /knowledge) says "restart it" instead of hanging on "Reading docs"
-			const offK = await stub(page, '**/knowledge', async (r) => { const res = await r.fetch(); const j = await res.json(); delete j.rules; delete j.budget; await r.fulfill({ response: res, json: j }); });
+			const offK = await stub(page, /\/knowledge\?suggest=0$/, async (r) => { const res = await real(r); const j = await res.json(); delete j.rules; delete j.budget; await rewrite(r, res, j); });
 			await page.click('[data-drefresh]');
 			await page.waitForFunction(() => (document.querySelector('#dT')?.textContent || '').includes('older than this page'));
 			await offK();
@@ -999,7 +1005,7 @@ try {
 			ok((await ids()).includes('UI-1') && (await ids()).includes('UI-2'), `[${tag}] Component web-ui: UI-1 (explicit) and UI-2 (derived)`);
 			ok((await page.locator('#pills .pill').innerText()).includes('Component: Web UI'), `[${tag}] active Component filter should be a removable pill`);
 			await pill('#pills [data-comp]');
-			ok((await ids()).length === all.length, `[${tag}] removing the pill should show everything again`);
+			{ const back = await ids(); ok(back.join() === all.join(), `[${tag}] removing the pill should show everything again: before ${all}; after ${back}; ${await page.evaluate(() => location.search)}`); }
 			await fp(); await page.click('[data-group="component"]');
 			ok((await page.locator('#board .card[data-open="UI-2"]').count()) === 2, `[${tag}] a ticket on 2 components should be in both lanes`);
 			ok(/no component/i.test(await page.locator('#board .lane').last().textContent()), `[${tag}] the no-component lane should come last`);
@@ -2133,6 +2139,121 @@ try {
 	}
 	// 7b. loading states: slow /tickets and /api/needs (held until released) show skeleton bars, never "No tickets yet" or "Nothing needs you";
 	// a slow write you started shows the top bar; a failed /api/needs says so
+	// one thing that needs you, whatever the blocks before left on the board: the badge then shows that this answer was painted
+	const oneNeed = (page) => page.route(/\/api\/needs\?board=example$/, (r) => r.fulfill({ json: [{ id: 'example', title: 'Example', items: [{ id: 'API-2', kind: 'stuck', title: 'REST endpoints', priority: 'P1', score: 1, unblocks: 0, since: '2026-01-01T00:00:00', waiting_on: '', missing_blockers: [], stale_days: 9, done_when: [], guidelines: [] }] }] }));
+	{ // independent requests go out together and each part paints when its own answer lands: Docs opens while /tickets and /api/boards are still held, and asks for its data once
+		const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page; const errs = [], asked = []; watchErrors(page, errs);
+		page.on('request', (r) => { const m = /\/api\/(?:b\/[^/]+\/)?(\w+)(\?|$)/.exec(r.url()); if (m) asked.push(m[1]); });
+		const tg = await gate(page, '**/tickets'), bg = await gate(page, '**/api/boards'); await oneNeed(page);
+		await page.goto(base + '?board=example&view=docs'); await page.waitForSelector('#dT .dn'); await page.waitForSelector('#needsBadge:not([hidden])');
+		ok(tg.held === 1 && bg.held === 1, `Docs should not wait for the tickets or the board list (${tg.held}, ${bg.held})`);
+		await tg.off(); await bg.off(); await page.waitForTimeout(100);
+		ok(asked.filter((x) => x === 'knowledge').length <= 5 && !asked.includes('git') && !asked.includes('digest'), `Docs asked for what only the Board shows, or for its data too often: ${asked}`); // 5 = from the server's memory, its check, the suggestions, and both checked once more after the tickets (a change may have landed between)
+		ok(!errs.length, 'browser errors:\n  ' + errs.join('\n  ')); await ctx.close();
+	}
+	{ // the first Map click: the architecture is asked for once the board is up (never while the tickets are on their way), and a click meanwhile joins that request
+		const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page; const errs = []; watchErrors(page, errs);
+		const tg = await gate(page, '**/tickets'), ag = await gate(page, '**/architecture'); await oneNeed(page);
+		await page.goto(base + '?board=example&view=board'); await page.waitForSelector('#needsBadge:not([hidden])'); ok(!ag.held, 'the architecture must not be asked for before the board is painted');
+		await tg.off(); await page.waitForSelector('#board .card'); for (let i = 0; !ag.held && i < 40; i++) await page.waitForTimeout(50);
+		ok(ag.held === 1, `the architecture should be asked for right after the first paint (${ag.held} requests)`);
+		await page.click('#viewSeg [data-view="map"]'); await page.waitForTimeout(150); ok(ag.held === 1, `a Map click should join the request under way (${ag.held} requests)`);
+		await ag.off(); await page.waitForSelector('#mapCards .mc'); ok(!errs.length, 'browser errors:\n  ' + errs.join('\n  ')); await ctx.close();
+	}
+	for (const [view, kind, shown] of [['docs', 'knowledge', '#dT .dn'], ['map', 'architecture', '#mapCards .mc']]) { // a page that opens on Docs or Map asks with the tickets: a change that only the tickets answer has must reach the view without another change
+		const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page; const errs = []; let asked = 0; watchErrors(page, errs);
+		const send = (m, u, b) => fetch(`${base}api/b/example/tickets${u}`, { method: m, headers: { 'Content-Type': 'application/json' }, body: b && JSON.stringify(b) });
+		ok((await send('POST', '', { id: 'DOC-90', title: 'Landed before' })).ok, 'create DOC-90');
+		page.on('request', (r) => { if (r.url().replace('?suggest=0', '').endsWith('/' + kind)) asked++; });
+		const tg = await gate(page, '**/tickets');
+		await page.goto(base + `?board=example&view=${view}`); await page.waitForSelector(shown); await page.waitForTimeout(400); const was = asked;
+		ok((await send('PATCH', '/DOC-90', { title: 'Landed between', touches: ['store/x.py'] })).ok, 'change DOC-90');
+		await tg.off();
+		if (view === 'docs') await page.waitForFunction(() => /Landed between/.test(document.getElementById('dT').textContent));
+		else await page.waitForFunction(() => /\d/.test(document.querySelector('#mapCards [data-mc="store"] .n')?.textContent || ''));
+		await page.waitForTimeout(300); ok(asked === was + 1, `${view}: one more /${kind} request, got ${asked - was}`);
+		await send('DELETE', '/DOC-90'); ok(!errs.length, 'browser errors:\n  ' + errs.join('\n  ')); await ctx.close();
+	}
+	{ // what a page shows must be the server's answer of now, and a write must never be lost or overwrite somebody else's
+		const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page; const errs = []; watchErrors(page, errs, /status of 409/);
+		const B2 = `${base}api/b/zsecond/tickets`, send = (m, u, b) => fetch(B2 + u, { method: m, headers: { 'Content-Type': 'application/json' }, body: b && JSON.stringify(b) }).then((r) => r.json()), cfg = join(root, 'zsecond/tickets/unblockd.json'), was = await readFile(cfg, 'utf8');
+		const title = () => page.evaluate(() => document.querySelector('#board .card[data-open="ZZ-90"] .ttl')?.textContent), view = (v) => page.click(`#viewSeg [data-view="${v}"]`), on = (b) => page.waitForFunction((x) => document.querySelector('#bbody [aria-current=true]')?.dataset.bd === x && document.querySelector('#board .card'), b);
+		const to = (b) => page.evaluate((x) => document.querySelector(`#bbody [data-bd="${x}"]`).click(), b);
+		await fetch(B2); await fetch(`${base}api/b/zsecond/meta`); // the server has answered this board before
+		await send('POST', '', { id: 'ZZ-90', title: 'Just made' });
+		await page.goto(base + '?board=zsecond#ZZ-90'); await page.waitForFunction(() => /Just made/.test(document.querySelector('#drawer:not([hidden])')?.textContent || '')); // a link to a ticket made a moment ago opens it
+		await writeFile(cfg, JSON.stringify({ ...JSON.parse(was), pillars: [...JSON.parse(was).pillars, { key: 'NEWP', name: 'New area' }] }));
+		await page.goto(base + '?board=zsecond&pillar=NEWP'); await page.waitForFunction(() => document.getElementById('appTitle').textContent && !document.querySelector('#board .ld')); await page.waitForTimeout(200);
+		ok(/pillar=NEWP/.test(page.url()), 'a filter link to an area added a moment ago keeps its filter: ' + page.url()); await writeFile(cfg, was);
+		{ // the first /tickets answer arrives after a newer poll: dropped
+			let open, n = 0; const shut = new Promise((r) => { open = r; });
+			const h = async (r) => { if (n++) return r.continue(); const res = await r.fetch(); await shut; await r.fulfill({ response: res }); };
+			await page.route('**/tickets', h); await page.goto(base + '?board=zsecond&view=board'); while (!n) await page.waitForTimeout(20); await page.waitForTimeout(200);
+			await send('PATCH', '/ZZ-90', { title: 'Newer' }); await page.waitForFunction(() => document.querySelector('#board .card[data-open="ZZ-90"] .ttl')?.textContent === 'Newer', null, { timeout: 9000 });
+			open(); await page.waitForTimeout(300); ok(await title() === 'Newer', 'an older /tickets answer overwrote a newer one: ' + await title()); await page.unroute('**/tickets', h);
+		}
+		{ // the edit form on a ticket that changed: refused once, the draft stays, the next Save works
+			await page.click('#board .card[data-open="ZZ-90"]'); await page.click('[data-edit]'); await page.fill('#f-body', 'my draft'); await send('PATCH', '/ZZ-90', { priority: 'P1' });
+			const save = () => page.evaluate(() => document.getElementById('editForm').requestSubmit());
+			await save(); await page.waitForSelector('#fMsg.err'); await page.waitForSelector('#toasts .toast:has-text("Changed by someone else")'); ok(await page.inputValue('#f-body') === 'my draft', 'the draft is gone after a 409');
+			await save(); await page.waitForFunction(() => !document.getElementById('editForm')); const t = await send('GET', '/ZZ-90'); ok(t.body === 'my draft', 'the second Save did not land: ' + t.body); await page.keyboard.press('Escape');
+		}
+		{ // a list edit from an old list is refused, works the second time, and its Undo leaves a later edit alone
+			await send('PATCH', '/ZZ-90', { tags: ['one'] }); await backOnTab(page); await page.waitForTimeout(300);
+			await page.click('#board .card[data-open="ZZ-90"]', { modifiers: ['Control'] }); await send('PATCH', '/ZZ-90', { tags: ['one', 'theirs'] });
+			const tag = () => page.evaluate(() => { const i = document.querySelector('#bulk [data-bulk="tags"]'); i.value = 'mine'; i.dispatchEvent(new Event('change', { bubbles: true })); }), tags = async () => (await send('GET', '/ZZ-90')).tags.join();
+			await tag(); await page.waitForSelector('#toasts .toast:has-text("changed since")'); ok(await tags() === 'one,theirs', 'a tag was added over somebody else\'s: ' + await tags());
+			await tag(); await page.waitForSelector('#toasts .toast:has-text("1 updated")'); ok(await tags() === 'one,theirs,mine', 'the second try: ' + await tags());
+			await send('PATCH', '/ZZ-90', { tags: ['later'] }); await page.click('#toasts .toast:has-text("1 updated") button'); await page.waitForSelector('#toasts .toast:has-text("Couldn\'t undo")'); ok(await tags() === 'later', 'Undo overwrote a later edit: ' + await tags());
+		}
+		{ // a write shows from its own reply, while /tickets is still on its way; a poll asked before the write does not put the old value back
+			await send('PATCH', '/ZZ-90', { priority: 'P3' }); await page.reload(); await page.waitForSelector('#board .card[data-open="ZZ-90"]'); await page.waitForTimeout(300);
+			const prio = () => page.evaluate(() => /P\d/.exec(document.querySelector('#board .card[data-open="ZZ-90"]').innerHTML)?.[0]); let open, n = 0; const shut = new Promise((r) => { open = r; });
+			const h = async (r) => { n++; const res = await r.fetch(); await shut; await r.fulfill({ response: res }); }; // every /tickets answer: read now, delivered later
+			await page.route('**/tickets', h); await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); while (!n) await page.waitForTimeout(20); await page.waitForTimeout(200);
+			await page.focus('#board .card[data-open="ZZ-90"]'); await page.keyboard.press('p'); await page.keyboard.press('1'); await page.waitForFunction(() => /P1/.test(document.querySelector('#board .card[data-open="ZZ-90"]')?.innerHTML), null, { timeout: 2000 }).catch(() => ok(false, 'the card does not show the write before /tickets answers'));
+			open(); await page.waitForTimeout(400); ok(await prio() === 'P1', 'a poll asked before the write put the old value back: ' + await prio()); await page.unroute('**/tickets', h);
+		}
+		await to('example'); await on('example'); await page.goBack(); await on('zsecond'); await page.goForward(); await on('example'); ok(/board=example/.test(page.url()), 'Back / Forward between visited boards: ' + page.url());
+		{ // switched while Docs was open: the branch notice is asked for as soon as the Board opens
+			await view('docs'); await page.waitForSelector('#dT .dn'); await to('zsecond'); await page.waitForFunction(() => document.querySelector('#bbody [aria-current=true]')?.dataset.bd === 'zsecond'); await page.waitForTimeout(300);
+			await Promise.all([page.waitForRequest(/\/zsecond\/git$/, { timeout: 2000 }), view('board')]);
+		}
+		await send('DELETE', '/ZZ-90'); ok(!errs.length, 'browser errors:\n  ' + errs.join('\n  ')); await ctx.close();
+	}
+	{ // a refresh that lands between pressing and letting go of a filter pill must not eat the click (the pills were rebuilt on every refresh)
+		const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page; const errs = []; watchErrors(page, errs);
+		await page.goto(base + '?board=zsecond&priority=P2'); await page.waitForSelector('#pills .pill', { state: 'attached' }); await page.waitForLoadState('networkidle');
+		const at = await page.locator('#pills .pill').first().boundingBox(); await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2); await page.mouse.down();
+		const t = JSON.parse(cliB('create', '--prefix', 'ZZ', '--title', 'a refresh lands', '--json', '{"priority":"P2"}')).id; await backOnTab(page); await page.waitForSelector(`#board .card[data-open="${t}"]`, { state: 'attached' }); await page.mouse.up();
+		await page.waitForFunction(() => !document.querySelector('#pills .pill') && !/[?&]priority=/.test(location.search), null, { timeout: 1500 }).catch(() => ok(false, 'a refresh in the middle of a click on a filter pill ate the click'));
+		await fetch(`${base}api/b/zsecond/tickets/${t}`, { method: 'DELETE' }); ok(!errs.length, 'browser errors:\n  ' + errs.join('\n  ')); await ctx.close();
+	}
+	{ // the board list from the server's memory is behind an archive / unarchive made elsewhere: the strict list puts the write controls right
+		for (const [kept, now] of [['archived', 'active'], ['active', 'archived']]) {
+			const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page;
+			const row = { id: 'example', title: 'Example', tickets: 1, open: 1, ready: 1, needs: 0 }; let asked = 0;
+			await page.route(/\/api\/boards$/, (r) => { asked++; const snap = r.request().headers()['x-unblockd-snapshot']; return r.fulfill({ json: [{ ...row, state: snap ? kept : now }], headers: snap ? { 'X-Unblockd-Snapshot': '1' } : {} }); });
+			await page.goto(base + '?board=example'); await page.waitForSelector('#board .card', { state: 'attached' });
+			await page.waitForFunction((ro) => document.body.classList.contains('no-write') === ro && document.getElementById('arcBan').hidden === !ro, now === 'archived');
+			await page.waitForTimeout(100); ok(asked >= 2 && await page.evaluate(() => document.body.classList.contains('no-write')) === (now === 'archived'), `kept ${kept}, now ${now}: the controls follow the strict list`); await ctx.close();
+		}
+	}
+	{ // Docs paints before the suggestions are known, says it is looking, then fills them in; a failure leaves Docs working
+		const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page; const errs = []; watchErrors(page, errs, /status of 500/);
+		const k = await fetch(`${base}api/b/example/knowledge`).then((r) => r.json()), id = k.tickets[0].id; let fail = false, open, shut = new Promise((r) => { open = r; });
+		await page.route(/\/knowledge\?suggest=0$/, (r) => r.fulfill({ json: { ...k, no_docs: [id], suggest: null } }));
+		await page.route(/\/knowledge\?suggest=only$/, async (r) => { await shut; await (fail ? r.fulfill({ status: 500, json: { error: 'no' } }) : r.fulfill({ json: { suggest: { [id]: [{ path: 'README.md', size: 10, score: 5, why: [{ kind: 'file', name: 'x.py', where: 'heading', count: 1 }] }] } } })); });
+		await page.goto(base + '?board=example&view=docs'); await page.waitForSelector('#dProb .dchk'); await page.click(`[data-dsel="t:${id}"]`); await page.waitForSelector('.dsug:has-text("Checking")');
+		open(); await page.waitForSelector(`.dsug [data-dadd="${id}"]`); ok(!await page.locator('#dProb .dchk').count() && await page.locator('[data-dprob="suggest"]').count() === 1, 'the suggestions replace the "looking" note');
+		{ // both are asked for together: suggestions that land first wait for Docs, then show with it
+			let go; const held = new Promise((r) => { go = r; }), h = async (r) => { await held; await r.fallback(); }; await page.route(/\/knowledge\?suggest=0$/, h);
+			const only = page.waitForResponse(/suggest=only$/); await page.reload(); await only; await page.waitForTimeout(150); ok(!await page.locator('#dT .dn').count(), 'suggestions alone must not draw Docs');
+			go(); await page.waitForSelector('[data-dprob="suggest"]'); ok(!await page.locator('.dchk').count(), 'suggestions that came first are not looked for again'); await page.unroute(/\/knowledge\?suggest=0$/, h);
+		}
+		fail = true; await page.reload(); await page.waitForSelector('#dT .dn'); await page.waitForSelector('.dchk:has-text("Could not check")'); ok(await page.locator('#dT .dn').count() > 1 && !await page.locator('.dempty').count(), 'Docs still works when the suggestions fail, and says so');
+		ok(!errs.length, 'browser errors:\n  ' + errs.join('\n  ')); await ctx.close();
+	}
 	for (const [w, h] of [[1400, 900], [390, 844]]) {
 		const tag = `loading/${w}px`, ctx = await browser.newContext({ viewport: { width: w, height: h } }), page = await ctx.newPage(); page.setDefaultTimeout(5000); lastPage = page;
 		const errs = []; watchErrors(page, errs, /status of 500/);
@@ -2229,9 +2350,9 @@ try {
 			await writeFile(brJ, keep);
 		}
 		{ // UI-81: slow storage notice. This machine is a native disk, so GET meta measures it fast (no notice); a slow Docker Desktop mount is simulated by rewriting meta's storage
-			const real = await page.evaluate(() => fetch('/api/b/zgit/meta').then((r) => r.json()).then((m) => m.storage));
-			ok(real && real.slow === false && 'passes' in real && await page.locator('#storeNote').isHidden(), `native board: no slow storage notice (${JSON.stringify(real)})`);
-			const offM = await stub(page, '**/meta', async (r) => { const res = await r.fetch(); const j = await res.json(); j.storage = { per_file_ms: 0.6, passes: 3, slow: true }; await r.fulfill({ response: res, json: j }); });
+			const native = await page.evaluate(() => fetch('/api/b/zgit/meta').then((r) => r.json()).then((m) => m.storage));
+			ok(native && native.slow === false && 'passes' in native && await page.locator('#storeNote').isHidden(), `native board: no slow storage notice (${JSON.stringify(native)})`);
+			const offM = await stub(page, '**/meta', async (r) => { const res = await real(r); const j = await res.json(); j.storage = { per_file_ms: 0.6, passes: 3, slow: true }; await rewrite(r, res, j); });
 			await page.reload(); await page.waitForSelector('#storeNote:not([hidden])', { state: 'attached' });
 			if (w <= 600) ok(await page.locator('#storeNote').isHidden(), 'a phone hides the slow storage notice (cards first)');
 			else {
@@ -2299,7 +2420,7 @@ try {
 				ok(/Create your first board/.test(await page.locator('#ovGrid').innerText()), `[${tag}] no boards: the overview says so and holds the form`);
 				await noOver('overview, no boards'); await shot('overview-empty');
 				await off0();
-				const off1 = await stub(page, '**/api/boards', async (r) => { if (r.request().method() !== 'GET') return r.fallback(); const res = await r.fetch(); await r.fulfill({ response: res, json: (await res.json()).filter((b) => b.id === 'example') }); });
+				const off1 = await stub(page, '**/api/boards', async (r) => { if (r.request().method() !== 'GET') return r.fallback(); const res = await real(r); await rewrite(r, res, (await res.json()).filter((b) => b.id === 'example')); });
 				await page.goto(base); await page.waitForSelector('#board .card', { state: 'attached' });
 				ok(await page.locator('#ovw').isHidden() && !(await page.locator('#bsum').evaluate((e) => e.inert)), `[${tag}] one board: straight in, the title is still a button`);
 				await page.click('#bsum'); await page.waitForSelector('#bbody [data-bd="__new"]');
@@ -2312,13 +2433,14 @@ try {
 			const meJ = () => ({ users_on: true, user: 'dana', display: 'Dana Levi', server_admin: S.admin, must_change: S.must, can_create_boards: S.admin,
 				boards: { example: { role: 'admin', can: ['ticket.edit', 'chat', 'board.config', 'members', 'ticket.delete'] }, zsecond: { role: 'viewer', can: ['read'] } } });
 			const J = (r, status, json) => r.fulfill({ status, json });
+			await page.goto('about:blank'); // leave the page above first: what it still asks for in the background is not the signed-out page asking
 			await page.route('**/api/**', (r) => { // anything the stubs below don't answer: 401 before sign-in (and noted), 403 while a new password is due, else the real server
 				const u = new URL(r.request().url()).pathname;
 				if (!S.on) { S.early.push(u); return J(r, 401, { error: 'sign in, or use a personal key (unblockd keys add)', code: 'signin' }); }
 				if (S.must) return J(r, 403, { error: 'choose a new password first', code: 'must_change' });
 				return r.fallback();
 			});
-			await page.route('**/api/boards', async (r) => { if (!S.on || r.request().method() !== 'GET') return r.fallback(); const res = await r.fetch(); await r.fulfill({ response: res, json: (await res.json()).filter((b) => ['example', 'zsecond'].includes(b.id)).map((b) => ({ ...b, needs: b.id === 'example' ? 2 : 0, role: b.id === 'example' ? 'admin' : 'viewer' })) }); });
+			await page.route('**/api/boards', async (r) => { if (!S.on || r.request().method() !== 'GET') return r.fallback(); const res = await real(r); await rewrite(r, res, (await res.json()).filter((b) => ['example', 'zsecond'].includes(b.id)).map((b) => ({ ...b, needs: b.id === 'example' ? 2 : 0, role: b.id === 'example' ? 'admin' : 'viewer' }))); });
 			await page.route('**/api/me', (r) => S.on ? J(r, 200, meJ()) : J(r, 401, { error: 'sign in', code: 'signin' }));
 			await page.route('**/api/session', (r) => {
 				if (r.request().method() === 'DELETE') { S.on = false; return J(r, 200, {}); }
@@ -2431,9 +2553,9 @@ try {
 			const shot = async (name) => { if (!shots) return; await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)); await page.screenshot({ path: `${shots}/${name}-${theme}-${w}.png` }); };
 			const ST = { example: 'active', zsecond: 'archived', zold: 'deleting' }, sent = [], S = { refuse: false, me: null };
 			const J = (r, status, json) => r.fulfill({ status, json });
-			await page.route('**/api/boards', async (r) => { if (r.request().method() !== 'GET') return r.fallback(); const res = await r.fetch();
+			await page.route('**/api/boards', async (r) => { if (r.request().method() !== 'GET') return r.fallback(); const res = await real(r);
 				const l = (await res.json()).filter((b) => ['example', 'zsecond'].includes(b.id)).concat([{ id: 'zold', title: 'Old experiments', tickets: 3, open: 2, ready: 0 }]);
-				await r.fulfill({ response: res, json: l.map((b) => ({ ...b, state: ST[b.id], ...(ST[b.id] === 'deleting' ? { purge_after: PA } : {}) })).filter((b) => !S.me || b.state !== 'deleting') }); });
+				await rewrite(r, res, l.map((b) => ({ ...b, state: ST[b.id], ...(ST[b.id] === 'deleting' ? { purge_after: PA } : {}) })).filter((b) => !S.me || b.state !== 'deleting')); });
 			await page.route('**/api/boards/*', (r) => { const id = decodeURIComponent(new URL(r.request().url()).pathname.split('/').pop()), st = r.request().postDataJSON().state; sent.push(`${id}:${st}`);
 				if (S.refuse) return J(r, 400, { error: `board ${id} comes from TICKETS_DIR / UNBLOCKD_BOARDS: remove it from that list and restart the server` });
 				ST[id] = st; return J(r, 200, { id, state: st, ...(st === 'deleting' ? { purge_after: PA } : {}) }); });
