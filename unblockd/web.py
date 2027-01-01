@@ -157,7 +157,8 @@ if not (STATIC / "index.html").is_file():
 	STATIC = STATIC.parent.parent / "static"  # a checkout (and the image, where compose mounts ./static)
 BOARDS = bd.from_env()
 MAX_BODY = 1_000_000
-DRAIN_MAX = 64 * 2**20  # CORE-116: a refused body up to this size is read and dropped first, so the client gets the 400 (not a reset)
+DRAIN_MAX = 64 * 2**20  # CORE-116: a refused body up to this size is read and dropped first, so the client gets the message (not a reset)
+DRAIN_IDLE_S = 10  # CORE-176: a client that stops sending its refused body gets the reply after this long
 RAW_IMAGE = ("image/png", "image/jpeg", "image/webp", "image/gif", "application/octet-stream")  # an image upload's raw body (CORE-101)
 
 
@@ -536,6 +537,7 @@ def _index() -> tuple[bytes, str]:
 
 class Handler(BaseHTTPRequestHandler):
 	server_version = "unblockd"
+	_unread = 0  # bytes of this request's body nobody has read yet (_route sets it, _read clears it, _drain drops them)
 
 	def _unchecked(self, code: int) -> bool:
 		"""Sign-in on, a 2xx on /api/* (other than session / me / users) and no role check ran: a route that forgot its check
@@ -629,24 +631,40 @@ class Handler(BaseHTTPRequestHandler):
 		if n < 0:
 			raise st.TicketError("bad Content-Length")
 		if n > limit:
-			self._refuse(n, f"request too large: {n / 2**20:.1f} MB, this route takes up to {limit / 2**20:.1f} MB")
+			raise st.TicketError(f"request too large: {n / 2**20:.1f} MB, this route takes up to {limit / 2**20:.1f} MB")
 		try:
-			return json.loads(self.rfile.read(n) or b"{}")
+			return json.loads(self._read(n) or b"{}")
 		except json.JSONDecodeError as e:
 			raise st.TicketError(f"body is not JSON: {e}")
 
-	def _refuse(self, n: int, msg: str):
-		"""A body too big for its route (CORE-116): read and drop it (up to DRAIN_MAX) before answering, then close the connection.
-		Answering with the body still unread made the OS reset the socket (Windows: always; Linux: sometimes), so the client got
-		WinError 10053 / ECONNRESET instead of the message. Past DRAIN_MAX nothing more is read: the reply may then be lost."""
-		left = n if n <= DRAIN_MAX else 0
-		while left > 0:
-			chunk = self.rfile.read(min(left, 65536))
-			if not chunk:
-				break
-			left -= len(chunk)
+	def _read(self, n: int) -> bytes:
+		self._unread = 0
+		return self.rfile.read(n)
+
+	def _drain(self):
+		"""Read and drop a body nobody read (up to DRAIN_MAX), then close the connection after the reply: too big for its route
+		(CORE-116), or refused before the route looked at it (role, sign-in, CSRF, no such board: CORE-176). Answering with the body
+		still unread made the OS reset the socket (Windows: often; Linux: sometimes), so the client got WinError 10053 / ECONNRESET
+		instead of the message. Past DRAIN_MAX nothing is read, and a client silent for DRAIN_IDLE_S is answered: the reply may then be lost."""
+		left, self._unread = self._unread, 0
+		if not left:
+			return
 		self._close = True
-		raise st.TicketError(msg)
+		if left > DRAIN_MAX:
+			return
+		self.connection.settimeout(DRAIN_IDLE_S)
+		try:
+			while left > 0 and (chunk := self.rfile.read1(min(left, 65536))):
+				left -= len(chunk)
+		except OSError:  # silent too long, or gone
+			pass
+		finally:
+			self.connection.settimeout(self.timeout)
+
+	def send_response(self, code, message=None):
+		"""Every reply starts here, so this is the one place that drains."""
+		self._drain()
+		super().send_response(code, message)
 
 	def _session(self, b: dict):
 		"""The worker session id of a claim / heartbeat / release / complete (CORE-88): body key `session`, else header X-Unblockd-Session."""
@@ -697,8 +715,8 @@ class Handler(BaseHTTPRequestHandler):
 		if n < 0:
 			raise st.TicketError("bad Content-Length")
 		if n > limit:
-			self._refuse(n, f"the image is {n / 2**20:.1f} MB; this board takes images up to {limit / 2**20:g} MB (board setting image_max_mb)")
-		return self.rfile.read(n)
+			raise st.TicketError(f"the image is {n / 2**20:.1f} MB; this board takes images up to {limit / 2**20:g} MB (board setting image_max_mb)")
+		return self._read(n)
 
 	def _image(self, data: bytes, ctype: str, name: str, fixed: bool = True):
 		"""An image as itself, never as a page: its own type (from its bytes), nosniff, a CSP that runs nothing and sandboxes it if
@@ -972,6 +990,10 @@ class Handler(BaseHTTPRequestHandler):
 	def _route(self, method: str):
 		"""One request: _dispatch, with the signed-in person (sign-in on) as access.ACTOR while it runs (the Store reads it)."""
 		self._checked, self.actor, self._cookies, self._ctx, self._wrote = False, None, [], None, None
+		try:
+			self._unread = max(0, int(self.headers.get("Content-Length") or 0))
+		except ValueError:
+			self._unread = 0  # a bad length is the route's 400
 		try:
 			return self._dispatch(method)
 		finally:
